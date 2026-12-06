@@ -1,0 +1,223 @@
+# Axl Rose: design (draft 1, 2026-12-06)
+
+Axl Rose is a C11 inference library for the XLM-RoBERTa (XLM-R) encoder
+family. It produces **dense embeddings, sparse lexical weights and reranking
+scores** for two models:
+
+- **BGE-M3**: dense 1024-dimensional embeddings plus sparse lexical weights.
+- **bge-reranker-v2-m3**: cross-encoder relevance scores.
+
+It is the third Artalis inference engine:
+
+| Engine | Workload |
+|---|---|
+| Inkleberry Finn | Reasoning and generation |
+| Jev Bush | Probabilistic decisions |
+| Axl Rose | Retrieval intelligence |
+
+The scope comes from Phase 0 qualification; the evidence is in
+`artalis-io/docintel-qualification`, `docs/phase0-findings.md`.
+
+## 1. Frozen v1 scope
+
+| Capability | v1 |
+|---|---|
+| Embedding model | BGE-M3 (`BAAI/bge-m3`, MIT) |
+| Dense output | 1024-d, CLS pooling, L2-normalised |
+| Sparse output | Mandatory: per-token-id weights (relu of a 1024→1 linear layer, max-pooled per id) |
+| Reranker | `BAAI/bge-reranker-v2-m3` (Apache-2.0): one relevance logit per (query, passage) |
+| CPU | Scalar reference (canonical), AVX2/FMA, NEON |
+| GPU | CUDA, for bulk ingestion and reranking |
+| Multi-vector (ColBERT) output | Deferred |
+
+Non-goals:
+- a generic transformer framework, any architecture other than XLM-R, or text generation;
+- storage, quantisation policy, candidate selection, fusion or provenance (Hull owns these);
+- SQLite or any other storage or domain dependency;
+- JSON in the core API, a server, or networking.
+
+## 2. Boundary with Hull
+
+```
+documents ─► extraction worker ─► Hull ──(texts)──► libaxl ──(dense, sparse)──► Hull: store, quantise, index
+query ─────────────────────────► Hull ──(text)───► libaxl ──(dense, sparse)──► Hull: candidates, fusion
+                                 Hull ──(query, passages)──► libaxl ──(scores)──► Hull: ranking, provenance
+```
+
+The library returns FP32 dense vectors and sparse `(token_id, weight)`
+lists. Binarisation and INT8 quantisation are Hull's storage policy; reference
+helpers may live in a separate optional header, not in the inference API.
+Token offsets come back with the sparse output so Hull can map weights to
+spans for highlighting. The library has no state outside its model and
+session objects.
+
+## 3. Model artefacts
+
+- **Only safetensors is read.** BGE-M3 is published as `pytorch_model.bin`
+  plus `sparse_linear.pt`, both pickles. A development-time converter,
+  `tools/convert_bge_m3.py` (Python, never needed at runtime), writes one
+  `model.safetensors` containing the encoder and the `sparse_linear` head,
+  plus `axl-manifest.json`. The manifest records the source revision, the
+  source file SHA-256s, the output SHA-256 and the tensor table. The reranker
+  ships as safetensors and is used as published, verified against its manifest.
+- **Strict validation, as in Jev Bush:** tensor names, shapes and dtypes are
+  checked against a fixed table. Unknown layouts, dtypes or variants are
+  rejected. Weights are memory-mapped read-only. v1 is FP32 (2.27 GB per
+  model). BF16 and INT8 weight images are later experiments, each accepted
+  only through the ΔnDCG gate (≤ 1 point).
+- **Tokenizer:** loaded from the model's `tokenizer.json`, with a SHA-256
+  check against the manifest. The vocabulary is identical in both models;
+  verify that at load time.
+
+## 4. Tokenizer (exactness is a release gate)
+
+`tokenizer.json` (verified 2026-12-06) defines:
+
+1. **Normaliser:** a SentencePiece `Precompiled` charsmap, then
+   `Replace(" {2,}" → " ")`. The charsmap is a darts-clone double-array trie
+   over UTF-8 prefixes plus a blob of NUL-separated replacement strings, which
+   together implement NFKC-style normalisation. It must be decoded and applied
+   exactly as SentencePiece does: longest match, falling back to one UTF-8
+   character.
+2. **Pre-tokeniser:** Metaspace (`▁`, add_prefix_space). Spaces become `▁` and
+   a leading `▁` is added.
+3. **Model:** Unigram with 250,002 pieces and their scores, unknown-token id 3,
+   no byte fallback. Viterbi segmentation over a trie of pieces, with the same
+   unknown-piece score rule as the HF Unigram implementation.
+4. **Post-processing:** single text is `<s> A </s>`; a pair is
+   `<s> A </s></s> B </s>`. Special token ids: `<s>`=0, `<pad>`=1, `</s>`=2,
+   `<unk>`=3, `<mask>`=250001.
+
+**Policy decision (proposed): input text is always literal.** HF's default
+turns the string `<s>` inside user text into the special token. Axl Rose
+will not, so text cannot inject control tokens. This deliberately differs from
+the reference; tests compare against a reference configured the same way.
+
+**Truncation is explicit and per role:** maximum query tokens, maximum passage
+tokens and a total cap (8,192 by default). The AILA finding means passages
+are never truncated implicitly in a way that drops the query. Truncation is
+reported in the result.
+
+## 5. Encoder
+
+XLM-R large geometry, verified from both `config.json` files: 24 layers,
+hidden 1024, 16 heads of 64, FFN 4096, exact (erf) GELU, post-LayerNorm with
+eps 1e-5, 8,194 absolute positions, one token type, vocabulary 250,002.
+
+- **Embeddings:** word + position + token_type(0), then LayerNorm.
+  RoBERTa positions are `cumsum(mask) + padding_idx`, with padding_idx = 1,
+  so real tokens start at position 2.
+- **Layer:** QKV projections; scaled dot-product attention with a key-padding
+  mask; output projection; residual + LayerNorm; FFN with GELU; residual +
+  LayerNorm.
+- **Attention memory:** at 8,192 tokens a full score matrix is 256 MB per
+  head in FP32. The CPU path uses a tiled online-softmax (flash-style) kernel,
+  so memory stays O(tile × n). The scalar reference does exactly the same
+  tiling, so SIMD backends can match it.
+- **Batching:** sequences are length-bucketed and padded within a bucket.
+  Padding never changes results; that is enforced by tests in the style of
+  Jev Bush's batch-invariance checks.
+
+## 6. Heads
+
+- **Dense:** `h[CLS]` (position 0), L2-normalised. 1024 FP32 values.
+- **Sparse:** `w_t = relu(W·h_t + b)` for each token. Keep the maximum per
+  token id. Exclude `<s>`, `</s>`, `<pad>` and `<unk>`, and drop weights ≤ 0.
+  Output is sorted by token id, with the first source offset of each id.
+- **Reranker:** XLMRobertaForSequenceClassification head on `<s>`:
+  `out_proj(tanh(dense(h0)))`, giving one raw logit. The caller decides
+  whether to apply a sigmoid.
+
+## 7. Numerics and backends
+
+| Backend | Contract |
+|---|---|
+| Scalar | Canonical. Fixed reduction order, no FMA contraction (`-ffp-contract=off`). |
+| NEON | Target: bit-exact with scalar, using the same reduction order. Where that is impossible, a documented tolerance. |
+| AVX2/FMA | Deterministic; tolerance-qualified against scalar. Jev Bush's AVX2 is likewise not bit-exact. |
+| CUDA | Tolerance-qualified. Used for bulk ingestion and reranking throughput. |
+
+Tolerance gates, against the scalar backend and against the reference
+(FlagEmbedding / transformers FP32):
+- dense cosine ≥ 0.99999;
+- sparse: identical non-zero id set (with near-zero weights below 1e-4
+  tolerated) and absolute weight error ≤ 1e-4;
+- reranker logit absolute error ≤ 1e-3;
+- end-to-end ΔnDCG@10 = 0 within noise on the qualification sets.
+
+Threads: an internal fixed pool, created by the session (no OpenMP
+requirement), so Hull can bound and account for threads. A model is
+immutable and shareable; a session owns its workspace, and one call runs at a
+time per session, as in Jev Bush.
+
+## 8. API sketch (prefix `axl_`, ABI conventions from Jev Bush and Inkleberry)
+
+```c
+typedef uint32_t axl_status;            /* AXL_OK, AXL_ERROR_INVALID_ARGUMENT, _IO, _MODEL, _REQUEST, _OUT_OF_MEMORY, _INTERNAL */
+typedef struct axl_model axl_model;     /* immutable, thread-safe; one per checkpoint */
+typedef struct axl_session axl_session; /* workspace + thread pool; one call at a time */
+
+typedef struct { const char *data; size_t length; } axl_string;   /* counted UTF-8 */
+
+axl_status axl_model_load(const char *dir, const axl_model_options *opt, axl_model **out); /* allocator, log, struct_size, api_version */
+axl_status axl_session_create(const axl_model *m, const axl_session_options *opt, axl_session **out); /* threads, max_tokens, max_batch */
+
+/* BGE-M3 */
+typedef struct { uint32_t token_id; float weight; uint32_t first_offset; } axl_sparse_term;
+typedef struct { float *dense; size_t dense_dim; axl_sparse_term *sparse; size_t sparse_count;
+                 uint32_t tokens; uint32_t truncated; } axl_embedding;
+axl_status axl_embed(axl_session *s, const axl_string *texts, size_t n, uint32_t flags /* AXL_DENSE|AXL_SPARSE */,
+                     uint32_t max_tokens, axl_embedding **out);   /* free with axl_embeddings_free(out, n) */
+
+/* bge-reranker-v2-m3 */
+axl_status axl_rerank(axl_session *s, axl_string query, const axl_string *passages, size_t n,
+                      const axl_rerank_limits *lim, float *scores_out);  /* raw logits; caller-owned buffer */
+
+/* tokenizer, exposed for testing and for Hull offset mapping */
+axl_status axl_tokenize(const axl_model *m, axl_string text, axl_tokens **out);
+
+const char *axl_version(void); uint32_t axl_api_version(void); axl_status axl_get_abi_info(axl_abi_info *);
+const char *axl_status_string(axl_status); const char *axl_last_error(void); /* thread-local */
+```
+
+Every public struct carries `struct_size`, and options carry `api_version`.
+Results own their memory. On failure, every output is set to NULL or zero. A
+custom allocator and log callback are accepted, as in `jb_model_load_ex`.
+
+## 9. Repository layout (planned)
+
+```
+include/axl.h            public API
+src/foundation.c         errors, allocator, arena, threads, mmap, SHA-256
+src/safetensors.c        bounded header parser, tensor table validation
+src/tokenizer/           charsmap (double array), normaliser, metaspace, unigram viterbi
+src/encoder.c            embeddings, layer, attention (tiled), heads
+src/kernels_{scalar,neon,avx2}.c, src/cuda/   backends
+src/api.c
+tools/convert_bge_m3.py  pickle → safetensors + manifest (dev only)
+tools/golden.py          reference outputs for fixtures (dev only)
+test/                    unit, golden, invariance, allocation-failure, fuzz (tokenizer, safetensors)
+bench/                   tokens/s per backend; ingest and rerank throughput
+```
+
+## 10. Milestones
+
+| M | Deliverable | Gate |
+|---|---|---|
+| M0 | Converter, safetensors loader, tokenizer | Token ids identical to reference on ≥ 100k HU/EN passages (qualification corpora + fuzz); malformed-input fuzzing clean |
+| M1 | Scalar encoder + dense and sparse heads | Golden tolerances on fixtures; retrieval on public-v0 identical to reference within noise |
+| M2 | Reranker head, pair encoding, truncation policy | Logit tolerance; practitioner-v0 reranking gains reproduced |
+| M3 | NEON, AVX2/FMA, threading, batching | Backend tolerance gates; batch and padding invariance; CPU throughput targets |
+| M4 | CUDA backend | Tolerance gates; bulk ingest and rerank throughput on GB10 and RTX PRO 6000 |
+| M5 | Hull integration (in Hull, not here) | End-to-end qualification on the frozen acceptance set |
+
+## 11. Open questions for the owner
+
+1. **Literal special tokens** (section 4): confirm the deviation from the HF default.
+2. **Shared kernel library:** extract the GEMM/LayerNorm/GELU kernels from Jev
+   Bush incrementally now, or keep Axl Rose's kernels local until M3 and
+   extract afterwards?
+3. **Threading model inside Hull:** an internal pool owned by the session, or
+   a caller-provided executor callback so Hull schedules the work?
+4. **Weight precision roadmap:** is FP32-only acceptable for v1 at 2.27 GB per
+   model, about 4.5 GB for both on CPU nodes?

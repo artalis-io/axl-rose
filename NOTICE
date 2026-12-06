@@ -1,0 +1,7 @@
+Axl Rose
+Copyright 2026 Artalis
+
+This product implements inference for models published by the Beijing Academy
+of Artificial Intelligence (BAAI): BGE-M3 (MIT License) and
+bge-reranker-v2-m3 (Apache License 2.0). Model weights are not distributed
+with this source code.
