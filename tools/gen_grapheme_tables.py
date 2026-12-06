@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate src/grapheme_tables.h from unicode-segmentation's tables.rs.
+"""Generate src/model/grapheme_tables.h from unicode-segmentation's tables.rs.
 
 DEVELOPMENT TOOL ONLY. Usage:
 

@@ -1,0 +1,82 @@
+/*
+ * XLM-R large encoder (BGE-M3, bge-reranker-v2-m3): weights binding and the
+ * canonical scalar forward pass.
+ * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
+ */
+#ifndef AXL_ENCODER_H
+#define AXL_ENCODER_H
+
+#include "internal.h"
+
+enum {
+    AXL_HIDDEN = 1024,
+    AXL_HEADS = 16,
+    AXL_HEAD_DIM = 64,
+    AXL_FFN = 4096,
+    AXL_LAYERS = 24,
+    AXL_VOCAB = 250002,
+    AXL_POSITIONS = 8194, /* embedding rows; usable tokens = 8192 (positions start at 2) */
+    AXL_MAX_TOKENS = 8192
+};
+
+typedef struct {
+    const float *wq, *bq, *wk, *bk, *wv, *bv; /* [H,H] row-major [out,in], [H] */
+    const float *wo, *bo, *ln1_w, *ln1_b;
+    const float *wi, *bi;                     /* [FFN,H], [FFN] */
+    const float *wo2, *bo2, *ln2_w, *ln2_b;   /* [H,FFN], [H] */
+} axl_layer_weights;
+
+typedef struct {
+    const float *word, *pos, *type, *ln_w, *ln_b;
+    axl_layer_weights layer[AXL_LAYERS];
+    /* heads (NULL when absent) */
+    const float *sparse_w, *sparse_b;         /* [1,H], [1] (BGE-M3) */
+    const float *cls_w, *cls_b, *out_w, *out_b; /* [H,H], [H], [1,H], [1] (reranker) */
+} axl_encoder_weights;
+
+/* Binds and validates every tensor (name, F32, exact shape). `kind` selects
+ * the expected heads; any missing or extra tensor is an AXL_ERROR_MODEL. */
+axl_status axl_encoder_bind(const axl_safetensors *st, axl_model_kind kind, axl_encoder_weights *w);
+
+/* Parallel execution. parallel_for must call fn(arg, b, e) for disjoint
+ * [b, e) ranges covering [0, n) and return when all have finished. Results
+ * never depend on how the range is split. */
+typedef struct {
+    void *context;
+    void (*parallel_for)(void *context, size_t n, axl_task_fn fn, void *arg);
+    size_t workers; /* upper bound on concurrent fn calls (>= 1) */
+} axl_exec;
+
+/* The single-threaded reference executor. */
+extern const axl_exec axl_exec_serial;
+
+/* Workspace for sequences of up to max_tokens tokens. */
+typedef struct {
+    size_t max_tokens, workers;
+    float *x, *q, *k, *v, *ctx, *tmp, *ffn; /* activations */
+    float *scores;                           /* workers * max_tokens */
+} axl_workspace;
+
+axl_status axl_workspace_init(axl_workspace *ws, const axl_alloc *a, size_t max_tokens, size_t workers);
+void axl_workspace_free(axl_workspace *ws, const axl_alloc *a);
+
+/* Runs the encoder on ids[0..n) (n <= ws->max_tokens, ids include <s>/</s>),
+ * leaving the final hidden states in ws->x ([n, H]). If `layer_out` is not
+ * NULL it is called after the embeddings (layer 0) and after every layer. */
+typedef void (*axl_layer_hook)(void *context, int layer, const float *hidden, size_t n);
+axl_status axl_encoder_forward(const axl_encoder_weights *w, const axl_exec *ex, axl_workspace *ws,
+                               const uint32_t *ids, size_t n, axl_layer_hook hook, void *hook_context);
+
+/* Heads on final hidden states h ([n, H]). */
+void axl_head_dense(const float *h, float out[AXL_HIDDEN]);             /* L2-normalised CLS */
+void axl_head_sparse_tokens(const axl_encoder_weights *w, const float *h, size_t n,
+                            float *weights); /* relu(w.h_t + b) per position */
+float axl_head_rerank(const axl_encoder_weights *w, const float *h);  /* raw logit */
+
+/* Model internals for sessions (model.c). */
+const axl_encoder_weights *axl_model_weights(const axl_model *m);
+const axl_tokenizer *axl_model_tokenizer(const axl_model *m);
+const axl_alloc *axl_model_alloc(const axl_model *m);
+axl_model_kind axl_model_kind_of(const axl_model *m);
+
+#endif

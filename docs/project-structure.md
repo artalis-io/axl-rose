@@ -1,0 +1,34 @@
+# Project structure and ownership
+
+| Path | Owns | Boundary |
+| --- | --- | --- |
+| `include/axl.h` | Public C interface: models, tokenization, sessions and execution modes, embeddings | Versioned (`AXL_API_VERSION`, `struct_size`); no private types. |
+| `src/core/` | Errors, allocator, arena, file mapping, SHA-256, logging, strict JSON | Shared mechanisms; no model knowledge. `internal.h` is the private contract between modules. |
+| `src/model/` | Artefact manifest and hash validation, safetensors validation, Unicode grapheme segmentation, XLM-R tokenizer, public model and tokenize API | Reads only validated artefacts; no execution. `grapheme_tables.h` is generated (`tools/gen_grapheme_tables.py`). |
+| `src/engine/` | Canonical scalar kernels, encoder weight binding and forward pass, heads, sessions, thread pool and caller executor | No file formats or tokenizer policy. `kernels.h` defines the canonical bits SIMD tiers must reproduce. |
+| `cli/` | Thin command-line clients (`axl-embed`) | Public API only; no second implementation. |
+| `examples/` | Public-API consumers | Compile against `include/` only. |
+| `test/` | Unit, conformance (GraphemeBreakTest), tokenizer reference, golden encoder and public API tests | Model-backed tests need external artefacts and fixtures; they never ship weights. |
+| `fuzz/` | Fuzz targets for JSON, safetensors and tokenizer, plus seed corpora | Standalone deterministic drivers in `make check`; libFuzzer with `FUZZ=libfuzzer`. |
+| `tools/` | Offline converter, golden and float64 reference generators, tokenizer and retrieval qualification harnesses | Python is development tooling only, never a runtime dependency. See [tools/README.md](../tools/README.md). |
+| `config/sources.mk` | Canonical source membership and private include order | The single source inventory. |
+| `mk/toolchain.mk` | Compiler, warning and numerical policy (`-ffp-contract=off`) | The root `Makefile` stays the only entry point. |
+| `docs/` | Architecture, decisions, dated validation receipts | Not executable proof; receipts point to reproducible commands. |
+
+```mermaid
+flowchart TD
+  app[Application / Hull] --> api[include/axl.h]
+  api --> model[src/model: artefacts, tokenizer]
+  api --> engine[src/engine: sessions, encoder, heads]
+  engine --> kernels[src/engine/kernels.h: canonical math]
+  model --> core[src/core]
+  engine --> core
+  engine -. executor callback .-> app
+```
+
+Arrows show dependency direction. Through `AXL_EXEC_CALLER` the engine can
+call back into the application's executor; it never calls storage or fusion
+code.
+
+Build products (`build/`, `build-*`) and model artefacts, fixtures and
+reference data are external and never committed.

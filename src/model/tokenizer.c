@@ -245,8 +245,8 @@ done:
 
 static axl_status charsmap_load(axl_arena *arena, const axl_json *b64, axl_tokenizer *t)
 {
-    uint8_t *raw;
-    size_t n;
+    uint8_t *raw = NULL;
+    size_t n = 0;
     axl_status s = b64_decode(arena, b64->u.string.data, b64->u.string.length, &raw, &n);
     if (s) return s;
     if (n < 4) return axl_fail(AXL_ERROR_MODEL, "tokenizer.json: precompiled_charsmap too short");
@@ -554,7 +554,7 @@ axl_status axl_tokenizer_build(axl_arena *arena, const axl_json *root, axl_token
     axl_tokenizer *t = axl_arena_alloc(arena, sizeof *t, _Alignof(axl_tokenizer));
     if (!t) return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
     memset(t, 0, sizeof *t);
-    const axl_json *charsmap;
+    const axl_json *charsmap = NULL;
     axl_status s = check_normalizer(axl_json_get(root, "normalizer"), &charsmap, &t->strip_right);
     if (s) return s;
     s = charsmap_load(arena, charsmap, t);

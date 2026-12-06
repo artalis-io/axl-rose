@@ -138,6 +138,79 @@ typedef struct {
     size_t untruncated_count;
 } axl_tokens;
 
+/* ---- sessions and execution (M1) -------------------------------------------
+ * A session owns a workspace and an execution strategy, and runs one call at
+ * a time. A model may be shared by sessions on different threads. Results
+ * never depend on the execution mode or the number of threads. */
+
+typedef struct axl_session axl_session;
+
+/* Executes fn(arg, b, e) over disjoint ranges covering [0, n) and returns
+ * when every range has finished. */
+typedef void (*axl_task_fn)(void *arg, size_t begin, size_t end);
+typedef void (*axl_parallel_for_fn)(void *context, size_t n, axl_task_fn fn, void *arg);
+
+typedef uint32_t axl_exec_mode;
+enum {
+    AXL_EXEC_SERIAL = 0, /* single-threaded reference */
+    AXL_EXEC_POOL = 1,   /* internal bounded thread pool owned by the session */
+    AXL_EXEC_CALLER = 2  /* caller-supplied executor (e.g. Hull) */
+};
+
+typedef struct {
+    size_t struct_size;
+    uint32_t api_version;
+    axl_exec_mode mode;
+    uint32_t threads;      /* AXL_EXEC_POOL: worker threads (1..256) */
+    uint32_t max_tokens;   /* longest sequence the session accepts (2..8192); 0 = 8192 */
+    /* AXL_EXEC_CALLER. Worker threads that run fn need at least 256 KiB of stack. */
+    void *executor_context;
+    axl_parallel_for_fn parallel_for;
+} axl_session_options;
+
+#define AXL_SESSION_OPTIONS_INIT                                                                   \
+    {sizeof(axl_session_options), AXL_API_VERSION, AXL_EXEC_SERIAL, 0u, 0u, NULL, NULL}
+
+AXL_API axl_status axl_session_create(const axl_model *model, const axl_session_options *options,
+                                      axl_session **out);
+AXL_API void axl_session_free(axl_session *session);
+
+/* ---- BGE-M3 embeddings (M1) ------------------------------------------------- */
+
+enum { AXL_EMBED_DENSE = 1u << 0, AXL_EMBED_SPARSE = 1u << 1 };
+
+typedef struct {
+    size_t struct_size;
+    uint32_t outputs;    /* AXL_EMBED_DENSE | AXL_EMBED_SPARSE */
+    uint32_t max_tokens; /* per text, including <s> and </s>; 0 = session maximum */
+} axl_embed_options;
+
+#define AXL_EMBED_OPTIONS_INIT {sizeof(axl_embed_options), AXL_EMBED_DENSE | AXL_EMBED_SPARSE, 0u}
+
+/* One sparse lexical weight: the maximum over the text's occurrences of the
+ * token; begin/end is the byte span of the first occurrence in the input. */
+typedef struct {
+    uint32_t token_id;
+    float weight;
+    uint32_t begin;
+    uint32_t end;
+} axl_sparse_term;
+
+typedef struct {
+    const float *dense;  /* 1024 floats, L2-normalised; NULL unless requested */
+    size_t dense_dim;
+    const axl_sparse_term *sparse; /* sorted by token_id; special tokens and weights <= 0 excluded */
+    size_t sparse_count;
+    uint32_t tokens;    /* tokens encoded, including <s> and </s> */
+    uint32_t truncated; /* nonzero when the text exceeded max_tokens */
+} axl_embedding;
+
+/* Requires a BGE-M3 model. *out is an array of n embeddings, released with
+ * axl_embeddings_free(session, *out, n). */
+AXL_API axl_status axl_embed(axl_session *session, const axl_string *texts, size_t n,
+                             const axl_embed_options *options, axl_embedding **out);
+AXL_API void axl_embeddings_free(axl_session *session, axl_embedding *embeddings, size_t n);
+
 AXL_API const char *axl_version(void);
 AXL_API uint32_t axl_api_version(void);
 AXL_API const char *axl_status_string(axl_status status);
@@ -154,6 +227,7 @@ AXL_API axl_status axl_model_get_info(const axl_model *model, axl_model_info *in
 /* Thread-safe for a shared model. *out is owned by the caller: axl_tokens_free. */
 AXL_API axl_status axl_tokenize(const axl_model *model, axl_string text,
                                 const axl_tokenize_options *options, axl_tokens **out);
+/* `model` must be the model that produced `tokens` (its allocator releases them). */
 AXL_API void axl_tokens_free(const axl_model *model, axl_tokens *tokens);
 
 #ifdef __cplusplus

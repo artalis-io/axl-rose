@@ -1,0 +1,253 @@
+/*
+ * M1 encoder qualification against golden FP32 reference fixtures.
+ *
+ *   test_encoder ARTEFACT_DIR(bge-m3) GOLDEN_DIR [--threads N] [--long] [--case NAME]
+ *
+ * Gates (docs/design.md section 7): dense cosine >= 0.99999; sparse per-token
+ * and pooled weights within 1e-4 with the same non-zero ids (weights <= 1e-4
+ * may differ in presence). Hidden-state differences per layer are reported.
+ * Also checks that results are bit-identical for 1 and N worker threads.
+ */
+#define _POSIX_C_SOURCE 200809L
+#include <math.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "encoder.h"
+#include "kernels.h"
+
+static int failures;
+static const char *dump_dir; /* --dump DIR: write NAME.hidden.f32 and NAME.sparse.f32 */
+#define CHECK(c, ...)                                                                              \
+    do {                                                                                           \
+        if (!(c)) {                                                                                \
+            fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__);                                   \
+            fprintf(stderr, __VA_ARGS__);                                                          \
+            fprintf(stderr, " [%s]\n", axl_last_error());                                          \
+            failures++;                                                                            \
+        }                                                                                          \
+    } while (0)
+
+/* ---- caller-supplied executor: static split over fresh pthreads ---------------- */
+
+typedef struct {
+    axl_task_fn fn;
+    void *arg;
+    size_t b, e;
+} slice;
+
+static void *slice_main(void *p)
+{
+    slice *s = p;
+    if (s->b < s->e) s->fn(s->arg, s->b, s->e);
+    return NULL;
+}
+
+static void threads_for(void *context, size_t n, axl_task_fn fn, void *arg)
+{
+    size_t t = *(size_t *)context;
+    if (t > 64) t = 64;
+    if (t <= 1 || n < 2) {
+        if (n) fn(arg, 0, n);
+        return;
+    }
+    pthread_t th[64];
+    slice sl[64];
+    for (size_t i = 0; i < t; i++) {
+        sl[i] = (slice){fn, arg, n * i / t, n * (i + 1) / t};
+        pthread_create(&th[i], NULL, slice_main, &sl[i]);
+    }
+    for (size_t i = 0; i < t; i++) pthread_join(th[i], NULL);
+}
+
+/* Threads need room for the 32 KiB attention score buffer: use a larger
+ * default stack via an attribute-less create on platforms where the default
+ * is >= 512 KiB (macOS secondary threads: 512 KiB; Linux: 8 MiB). */
+
+/* ---- kernel accuracy vs libm ------------------------------------------------- */
+
+static double ulps(float a, float b)
+{
+    if (a == b) return 0;
+    if (isnan(a) || isnan(b)) return INFINITY;
+    float ab = fabsf(b);
+    double ulp = (double)nextafterf(ab, INFINITY) - (double)ab;
+    return fabs((double)a - (double)b) / ulp;
+}
+
+static void test_kernels(void)
+{
+    double e_exp = 0, e_erf = 0, e_tanh = 0;
+    for (float x = -30.0f; x <= 30.0f; x += 0.00731f) {
+        double u;
+        if ((u = ulps(axl_expf(x), expf(x))) > e_exp) e_exp = u;
+        if ((u = ulps(axl_erff(x), erff(x))) > e_erf) e_erf = u;
+        if ((u = ulps(axl_tanhf(x), tanhf(x))) > e_tanh) e_tanh = u;
+    }
+    printf("kernels: max ulp vs libm: expf %.1f, erff %.1f, tanhf %.1f\n", e_exp, e_erf, e_tanh);
+    CHECK(e_exp <= 2 && e_erf <= 2 && e_tanh <= 2, "kernel accuracy");
+    CHECK(axl_erff(0) == 0 && axl_erff(INFINITY) == 1 && axl_erff(-INFINITY) == -1, "erf limits");
+}
+
+/* ---- golden cases --------------------------------------------------------------- */
+
+typedef struct {
+    axl_safetensors st;
+    const char *name;
+    double worst_layer_max;
+} golden;
+
+static void hook(void *context, int layer, const float *hidden, size_t n)
+{
+    golden *g = context;
+    char key[32];
+    snprintf(key, sizeof key, "hidden.%d", layer);
+    const axl_tensor *t = axl_safetensors_find(&g->st, key);
+    if (!t) return;
+    const float *ref = t->data;
+    double mx = 0, cmin = 1;
+    for (size_t r = 0; r < n; r++) {
+        double dot = 0, na = 0, nb = 0;
+        for (size_t i = 0; i < AXL_HIDDEN; i++) {
+            double a = hidden[r * AXL_HIDDEN + i], b = ref[r * AXL_HIDDEN + i];
+            if (fabs(a - b) > mx) mx = fabs(a - b);
+            dot += a * b, na += a * a, nb += b * b;
+        }
+        double c = dot / sqrt(na * nb);
+        if (c < cmin) cmin = c;
+    }
+    if (mx > g->worst_layer_max) g->worst_layer_max = mx;
+    printf("  %-12s layer %2d: max|d| %.3e  min row cos %.9f\n", g->name, layer, mx, cmin);
+}
+
+static int run_case(const axl_encoder_weights *w, const char *golden_dir, const char *name, size_t threads)
+{
+    axl_alloc A;
+    axl_alloc_init(&A, NULL);
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s.safetensors", golden_dir, name);
+    axl_mapping m;
+    if (axl_map_file(path, &m)) {
+        CHECK(0, "cannot open %s", path);
+        return 1;
+    }
+    axl_arena ar;
+    axl_arena_init(&ar, &A, 1 << 16);
+    golden g = {.name = name};
+    CHECK(axl_safetensors_parse(&ar, &m, &g.st) == AXL_OK, "parse %s", path);
+    const axl_tensor *ids_t = axl_safetensors_find(&g.st, "ids");
+    size_t n = (size_t)ids_t->shape[0];
+    uint32_t *ids = malloc(n * sizeof *ids);
+    memcpy(ids, ids_t->data, n * sizeof *ids);
+
+    axl_workspace ws;
+    CHECK(axl_workspace_init(&ws, &A, n < 2 ? 2 : n, threads) == AXL_OK, "workspace");
+    axl_exec ex = {&threads, threads_for, threads};
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    CHECK(axl_encoder_forward(w, &ex, &ws, ids, n, hook, &g) == AXL_OK, "forward %s", name);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double secs = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
+
+    /* dense */
+    float dense[AXL_HIDDEN];
+    axl_head_dense(ws.x, dense);
+    const float *gd = axl_safetensors_find(&g.st, "dense")->data;
+    double dot = 0, na = 0, nb = 0;
+    for (size_t i = 0; i < AXL_HIDDEN; i++) dot += (double)dense[i] * gd[i], na += (double)dense[i] * dense[i], nb += (double)gd[i] * gd[i];
+    double cos = dot / sqrt(na * nb);
+
+    /* sparse per token and pooled */
+    float *sw = malloc(n * sizeof *sw);
+    axl_head_sparse_tokens(w, ws.x, n, sw);
+    const float *gs = axl_safetensors_find(&g.st, "sparse_token")->data;
+    double smax = 0;
+    for (size_t i = 0; i < n; i++)
+        if (fabs((double)sw[i] - gs[i]) > smax) smax = fabs((double)sw[i] - gs[i]);
+    int presence_mismatch = 0;
+    for (size_t i = 0; i < n; i++)
+        if ((sw[i] > 0) != (gs[i] > 0) && fmax(sw[i], gs[i]) > 1e-4) presence_mismatch++;
+
+    printf("%-12s %5zu tokens %2zu thr %8.2fs  dense cos %.9f  sparse max|d| %.2e  presence mismatches %d\n", name,
+           n, threads, secs, cos, smax, presence_mismatch);
+    CHECK(cos >= 0.99999, "%s dense cosine %.9f", name, cos);
+    CHECK(smax <= 1e-4, "%s sparse max diff %.3e", name, smax);
+    CHECK(presence_mismatch == 0, "%s sparse id presence", name);
+
+    /* thread invariance: a 1-thread rerun must be bit-identical */
+    if (threads > 1 && n <= 128 && !dump_dir) {
+        float *first = malloc(n * AXL_HIDDEN * sizeof(float));
+        memcpy(first, ws.x, n * AXL_HIDDEN * sizeof(float));
+        CHECK(axl_encoder_forward(w, &axl_exec_serial, &ws, ids, n, NULL, NULL) == AXL_OK, "serial rerun");
+        CHECK(!memcmp(first, ws.x, n * AXL_HIDDEN * sizeof(float)), "%s: 1-thread and %zu-thread results differ",
+              name, threads);
+        free(first);
+    }
+    if (dump_dir) {
+        char out[1024];
+        snprintf(out, sizeof out, "%s/%s.hidden.f32", dump_dir, name);
+        FILE *f = fopen(out, "wb");
+        if (f) fwrite(ws.x, sizeof(float), n * AXL_HIDDEN, f), fclose(f);
+        snprintf(out, sizeof out, "%s/%s.sparse.f32", dump_dir, name);
+        f = fopen(out, "wb");
+        if (f) fwrite(sw, sizeof(float), n, f), fclose(f);
+    }
+    free(sw);
+    free(ids);
+    axl_workspace_free(&ws, &A);
+    axl_arena_free(&ar);
+    axl_unmap(&m);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc < 3) {
+        fprintf(stderr, "usage: test_encoder ARTEFACT_DIR GOLDEN_DIR [--threads N] [--long] [--case NAME]\n");
+        return 2;
+    }
+    size_t threads = 8;
+    int want_long = 0;
+    const char *only = NULL;
+    for (int i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--threads") && i + 1 < argc) threads = (size_t)atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--long")) want_long = 1;
+        else if (!strcmp(argv[i], "--case") && i + 1 < argc) only = argv[++i];
+        else if (!strcmp(argv[i], "--dump") && i + 1 < argc) dump_dir = argv[++i];
+    }
+    test_kernels();
+    axl_alloc A;
+    axl_alloc_init(&A, NULL);
+    char path[1024];
+    snprintf(path, sizeof path, "%s/model.safetensors", argv[1]);
+    axl_mapping m;
+    if (axl_map_file(path, &m)) {
+        fprintf(stderr, "%s\n", axl_last_error());
+        return 1;
+    }
+    axl_arena ar;
+    axl_arena_init(&ar, &A, 1 << 20);
+    axl_safetensors st;
+    axl_encoder_weights w;
+    if (axl_safetensors_parse(&ar, &m, &st) || axl_encoder_bind(&st, AXL_MODEL_BGE_M3, &w)) {
+        fprintf(stderr, "%s\n", axl_last_error());
+        return 1;
+    }
+    const char *cases[] = {"empty", "en_short", "hu_short", "multilingual", "hu_512", "mixed_2048", "long_8192"};
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        if (only && strcmp(only, cases[i])) continue;
+        if (!only && !want_long && (!strcmp(cases[i], "mixed_2048") || !strcmp(cases[i], "long_8192"))) continue;
+        run_case(&w, argv[2], cases[i], threads);
+    }
+    axl_arena_free(&ar);
+    axl_unmap(&m);
+    if (failures) {
+        fprintf(stderr, "%d failure(s)\n", failures);
+        return 1;
+    }
+    printf("test_encoder: ok\n");
+    return 0;
+}

@@ -1,25 +1,186 @@
 # Axl Rose
 
-> Welcome to the jungle of documents. We've got fun and games, and *ranked evidence*.
+> Welcome to the jungle of documents. We've got fun and games — and ranked evidence.
 
-Axl Rose is a C11 inference library for the **XLM-R** encoder family. It
-produces dense embeddings, sparse lexical weights and reranking scores for
-**BGE-M3** and **bge-reranker-v2-m3**. It is CPU-first (scalar reference,
-AVX2/FMA, NEON), with CUDA for bulk ingestion and reranking. It has no Python
-or framework dependency at runtime.
+Axl Rose is a C11 inference library for the **XLM-RoBERTa (XLM-R)** encoder
+family. It produces **dense embeddings, sparse lexical weights and reranking
+scores** for two models:
 
-It is the retrieval engine of the Artalis stack:
+- **BGE-M3** (`BAAI/bge-m3`, MIT): dense 1024-d embeddings and sparse
+  per-token weights.
+- **bge-reranker-v2-m3** (`BAAI/bge-reranker-v2-m3`, Apache-2.0): cross-encoder
+  relevance scores.
 
-- **Inkleberry Finn**: reasoning and generation
-- **Jev Bush**: probabilistic decisions
-- **Axl Rose**: retrieval intelligence
+It runs CPU-first, with a canonical scalar reference and, planned, NEON,
+AVX2/FMA and CUDA tiers. It has explicit ownership, recoverable errors and a
+versioned C interface, and needs no Python or framework at runtime.
 
-Status: **design** ([docs/design.md](docs/design.md)). The model selection,
-storage format and scope are backed by the Phase 0 qualification in
-`artalis-io/docintel-qualification`.
+Axl Rose is the retrieval engine of the Artalis stack:
 
-Storage, quantisation policy, candidate selection, fusion and provenance
-belong to the application (Hull), not to this library.
+| Engine | Workload |
+| --- | --- |
+| [Inkleberry Finn](https://github.com/artalis-io/inkleberry) | Reasoning and generation |
+| [Jev Bush](https://github.com/artalis-io/jev-bush) | Probabilistic decisions |
+| **Axl Rose** | Retrieval intelligence |
 
-Licence: [Apache-2.0](LICENSE). The model weights carry their own licences:
-BGE-M3 is MIT, bge-reranker-v2-m3 is Apache-2.0.
+The library computes embeddings, sparse weights and scores. Storage,
+quantisation policy, candidate selection, fusion and provenance belong to the
+application (Hull), and the library has no storage or domain dependency. See
+the [architecture](docs/design/architecture.md).
+
+## Status
+
+| Milestone | Scope | State |
+| --- | --- | --- |
+| M0 | Offline converter, validated artefact loading, exact tokenizer | **Done** ([receipt](docs/validation/m0-tokenizer-2026-12-06.md)) |
+| M1 | Scalar encoder, dense and sparse heads, sessions and execution modes, `axl_embed` | **Done** ([receipt](docs/validation/m1-encoder-2026-12-07.md)) |
+| M2 | Reranker head, pair truncation policy, `axl_rerank` | Next |
+| M3 | NEON and AVX2/FMA tiers, batching, CPU throughput targets | Planned |
+| M4 | CUDA backend for bulk ingestion and reranking | Planned |
+| M5 | Hull integration (in Hull) | Planned |
+
+The model choice, storage format and scope rest on the Phase 0 qualification
+in [`artalis-io/docintel-qualification`](https://github.com/artalis-io/docintel-qualification).
+
+## Qualification results
+
+**Tokenizer (M0):** exact token ids against HF `tokenizers` 0.23.3 for both
+models.
+
+| Gate | Result |
+| --- | ---: |
+| Real text, 122 languages (HU/EN legal, medical and news, Belebele) | 576,891 / 576,891 |
+| Unicode normalisation, Hungarian accents (precomposed and decomposed), whitespace, combining marks, scripts and emoji | all exact |
+| Truncation at 8,192 tokens, including the `truncated` flag | 1,472 / 1,472 |
+| Seeded fuzz | 60,000 / 60,000 |
+| Pair encoding with longest-first truncation | 14,383 / 14,383 |
+| Independent re-check (different sample, different reference path) | 4,876 / 4,876 |
+| Control ids produced from user text | 0 |
+
+**Encoder (M1):** scalar FP32 reference against FlagEmbedding/transformers
+FP32 and an independent float64 implementation.
+
+| Check | Result |
+| --- | --- |
+| Dense cosine, 2–512 tokens | 1.000000000 |
+| Sparse weight error, 2–512 tokens | ≤ 3.7e-6 (gate 1e-4) |
+| 8,192 tokens, error against float64 | Axl Rose 4.7e-6 sparse / 5.2e-3 hidden; torch FP32 8.6e-5 / 4.8e-2 |
+| Belebele HU and HU→EN retrieval through `axl-embed` | nDCG@10 identical to the reference to 4 decimals (dense, sparse, fused) |
+| Serial, pool and caller-executor results | bit-identical |
+| ASan, UBSan, ThreadSanitizer (Linux/GCC) | clean |
+
+The scalar reference runs at about 80 tokens/s on 8 threads of an Apple M1
+Max. It defines the numbers; throughput is M3's job.
+
+## Build
+
+```sh
+git clone https://github.com/artalis-io/axl-rose.git
+cd axl-rose
+make            # build/libaxl.a, build/axl-embed, build/example_embed
+make check      # unit, grapheme, tokenizer and fuzz tests; model-backed tests need artefacts
+```
+
+A C11 compiler, `libm` and POSIX threads are enough. The build uses
+`-ffp-contract=off` because the scalar kernels define canonical bits. Model-backed
+tests take two directories:
+
+```sh
+make check AXL_ARTEFACTS=/models/axl AXL_GOLDEN=/models/axl-golden/bge-m3
+make check-long AXL_ARTEFACTS=/models/axl AXL_GOLDEN=/models/axl-golden/bge-m3   # 2,048 and 8,192 tokens
+```
+
+AddressSanitizer does not run with Apple's toolchain on the development Mac.
+Run `make sanitize` on Linux. ThreadSanitizer on aarch64 Linux needs
+`setarch $(uname -m) -R`.
+
+## Model artefacts
+
+Axl Rose reads only validated artefacts: a directory holding
+`axl-manifest.json`, `model.safetensors` (FP32, canonical tensor names) and
+`tokenizer.json`. The SHA-256 of every file is checked at load (weight
+hashing can be skipped explicitly). The tensor table is validated exactly by
+name, dtype and shape.
+
+The published checkpoints are converted **offline** by a development tool that
+is never part of the runtime:
+
+```sh
+python tools/convert.py --model bge-m3 --source <HF snapshot of BAAI/bge-m3> --out /models/axl/bge-m3
+python tools/convert.py --model bge-reranker-v2-m3 --source <HF snapshot> --out /models/axl/bge-reranker-v2-m3
+```
+
+The converter reads pickles only with `torch.load(weights_only=True)`. It
+widens BGE-M3's FP16 sparse head exactly to FP32, verifies every output
+tensor bit for bit, and records source and output hashes in the manifest.
+Weights are never committed or redistributed here.
+
+## Embed
+
+```c
+#include <string.h>
+#include "axl.h"
+
+axl_model *model = NULL;
+axl_session *session = NULL;
+axl_embedding *e = NULL;
+axl_model_options mo = AXL_MODEL_OPTIONS_INIT;
+axl_session_options so = AXL_SESSION_OPTIONS_INIT;
+so.mode = AXL_EXEC_POOL;   /* or AXL_EXEC_SERIAL, or AXL_EXEC_CALLER with your parallel_for */
+so.threads = 8;
+
+const char *q = "Mikor kezdődik a felmondási idő?";
+axl_string text = {q, strlen(q)};   /* counted UTF-8 bytes */
+axl_status st = axl_model_load("/models/axl/bge-m3", &mo, &model);
+if (st == AXL_OK) st = axl_session_create(model, &so, &session);
+if (st == AXL_OK) st = axl_embed(session, &text, 1, NULL, &e);
+/* e->dense: 1024 floats, L2-normalised.
+ * e->sparse: (token_id, weight, begin, end), sorted by token id;
+ *            begin/end is the first occurrence's byte span in the input. */
+axl_embeddings_free(session, e, 1);
+axl_session_free(session);
+axl_model_free(model);
+```
+
+See [`examples/embed.c`](examples/embed.c). `build/axl-embed` embeds a JSONL
+file of `{"id", "text"}` records into a dense matrix and a sparse JSONL file.
+
+**Contracts:**
+- **Input text is literal.** Strings such as `<s>` or `<mask>` in user text
+  never become control tokens; only the engine inserts them.
+- **Results never depend on the execution mode or thread count.**
+- **Lifetimes:** a model is immutable and shareable across threads. A session
+  runs one call at a time. Results own their memory.
+- **Errors:** failures set every output to NULL or zero, and
+  `axl_last_error()` describes the calling thread's last failure.
+
+## Project structure
+
+```text
+axl-rose/
+├── include/axl.h        Public C interface (versioned; struct_size/api_version)
+├── src/
+│   ├── core/            Errors, allocator, arena, mapping, SHA-256, strict JSON
+│   ├── model/           Artefact loading, safetensors validation, Unicode
+│   │                    graphemes, exact XLM-R tokenizer, public model API
+│   └── engine/          Canonical scalar kernels, encoder, heads, sessions/executors
+├── cli/                 Thin command-line client (axl-embed)
+├── examples/            Public-API consumers
+├── test/                Unit, conformance, golden and API tests (+ test/data)
+├── fuzz/                JSON, safetensors and tokenizer fuzz targets (+ seed corpora)
+├── tools/               Offline converter, reference generators, qualification
+│                        harnesses (Python; never a runtime dependency)
+├── config/sources.mk    Canonical source membership
+├── mk/toolchain.mk      Compiler and numerical policy
+└── docs/                Architecture, structure, dated validation receipts
+```
+
+See [project structure](docs/project-structure.md) for ownership boundaries and
+the [documentation index](docs/README.md) for everything else.
+
+## Licence
+
+[Apache-2.0](LICENSE). See [NOTICE](NOTICE) and [THIRD_PARTY.md](THIRD_PARTY.md)
+for attribution: Jev Bush (0BSD), fdlibm, unicode-segmentation and Unicode
+data. Model weights carry their own licences (BGE-M3: MIT;
+bge-reranker-v2-m3: Apache-2.0) and are not included.

@@ -1,0 +1,52 @@
+/*
+ * Minimal Axl Rose consumer: load BGE-M3, embed two texts, print their dense
+ * cosine similarity and the strongest sparse lexical terms.
+ *
+ *   cc -O2 -std=c11 -Iinclude examples/embed.c build/libaxl.a -lm -lpthread -o example_embed
+ *   ./example_embed /path/to/artefacts/bge-m3 "első szöveg" "second text"
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "axl.h"
+
+int main(int argc, char **argv)
+{
+    if (argc != 4) {
+        fprintf(stderr, "usage: %s MODEL_DIR TEXT_A TEXT_B\n", argv[0]);
+        return 2;
+    }
+    axl_model *model = NULL;
+    axl_session *session = NULL;
+    axl_embedding *e = NULL;
+    axl_model_options mo = AXL_MODEL_OPTIONS_INIT; /* verifies every SHA-256 in axl-manifest.json */
+    axl_session_options so = AXL_SESSION_OPTIONS_INIT;
+    so.mode = AXL_EXEC_POOL; /* internal bounded pool; AXL_EXEC_CALLER plugs in a host executor */
+    so.threads = 4;
+    axl_string texts[2] = {{argv[2], strlen(argv[2])}, {argv[3], strlen(argv[3])}};
+
+    axl_status st = axl_model_load(argv[1], &mo, &model);
+    if (st == AXL_OK) st = axl_session_create(model, &so, &session);
+    if (st == AXL_OK) st = axl_embed(session, texts, 2, NULL, &e);
+    if (st != AXL_OK) {
+        fprintf(stderr, "error: %s: %s\n", axl_status_string(st), axl_last_error());
+        axl_session_free(session);
+        axl_model_free(model);
+        return 1;
+    }
+    double dot = 0;
+    for (size_t i = 0; i < e[0].dense_dim; i++) dot += (double)e[0].dense[i] * e[1].dense[i];
+    printf("dense cosine: %.4f\n", dot);
+    for (int t = 0; t < 2; t++) {
+        printf("text %d: %u tokens, %zu sparse terms; strongest:", t, e[t].tokens, e[t].sparse_count);
+        const axl_sparse_term *best = NULL;
+        for (size_t i = 0; i < e[t].sparse_count; i++)
+            if (!best || e[t].sparse[i].weight > best->weight) best = &e[t].sparse[i];
+        if (best) printf(" \"%.*s\" (%.3f)", (int)(best->end - best->begin), texts[t].data + best->begin, best->weight);
+        printf("\n");
+    }
+    axl_embeddings_free(session, e, 2);
+    axl_session_free(session);
+    axl_model_free(model);
+    return 0;
+}

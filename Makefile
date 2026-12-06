@@ -1,50 +1,68 @@
-# Axl Rose build. Scalar reference build only at M0.
-CC ?= cc
-CFLAGS ?= -O2 -g
-WARN = -std=c11 -Wall -Wextra -pedantic -Werror -Wshadow -Wstrict-prototypes -Wmissing-prototypes
-# Evaluate floating-point expressions as written (no implicit FMA contraction).
-FPFLAGS = -ffp-contract=off
-CPPFLAGS += -Iinclude -Isrc
-LIB_SRC = src/foundation.c src/json.c src/safetensors.c src/grapheme.c \
-          src/tokenizer.c src/model.c
-TEST_SRC = test/test_foundation.c
+# Axl Rose: XLM-R retrieval inference (BGE-M3, bge-reranker-v2-m3) in C11.
+# Scalar reference backend (milestone M1). See README.md and docs/README.md.
 
+include mk/toolchain.mk
+include config/sources.mk
+
+CPPFLAGS += -Iinclude $(AXL_PRIVATE_INCLUDE)
 BUILD = build
-LIB_OBJ = $(LIB_SRC:src/%.c=$(BUILD)/%.o)
+LIB_OBJ = $(addprefix $(BUILD)/,$(notdir $(AXL_LIB_SRC:.c=.o)))
+HEADERS = include/axl.h $(AXL_PRIVATE_HEADERS)
 
-all: $(BUILD)/libaxl.a
+vpath %.c src/core src/model src/engine
 
-$(BUILD)/%.o: src/%.c src/internal.h include/axl.h | $(BUILD)
+all: $(BUILD)/libaxl.a $(BUILD)/axl-embed $(BUILD)/example_embed
+
+$(BUILD)/%.o: %.c $(HEADERS) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(WARN) $(FPFLAGS) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/libaxl.a: $(LIB_OBJ)
 	ar rcs $@ $^
 
-$(BUILD)/test_foundation: test/test_foundation.c $(BUILD)/libaxl.a
-	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) $< $(BUILD)/libaxl.a -lm -o $@
+# Command-line client and public-API example
+$(BUILD)/axl-embed: cli/embed.c $(BUILD)/libaxl.a
+	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
 
-$(BUILD)/grapheme.o: src/grapheme_tables.h
+$(BUILD)/example_embed: examples/embed.c $(BUILD)/libaxl.a
+	$(CC) -Iinclude $(WARN) $(CFLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
 
-$(BUILD)/test_grapheme: test/test_grapheme.c $(BUILD)/libaxl.a
-	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) $< $(BUILD)/libaxl.a -o $@
+# Tests
+$(BUILD)/test_%: test/test_%.c $(BUILD)/libaxl.a
+	$(CC) $(CPPFLAGS) $(WARN) $(FPFLAGS) $(CFLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
 
-$(BUILD)/test_tokenizer: test/test_tokenizer.c $(BUILD)/libaxl.a
-	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) $< $(BUILD)/libaxl.a -lm -o $@
+# Fuzz targets: standalone drivers by default; FUZZ=libfuzzer builds libFuzzer entry points.
+ifeq ($(FUZZ),libfuzzer)
+FUZZ_FLAGS = -DAXL_LIBFUZZER -fsanitize=fuzzer,address,undefined
+endif
+$(BUILD)/fuzz_%: fuzz/fuzz_%.c $(BUILD)/libaxl.a
+	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) $(FUZZ_FLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
 
 $(BUILD):
 	mkdir -p $@
 
-# AXL_ARTEFACTS: directory containing bge-m3/ and bge-reranker-v2-m3/ (optional for unit tests)
-check: $(BUILD)/test_foundation $(BUILD)/test_grapheme $(BUILD)/test_tokenizer
+# AXL_ARTEFACTS: directory with bge-m3/ and bge-reranker-v2-m3/ (tools/convert.py).
+# AXL_GOLDEN: bge-m3 golden fixtures (tools/golden.py). Model-backed tests skip without them.
+check: $(addprefix $(BUILD)/,$(AXL_TESTS) $(AXL_FUZZ))
 	$(BUILD)/test_foundation $(AXL_ARTEFACTS)
 	$(BUILD)/test_grapheme test/data/GraphemeBreakTest.txt
 	$(BUILD)/test_tokenizer $(AXL_ARTEFACTS)
+	$(BUILD)/fuzz_json fuzz/corpus/json
+	$(BUILD)/fuzz_safetensors fuzz/corpus/safetensors
+	@if [ -n "$(AXL_ARTEFACTS)" ]; then $(BUILD)/fuzz_tokenizer $(AXL_ARTEFACTS)/bge-m3/tokenizer.json; fi
+	@if [ -n "$(AXL_ARTEFACTS)" ] && [ -n "$(AXL_GOLDEN)" ]; then \
+	    $(BUILD)/test_encoder $(AXL_ARTEFACTS)/bge-m3 $(AXL_GOLDEN) && \
+	    $(BUILD)/test_api $(AXL_ARTEFACTS) $(AXL_GOLDEN); \
+	else echo "test_encoder/test_api: skipped (set AXL_ARTEFACTS and AXL_GOLDEN)"; fi
 
+# Long sequences (2048 and 8192 tokens; several minutes on CPU).
+check-long: $(BUILD)/test_encoder
+	$(BUILD)/test_encoder $(AXL_ARTEFACTS)/bge-m3 $(AXL_GOLDEN) --long
+
+# AddressSanitizer does not run with Apple's toolchain here; use a Linux host (README).
 sanitize:
-	$(MAKE) BUILD=build-asan CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
-	    LDFLAGS="-fsanitize=address,undefined" check
+	$(MAKE) BUILD=build-asan CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" check
 
 clean:
-	rm -rf build build-asan
+	rm -rf build build-asan build-tsan
 
-.PHONY: all check sanitize clean
+.PHONY: all check check-long sanitize clean

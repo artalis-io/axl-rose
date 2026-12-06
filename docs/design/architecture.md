@@ -55,7 +55,7 @@ session objects.
 
 - **Only safetensors is read.** BGE-M3 is published as `pytorch_model.bin`
   plus `sparse_linear.pt`, both pickles. A development-time converter,
-  `tools/convert_bge_m3.py` (Python, never needed at runtime), writes one
+  `tools/convert.py` (Python, never needed at runtime), writes one
   `model.safetensors` containing the encoder and the `sparse_linear` head,
   plus `axl-manifest.json`. The manifest records the source revision, the
   source file SHA-256s, the output SHA-256 and the tensor table. The reranker
@@ -204,21 +204,13 @@ Every public struct carries `struct_size`, and options carry `api_version`.
 Results own their memory. On failure, every output is set to NULL or zero. A
 custom allocator and log callback are accepted, as in `jb_model_load_ex`.
 
-## 9. Repository layout (planned)
+## 9. Repository layout
 
-```
-include/axl.h            public API
-src/foundation.c         errors, allocator, arena, threads, mmap, SHA-256
-src/safetensors.c        bounded header parser, tensor table validation
-src/tokenizer/           charsmap (double array), normaliser, metaspace, unigram viterbi
-src/encoder.c            embeddings, layer, attention (tiled), heads
-src/kernels_{scalar,neon,avx2}.c, src/cuda/   backends
-src/api.c
-tools/convert_bge_m3.py  pickle → safetensors + manifest (dev only)
-tools/golden.py          reference outputs for fixtures (dev only)
-test/                    unit, golden, invariance, allocation-failure, fuzz (tokenizer, safetensors)
-bench/                   tokens/s per backend; ingest and rerank throughput
-```
+See [project structure](../project-structure.md). The source groups are
+`src/core` (foundation, JSON), `src/model` (artefacts, safetensors, graphemes,
+tokenizer, model API) and `src/engine` (kernels, encoder, heads, sessions).
+The SIMD tiers (M3) and CUDA (M4) will add `src/engine/kernels_{neon,avx2}.c`
+and `src/cuda/`, keeping `kernels.h` as the canonical scalar definition.
 
 ## 10. Milestones
 

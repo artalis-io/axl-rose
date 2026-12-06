@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "encoder.h"
 #include "internal.h"
 
 #define AXL_VERSION_STRING "0.1.0-m0"
@@ -32,7 +33,13 @@ struct axl_model {
     char weights_sha256[65];
     char tokenizer_sha256[65];
     axl_tokenizer *tokenizer;
+    axl_encoder_weights weights_bound; /* views into `weights` */
 };
+
+const axl_encoder_weights *axl_model_weights(const axl_model *m) { return &m->weights_bound; }
+const axl_tokenizer *axl_model_tokenizer(const axl_model *m) { return m->tokenizer; }
+const axl_alloc *axl_model_alloc(const axl_model *m) { return &m->alloc; }
+axl_model_kind axl_model_kind_of(const axl_model *m) { return m->kind; }
 
 const char *axl_version(void) { return AXL_VERSION_STRING; }
 uint32_t axl_api_version(void) { return AXL_API_VERSION; }
@@ -285,6 +292,8 @@ axl_status axl_model_load(const char *dir, const axl_model_options *opt, axl_mod
         goto fail;
     }
     s = check_tensors(m);
+    if (s) goto fail;
+    s = axl_encoder_bind(&m->tensors, m->kind, &m->weights_bound);
     if (s) goto fail;
 
     axl_free(&m->alloc, path);
