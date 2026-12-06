@@ -1,0 +1,208 @@
+/*
+ * Internal interfaces shared by the Axl Rose modules. Not installed.
+ * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
+ */
+#ifndef AXL_INTERNAL_H
+#define AXL_INTERNAL_H
+
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "axl.h"
+
+#if defined(__GNUC__) || defined(__clang__)
+#define AXL_PRINTF(a, b) __attribute__((format(printf, a, b)))
+#define AXL_UNUSED __attribute__((unused))
+#else
+#define AXL_PRINTF(a, b)
+#define AXL_UNUSED
+#endif
+
+/* ---- errors (foundation.c) ---------------------------------------------- */
+
+/* Records a thread-local message for axl_last_error() and returns status. */
+axl_status axl_fail(axl_status status, const char *fmt, ...) AXL_PRINTF(2, 3);
+void axl_clear_error(void);
+
+/* ---- allocation (foundation.c) ------------------------------------------ */
+
+typedef struct {
+    void *context;
+    axl_allocate_fn allocate;
+    axl_reallocate_fn reallocate;
+    axl_release_fn release;
+} axl_alloc;
+
+/* Copies a validated public allocator; all-NULL selects the C library. */
+axl_status axl_alloc_init(axl_alloc *out, const axl_allocator *in);
+void *axl_malloc(const axl_alloc *a, size_t size);
+void *axl_calloc(const axl_alloc *a, size_t count, size_t size); /* overflow-checked */
+void *axl_realloc(const axl_alloc *a, void *p, size_t size);
+void axl_free(const axl_alloc *a, void *p);
+/* count * size with overflow detection. */
+bool axl_mul_overflow(size_t count, size_t size, size_t *out);
+
+/* Bump arena for parse trees and immutable tables. Freed as a whole. */
+typedef struct axl_arena_chunk axl_arena_chunk;
+typedef struct {
+    const axl_alloc *alloc;
+    axl_arena_chunk *head;
+    size_t chunk_size;
+    size_t total;
+} axl_arena;
+
+void axl_arena_init(axl_arena *arena, const axl_alloc *alloc, size_t chunk_size);
+void *axl_arena_alloc(axl_arena *arena, size_t size, size_t align); /* NULL on OOM */
+void axl_arena_free(axl_arena *arena);
+
+/* ---- files (foundation.c) ------------------------------------------------ */
+
+typedef struct {
+    const uint8_t *data;
+    size_t size;
+    void *handle; /* platform state */
+} axl_mapping;
+
+/* Read-only memory map of a whole regular file. */
+axl_status axl_map_file(const char *path, axl_mapping *out);
+void axl_unmap(axl_mapping *mapping);
+/* Reads a whole regular file of at most max_size bytes (allocated with a). */
+axl_status axl_read_file(const axl_alloc *a, const char *path, size_t max_size, uint8_t **out,
+                         size_t *size);
+/* dir + "/" + name into a fresh allocation. */
+char *axl_path_join(const axl_alloc *a, const char *dir, const char *name);
+
+/* ---- SHA-256 (foundation.c) ---------------------------------------------- */
+
+void axl_sha256(const void *data, size_t size, uint8_t digest[32]);
+void axl_hex(const uint8_t *bytes, size_t n, char *out /* 2n+1 */);
+
+/* ---- logging (foundation.c) ---------------------------------------------- */
+
+typedef struct {
+    void *context;
+    axl_log_fn fn;
+} axl_logger;
+void axl_log(const axl_logger *logger, axl_log_level level, const char *fmt, ...) AXL_PRINTF(3, 4);
+
+/* ---- JSON (json.c) --------------------------------------------------------
+ * Bounded, strict RFC 8259 parser into an arena: UTF-8 validated, duplicate
+ * object keys rejected, nesting depth limited, numbers parsed independently
+ * of the process locale. Strings are decoded (escapes, surrogate pairs) and
+ * counted; they may contain NUL. */
+
+typedef enum {
+    AXL_JSON_NULL,
+    AXL_JSON_FALSE,
+    AXL_JSON_TRUE,
+    AXL_JSON_NUMBER,
+    AXL_JSON_STRING,
+    AXL_JSON_ARRAY,
+    AXL_JSON_OBJECT
+} axl_json_kind;
+
+typedef struct axl_json axl_json;
+typedef struct {
+    const char *key;
+    size_t key_length;
+    axl_json *value;
+} axl_json_member;
+
+struct axl_json {
+    axl_json_kind kind;
+    union {
+        double number;
+        struct {
+            const char *data;
+            size_t length;
+        } string;
+        struct {
+            axl_json **items;
+            size_t count;
+        } array;
+        struct {
+            axl_json_member *members;
+            size_t count;
+        } object;
+    } u;
+};
+
+#define AXL_JSON_MAX_DEPTH 64
+
+/* On failure returns AXL_ERROR_MODEL (via axl_fail) naming `what` and the byte offset. */
+axl_status axl_json_parse(axl_arena *arena, const char *text, size_t length, const char *what,
+                          axl_json **out);
+/* Member lookup by key; NULL if absent or obj is not an object. */
+const axl_json *axl_json_get(const axl_json *obj, const char *key);
+bool axl_json_is_string(const axl_json *v, const char *literal);
+/* Exactly-representable non-negative integer, else false. */
+bool axl_json_u64(const axl_json *v, uint64_t *out);
+
+/* ---- Unicode grapheme segmentation (grapheme.c) ---------------------------
+ * Extended grapheme clusters exactly as unicode-segmentation 1.13.3 (Unicode
+ * 17.0.0), the crate HF tokenizers 0.23.3 uses. Input must be valid UTF-8.
+ * Returns the byte offset of the next boundary after `pos` (pos < length). */
+size_t axl_grapheme_next(const uint8_t *text, size_t length, size_t pos);
+
+/* ---- tokenizer (tokenizer.c) ---------------------------------------------- */
+
+typedef struct axl_tokenizer axl_tokenizer;
+
+/* Builds the tokenizer from a parsed tokenizer.json of the XLM-R/BGE-M3 family
+ * (Precompiled + Replace normalizer, Metaspace, Unigram, Roberta template).
+ * Anything else is rejected. Tables are allocated from `arena`. */
+axl_status axl_tokenizer_build(axl_arena *arena, const axl_json *root, axl_tokenizer **out);
+uint32_t axl_tokenizer_vocab_size(const axl_tokenizer *t);
+
+typedef struct {
+    axl_token *tokens; /* allocated with alloc; owned by caller */
+    size_t count;
+    size_t untruncated_count;
+    uint32_t truncated;
+} axl_token_list;
+
+/* Single sequence. max_tokens (0 = unlimited) includes specials when
+ * add_special; with specials it must be 0 or >= 2. Text must be valid UTF-8
+ * (AXL_ERROR_INVALID_ARGUMENT otherwise). Offsets are byte spans of `text`. */
+axl_status axl_tokenizer_encode(const axl_tokenizer *t, const axl_alloc *alloc, const char *text,
+                                size_t length, bool add_special, uint32_t max_tokens,
+                                axl_token_list *out);
+
+/* Pair <s> A </s></s> B </s>. max_tokens (0 = unlimited) includes the four
+ * specials; over the limit, contents are cut with HF's longest_first rule. */
+axl_status axl_tokenizer_encode_pair(const axl_tokenizer *t, const axl_alloc *alloc, const char *a,
+                                     size_t a_length, const char *b, size_t b_length, uint32_t max_tokens,
+                                     axl_token_list *out);
+
+/* Special token ids of the XLM-R vocabulary. */
+enum { AXL_TOKEN_BOS = 0, AXL_TOKEN_PAD = 1, AXL_TOKEN_EOS = 2, AXL_TOKEN_UNK = 3 };
+
+/* ---- safetensors (safetensors.c) ----------------------------------------- */
+
+/* I32 is accepted for test fixtures; model weights are bound as F32 only. */
+typedef enum { AXL_DTYPE_F32 = 1, AXL_DTYPE_F16 = 2, AXL_DTYPE_BF16 = 3, AXL_DTYPE_I32 = 4 } axl_dtype;
+
+typedef struct {
+    const char *name;
+    axl_dtype dtype;
+    uint32_t rank;
+    uint64_t shape[4];
+    const void *data; /* inside the mapping, 4-byte aligned for F32 */
+    uint64_t size;    /* bytes */
+} axl_tensor;
+
+typedef struct {
+    axl_tensor *tensors;
+    size_t count;
+    const axl_json *metadata; /* __metadata__ object or NULL */
+} axl_safetensors;
+
+/* Parses and validates the header of a mapped file: bounded header, strict
+ * JSON, known dtypes, shapes consistent with byte ranges, ranges in bounds,
+ * sorted, non-overlapping and covering the data section exactly. */
+axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_safetensors *out);
+const axl_tensor *axl_safetensors_find(const axl_safetensors *st, const char *name);
+
+#endif

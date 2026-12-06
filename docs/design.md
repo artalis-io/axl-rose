@@ -80,7 +80,8 @@ session objects.
    exactly as SentencePiece does: longest match, falling back to one UTF-8
    character.
 2. **Pre-tokeniser:** Metaspace (`▁`, add_prefix_space). Spaces become `▁` and
-   a leading `▁` is added.
+   a leading `▁` is added. (The reranker's chain is Precompiled → Strip(right) →
+   Replace(" {2,}" → "▁"); BGE-M3 has no Strip and replaces runs with " ".)
 3. **Model:** Unigram with 250,002 pieces and their scores, unknown-token id 3,
    no byte fallback. Viterbi segmentation over a trie of pieces, with the same
    unknown-piece score rule as the HF Unigram implementation.
@@ -88,10 +89,26 @@ session objects.
    `<s> A </s></s> B </s>`. Special token ids: `<s>`=0, `<pad>`=1, `</s>`=2,
    `<unk>`=3, `<mask>`=250001.
 
-**Policy decision (proposed): input text is always literal.** HF's default
-turns the string `<s>` inside user text into the special token. Axl Rose
-will not, so text cannot inject control tokens. This deliberately differs from
-the reference; tests compare against a reference configured the same way.
+**Decision (2026-12-06): input text is always literal.** User-supplied
+special-token strings such as `<s>` stay literal text; only the engine inserts
+control tokens. This deliberately differs from the HF default, which matches
+added tokens inside text. The 100k-passage equivalence gate compares against
+HF with `split_special_tokens=True`, which treats them literally as Axl Rose
+does. A separate test qualifies the deviation: it documents and checks what
+HF's default does with such strings and what Axl Rose does.
+
+**Reference semantics (finding, 2026-12-06):** the reference is the published
+`tokenizer.json` as executed by HF `tokenizers` 0.23.3, which is what
+transformers 4.x (BGE-M3 was trained with 4.33) runs. transformers 5.x does
+not load that file verbatim. Its rewritten `XLMRobertaTokenizer` builds
+Precompiled → WhitespaceSplit → Metaspace and drops the Replace/Strip
+normalisers. On 13,046 real qualification texts, 312 (2.4%) differ, all in
+exactly one way: text ending in whitespace gets a final `▁` (id 6) under
+`tokenizer.json` and none under v5. Random code-point soup adds rare cases
+around U+0085/U+2029. The reranker's file strips trailing whitespace, so it
+agrees with v5 on real text. **Decision:** Axl Rose follows `tokenizer.json`
+exactly. Hull strips trailing whitespace from passages and queries before
+embedding (canonical text for provenance), so both behaviours coincide.
 
 **Truncation is explicit and per role:** maximum query tokens, maximum passage
 tokens and a total cap (8,192 by default). The AILA finding means passages
@@ -145,8 +162,11 @@ Tolerance gates, against the scalar backend and against the reference
 - reranker logit absolute error ≤ 1e-3;
 - end-to-end ΔnDCG@10 = 0 within noise on the qualification sets.
 
-Threads: an internal fixed pool, created by the session (no OpenMP
-requirement), so Hull can bound and account for threads. A model is
+**Execution modes (decision 2026-12-06):** (a) single-threaded reference;
+(b) an internal bounded thread pool for standalone consumers; (c) a
+caller-supplied executor (a parallel-for callback with a context), which is
+how Hull integrates so it can schedule and account for threads. No OpenMP
+requirement. A model is
 immutable and shareable; a session owns its workspace, and one call runs at a
 time per session, as in Jev Bush.
 
@@ -211,13 +231,22 @@ bench/                   tokens/s per backend; ingest and rerank throughput
 | M4 | CUDA backend | Tolerance gates; bulk ingest and rerank throughput on GB10 and RTX PRO 6000 |
 | M5 | Hull integration (in Hull, not here) | End-to-end qualification on the frozen acceptance set |
 
-## 11. Open questions for the owner
+## 11. Decisions (owner, 2026-12-06)
 
-1. **Literal special tokens** (section 4): confirm the deviation from the HF default.
-2. **Shared kernel library:** extract the GEMM/LayerNorm/GELU kernels from Jev
-   Bush incrementally now, or keep Axl Rose's kernels local until M3 and
-   extract afterwards?
-3. **Threading model inside Hull:** an internal pool owned by the session, or
-   a caller-provided executor callback so Hull schedules the work?
-4. **Weight precision roadmap:** is FP32-only acceptable for v1 at 2.27 GB per
-   model, about 4.5 GB for both on CPU nodes?
+1. **Literal text:** yes (section 4). Qualified separately from the
+   equivalence gate.
+2. **Shared kernels:** after M3. Reuse appropriately attributed Jev Bush
+   kernels where they apply, without refactoring Jev Bush. Extract common
+   code once both engines are independently qualified.
+3. **Threading:** single-threaded reference, internal bounded pool, and a
+   caller-supplied executor (section 7).
+4. **Weights:** FP32 for M0–M3. FP16 and INT8 weight storage are on the v1
+   production roadmap, and retrieval and reranking quality are qualified
+   separately for each precision.
+
+**M0 additions:** exact tokenizer agreement is required, beyond the 100k
+passages, on Unicode normalisation, Hungarian accents (precomposed and
+combining), unusual whitespace, combining character sequences, multilingual
+scripts and maximum-length truncation. The pickle converter stays strictly
+offline and outside the production runtime; Axl Rose reads only validated
+safetensors artefacts.
