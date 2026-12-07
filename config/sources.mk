@@ -11,5 +11,5 @@ AXL_LIB_SRC = $(AXL_CORE_SRC) $(AXL_MODEL_SRC) $(AXL_ENGINE_SRC)
 AXL_PRIVATE_INCLUDE = -Isrc/core -Isrc/model -Isrc/engine
 AXL_PRIVATE_HEADERS = src/core/internal.h src/model/grapheme_tables.h src/engine/encoder.h src/engine/kernels.h
 
-AXL_TESTS = test_foundation test_grapheme test_tokenizer test_encoder test_api
+AXL_TESTS = test_foundation test_grapheme test_tokenizer test_encoder test_api test_rerank
 AXL_FUZZ  = fuzz_json fuzz_safetensors fuzz_tokenizer

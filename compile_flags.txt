@@ -1,6 +1,8 @@
 -std=c11
 -Iinclude
--Isrc
+-Isrc/core
+-Isrc/model
+-Isrc/engine
 -Wall
 -Wextra
 -pedantic

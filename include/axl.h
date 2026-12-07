@@ -211,6 +211,37 @@ AXL_API axl_status axl_embed(axl_session *session, const axl_string *texts, size
                              const axl_embed_options *options, axl_embedding **out);
 AXL_API void axl_embeddings_free(axl_session *session, axl_embedding *embeddings, size_t n);
 
+/* ---- bge-reranker-v2-m3 relevance scores (M2) --------------------------------
+ * Each (query, passage) pair is encoded as <s> query </s></s> passage </s>.
+ *
+ * AXL_TRUNCATE_PASSAGE (default): the query is cut to max_query_tokens and the
+ *   passage takes the rest of max_tokens. Truncation never shortens the query
+ *   to make room for a long passage.
+ * AXL_TRUNCATE_LONGEST_FIRST: Hugging Face's longest_first pair truncation to
+ *   max_tokens (max_query_tokens ignored). Provided for exact comparison with
+ *   HF/FlagEmbedding pipelines.
+ *
+ * Score relevance on passages, not whole long documents: pool passage scores
+ * per document in the application. */
+
+typedef uint32_t axl_truncation;
+enum { AXL_TRUNCATE_PASSAGE = 0, AXL_TRUNCATE_LONGEST_FIRST = 1 };
+
+typedef struct {
+    size_t struct_size;
+    uint32_t max_tokens;       /* per pair including the four specials (6..8192); 0 = 1024 */
+    uint32_t max_query_tokens; /* AXL_TRUNCATE_PASSAGE only; 0 = 256; at most max_tokens - 5 */
+    axl_truncation truncation;
+} axl_rerank_options;
+
+#define AXL_RERANK_OPTIONS_INIT {sizeof(axl_rerank_options), 1024u, 256u, AXL_TRUNCATE_PASSAGE}
+
+/* Requires a bge-reranker-v2-m3 model. Writes n raw logits to scores (higher
+ * is more relevant; apply a sigmoid for a 0..1 value). If truncated is not
+ * NULL it receives n flags marking pairs that were truncated. */
+AXL_API axl_status axl_rerank(axl_session *session, axl_string query, const axl_string *passages, size_t n,
+                              const axl_rerank_options *options, float *scores, uint32_t *truncated);
+
 AXL_API const char *axl_version(void);
 AXL_API uint32_t axl_api_version(void);
 AXL_API const char *axl_status_string(axl_status status);

@@ -1,0 +1,96 @@
+/*
+ * axl-rerank: score (query, passage) pairs with bge-reranker-v2-m3.
+ *
+ *   axl-rerank MODEL_DIR IN.jsonl OUT.jsonl [--threads N] [--max-tokens N]
+ *              [--max-query-tokens N] [--longest-first]
+ *
+ * IN: {"id", "query", "passage"} per line. OUT: {"id", "score", "truncated"}.
+ * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
+ */
+#define _POSIX_C_SOURCE 200809L
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "axl.h"
+#include "internal.h"
+
+int main(int argc, char **argv)
+{
+    if (argc < 4) {
+        fprintf(stderr, "usage: axl-rerank MODEL_DIR IN.jsonl OUT.jsonl [--threads N] [--max-tokens N] "
+                        "[--max-query-tokens N] [--longest-first]\n");
+        return 2;
+    }
+    unsigned threads = 8;
+    axl_rerank_options ro = AXL_RERANK_OPTIONS_INIT;
+    for (int i = 4; i < argc; i++) {
+        if (!strcmp(argv[i], "--longest-first")) ro.truncation = AXL_TRUNCATE_LONGEST_FIRST;
+        else if (i + 1 < argc && !strcmp(argv[i], "--threads")) threads = (unsigned)atoi(argv[++i]);
+        else if (i + 1 < argc && !strcmp(argv[i], "--max-tokens")) ro.max_tokens = (uint32_t)atoi(argv[++i]);
+        else if (i + 1 < argc && !strcmp(argv[i], "--max-query-tokens")) ro.max_query_tokens = (uint32_t)atoi(argv[++i]);
+    }
+    axl_model_options mo = AXL_MODEL_OPTIONS_INIT;
+    axl_model *m = NULL;
+    axl_session *s = NULL;
+    axl_session_options so = AXL_SESSION_OPTIONS_INIT;
+    so.mode = threads > 1 ? AXL_EXEC_POOL : AXL_EXEC_SERIAL;
+    so.threads = threads;
+    if (axl_model_load(argv[1], &mo, &m) || axl_session_create(m, &so, &s)) {
+        fprintf(stderr, "%s\n", axl_last_error());
+        return 1;
+    }
+    axl_alloc A;
+    axl_alloc_init(&A, NULL);
+    axl_mapping in;
+    FILE *out = fopen(argv[3], "w");
+    if (axl_map_file(argv[2], &in) || !out) {
+        fprintf(stderr, "cannot open input or output\n");
+        return 1;
+    }
+    const char *p = (const char *)in.data, *end = p + in.size;
+    size_t count = 0;
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    while (p < end) {
+        const char *nl = memchr(p, '\n', (size_t)(end - p));
+        size_t len = nl ? (size_t)(nl - p) : (size_t)(end - p);
+        if (len) {
+            axl_arena ar;
+            axl_arena_init(&ar, &A, 1 << 16);
+            axl_json *r;
+            const axl_json *id, *q, *ps;
+            if (axl_json_parse(&ar, p, len, "input", &r) || !(id = axl_json_get(r, "id")) || id->kind != AXL_JSON_STRING ||
+                !(q = axl_json_get(r, "query")) || q->kind != AXL_JSON_STRING || !(ps = axl_json_get(r, "passage")) ||
+                ps->kind != AXL_JSON_STRING) {
+                fprintf(stderr, "line %zu: need string id, query and passage\n", count + 1);
+                return 1;
+            }
+            axl_string qs = {q->u.string.data, q->u.string.length}, pss = {ps->u.string.data, ps->u.string.length};
+            float score;
+            uint32_t tr;
+            if (axl_rerank(s, qs, &pss, 1, &ro, &score, &tr)) {
+                fprintf(stderr, "line %zu: %s\n", count + 1, axl_last_error());
+                return 1;
+            }
+            fprintf(out, "{\"id\":\"%.*s\",\"score\":%.9g,\"truncated\":%u}\n", (int)id->u.string.length,
+                    id->u.string.data, (double)score, tr);
+            axl_arena_free(&ar);
+            if (++count % 50 == 0) {
+                clock_gettime(CLOCK_MONOTONIC, &t1);
+                fprintf(stderr, "%zu pairs, %.1f s\n", count,
+                        (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9);
+            }
+        }
+        p += len + 1;
+    }
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    fprintf(stderr, "done: %zu pairs in %.1f s\n", count,
+            (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9);
+    fclose(out);
+    axl_unmap(&in);
+    axl_session_free(s);
+    axl_model_free(m);
+    return 0;
+}

@@ -34,8 +34,8 @@ the [architecture](docs/design/architecture.md).
 | --- | --- | --- |
 | M0 | Offline converter, validated artefact loading, exact tokenizer | **Done** ([receipt](docs/validation/m0-tokenizer-2026-12-06.md)) |
 | M1 | Scalar encoder, dense and sparse heads, sessions and execution modes, `axl_embed` | **Done** ([receipt](docs/validation/m1-encoder-2026-12-07.md)) |
-| M2 | Reranker head, pair truncation policy, `axl_rerank` | Next |
-| M3 | NEON and AVX2/FMA tiers, batching, CPU throughput targets | Planned |
+| M2 | Reranker head, pair truncation policy, `axl_rerank` | **Done** ([receipt](docs/validation/m2-reranker-2026-12-07.md)) |
+| M3 | NEON and AVX2/FMA tiers, batching, CPU throughput targets | Next |
 | M4 | CUDA backend for bulk ingestion and reranking | Planned |
 | M5 | Hull integration (in Hull) | Planned |
 
@@ -68,6 +68,11 @@ FP32 and an independent float64 implementation.
 | Belebele HU and HU→EN retrieval through `axl-embed` | nDCG@10 identical to the reference to 4 decimals (dense, sparse, fused) |
 | Serial, pool and caller-executor results | bit-identical |
 | ASan, UBSan, ThreadSanitizer (Linux/GCC) | clean |
+
+**Reranker (M2):** logits within 7.6e-6 of the FP32 reference (gate 1e-3).
+On the practitioner sets (HU legal, HU medical, HU→EN medical; 1,080 pairs),
+every candidate list ranks exactly as the Phase 0 reference does: identical
+order on 108/108 questions, so the reranking gains reproduce.
 
 The scalar reference runs at about 80 tokens/s on 8 threads of an Apple M1
 Max. It defines the numbers; throughput is M3's job.
@@ -145,6 +150,26 @@ axl_model_free(model);
 See [`examples/embed.c`](examples/embed.c). `build/axl-embed` embeds a JSONL
 file of `{"id", "text"}` records into a dense matrix and a sparse JSONL file.
 
+## Rerank
+
+```c
+axl_rerank_options ro = AXL_RERANK_OPTIONS_INIT;   /* 1024 tokens, query cap 256, passage policy */
+float scores[3];
+uint32_t truncated[3];
+st = axl_rerank(session, query, passages, 3, &ro, scores, truncated);   /* raw logits */
+```
+
+The session must hold a bge-reranker-v2-m3 model. Truncation policies:
+
+| Policy | Behaviour |
+| --- | --- |
+| `AXL_TRUNCATE_PASSAGE` (default) | The query is capped at `max_query_tokens` and only the passage is cut. Truncation never shortens the query. |
+| `AXL_TRUNCATE_LONGEST_FIRST` | HF-compatible `longest_first`, for exact comparison with HF/FlagEmbedding pipelines. |
+
+Score long documents per passage and pool the scores in the application. See
+[`examples/rerank.c`](examples/rerank.c); `build/axl-rerank` scores a JSONL
+file of `{"id", "query", "passage"}` pairs.
+
 **Contracts:**
 - **Input text is literal.** Strings such as `<s>` or `<mask>` in user text
   never become control tokens; only the engine inserts them.
@@ -164,7 +189,7 @@ axl-rose/
 │   ├── model/           Artefact loading, safetensors validation, Unicode
 │   │                    graphemes, exact XLM-R tokenizer, public model API
 │   └── engine/          Canonical scalar kernels, encoder, heads, sessions/executors
-├── cli/                 Thin command-line client (axl-embed)
+├── cli/                 Thin command-line clients (axl-embed, axl-rerank)
 ├── examples/            Public-API consumers
 ├── test/                Unit, conformance, golden and API tests (+ test/data)
 ├── fuzz/                JSON, safetensors and tokenizer fuzz targets (+ seed corpora)

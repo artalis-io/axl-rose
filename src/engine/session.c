@@ -330,3 +330,106 @@ axl_status axl_embed(axl_session *s, const axl_string *texts, size_t n, const ax
     *out = e;
     return AXL_OK;
 }
+
+/* ---- reranking ------------------------------------------------------------------------ */
+
+/* query: raw text (used by longest-first, which re-encodes the pair);
+ * q: the query's tokens without specials (used by the passage policy). */
+static axl_status rerank_one(axl_session *s, axl_string query, const axl_token_list *q, axl_string passage,
+                             const axl_rerank_options *o, float *score, uint32_t *truncated)
+{
+    const axl_tokenizer *tok = axl_model_tokenizer(s->model);
+    axl_token_list tl = {0};
+    uint32_t *ids = NULL;
+    size_t n = 0;
+    uint32_t trunc = 0;
+    axl_status st;
+    if (o->truncation == AXL_TRUNCATE_LONGEST_FIRST) {
+        st = axl_tokenizer_encode_pair(tok, s->alloc, query.data, query.length, passage.data, passage.length,
+                                       o->max_tokens, &tl);
+        if (st) return st;
+        n = tl.count;
+        trunc = tl.truncated;
+        if (!(ids = axl_calloc(s->alloc, n, sizeof *ids))) goto oom;
+        for (size_t i = 0; i < n; i++) ids[i] = tl.tokens[i].id;
+    } else {
+        st = axl_tokenizer_encode(tok, s->alloc, passage.data, passage.length, false, 0, &tl);
+        if (st) return st;
+        size_t qn = q->count < o->max_query_tokens ? q->count : o->max_query_tokens;
+        size_t room = o->max_tokens - 4 - qn, pn = tl.count < room ? tl.count : room;
+        trunc = qn < q->count || pn < tl.count;
+        n = qn + pn + 4;
+        if (!(ids = axl_calloc(s->alloc, n, sizeof *ids))) goto oom;
+        size_t k = 0;
+        ids[k++] = AXL_TOKEN_BOS;
+        for (size_t i = 0; i < qn; i++) ids[k++] = q->tokens[i].id;
+        ids[k++] = AXL_TOKEN_EOS;
+        ids[k++] = AXL_TOKEN_EOS;
+        for (size_t i = 0; i < pn; i++) ids[k++] = tl.tokens[i].id;
+        ids[k++] = AXL_TOKEN_EOS;
+    }
+    if (n > s->max_tokens) {
+        st = axl_fail(AXL_ERROR_REQUEST, "axl_rerank: pair of %zu tokens exceeds the session maximum %zu", n,
+                      s->max_tokens);
+        goto done;
+    }
+    st = axl_encoder_forward(axl_model_weights(s->model), &s->exec, &s->ws, ids, n, NULL, NULL);
+    if (st) goto done;
+    *score = axl_head_rerank(axl_model_weights(s->model), s->ws.x);
+    if (truncated) *truncated = trunc;
+    goto done;
+oom:
+    st = axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_rerank: out of memory");
+done:
+    axl_free(s->alloc, ids);
+    axl_free(s->alloc, tl.tokens);
+    return st;
+}
+
+axl_status axl_rerank(axl_session *s, axl_string query, const axl_string *passages, size_t n,
+                      const axl_rerank_options *opt, float *scores, uint32_t *truncated)
+{
+    axl_clear_error();
+    if (!s || (!passages && n) || (!scores && n) || (!query.data && query.length))
+        return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_rerank: NULL argument");
+    if (axl_model_kind_of(s->model) != AXL_MODEL_BGE_RERANKER_V2_M3)
+        return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_rerank requires a bge-reranker-v2-m3 model");
+    axl_rerank_options o = AXL_RERANK_OPTIONS_INIT;
+    if (opt) {
+        if (opt->struct_size < sizeof o) return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_rerank_options.struct_size");
+        o = *opt;
+        if (!o.max_tokens) o.max_tokens = 1024;
+        if (!o.max_query_tokens) o.max_query_tokens = 256;
+    }
+    if (o.truncation != AXL_TRUNCATE_PASSAGE && o.truncation != AXL_TRUNCATE_LONGEST_FIRST)
+        return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_rerank_options.truncation is unknown");
+    if (o.max_tokens < 6 || o.max_tokens > s->max_tokens)
+        return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_rerank_options.max_tokens must be 6..%zu", s->max_tokens);
+    if (o.truncation == AXL_TRUNCATE_PASSAGE && o.max_query_tokens > o.max_tokens - 5)
+        return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_rerank_options.max_query_tokens must be at most max_tokens - 5");
+    for (size_t i = 0; i < n; i++) {
+        scores[i] = 0;
+        if (truncated) truncated[i] = 0;
+    }
+    /* The passage policy tokenizes the query once; longest-first re-encodes each pair. */
+    axl_token_list q = {0};
+    axl_status st = AXL_OK;
+    if (o.truncation == AXL_TRUNCATE_PASSAGE) {
+        st = axl_tokenizer_encode(axl_model_tokenizer(s->model), s->alloc, query.data, query.length, false, 0, &q);
+        if (st) return st;
+    }
+    for (size_t i = 0; i < n && !st; i++) {
+        if (!passages[i].data && passages[i].length) {
+            st = axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_rerank: passage %zu is NULL", i);
+            break;
+        }
+        st = rerank_one(s, query, &q, passages[i], &o, &scores[i], truncated ? &truncated[i] : NULL);
+    }
+    axl_free(s->alloc, q.tokens);
+    if (st)
+        for (size_t i = 0; i < n; i++) {
+            scores[i] = 0;
+            if (truncated) truncated[i] = 0;
+        }
+    return st;
+}

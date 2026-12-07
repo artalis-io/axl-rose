@@ -142,8 +142,15 @@ eps 1e-5, 8,194 absolute positions, one token type, vocabulary 250,002.
   token id. Exclude `<s>`, `</s>`, `<pad>` and `<unk>`, and drop weights ≤ 0.
   Output is sorted by token id, with the first source offset of each id.
 - **Reranker:** XLMRobertaForSequenceClassification head on `<s>`:
-  `out_proj(tanh(dense(h0)))`, giving one raw logit. The caller decides
-  whether to apply a sigmoid.
+  `out_proj(tanh(dense(h0)))`, giving one raw logit; `tanh` is the strict
+  kernel. The caller decides whether to apply a sigmoid. Pairs are
+  `<s> q </s></s> p </s>`. **Truncation policy (decision, M2):**
+  - `AXL_TRUNCATE_PASSAGE` (default) caps the query at `max_query_tokens`
+    (256) and gives the passage the rest of `max_tokens` (1024).
+  - `AXL_TRUNCATE_LONGEST_FIRST` reproduces HF for exact comparison.
+
+  Applications score passages and pool per document, never whole truncated
+  documents (the AILA finding).
 
 ## 7. Numerics and backends
 

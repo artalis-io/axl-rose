@@ -14,6 +14,8 @@ torch, transformers 5.26, tokenizers 0.23.3, FlagEmbedding).
 | `tokenizer_gate.sh` | Runs the complete tokenizer gate for both models |
 | `golden.py` | Generates M1 golden fixtures (ids, hidden states, dense, sparse) from the FP32 transformers reference |
 | `reference_f64.py` | Independent float64 numpy XLM-R forward pass, the ground truth for long sequences |
+| `golden_rerank.py` | Generates M2 reranker golden fixtures (pair ids for both truncation policies; FP32 and float64 logits) |
+| `rerank_gate.py` | M2 practitioner gate: prepares first-stage candidate pairs and reference logits, then compares Axl Rose's ranking |
 | `compare_retrieval.py` | M1 retrieval gate: Axl Rose vs Phase 0 reference vectors and nDCG on a qualification set |
 
 Generated references, fixtures, corpora and model artefacts stay outside the

@@ -11,7 +11,7 @@ HEADERS = include/axl.h $(AXL_PRIVATE_HEADERS)
 
 vpath %.c src/core src/model src/engine
 
-all: $(BUILD)/libaxl.a $(BUILD)/axl-embed $(BUILD)/example_embed
+all: $(BUILD)/libaxl.a $(BUILD)/axl-embed $(BUILD)/axl-rerank $(BUILD)/example_embed $(BUILD)/example_rerank
 
 $(BUILD)/%.o: %.c $(HEADERS) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(WARN) $(FPFLAGS) $(CFLAGS) -c $< -o $@
@@ -23,7 +23,10 @@ $(BUILD)/libaxl.a: $(LIB_OBJ)
 $(BUILD)/axl-embed: cli/embed.c $(BUILD)/libaxl.a
 	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
 
-$(BUILD)/example_embed: examples/embed.c $(BUILD)/libaxl.a
+$(BUILD)/axl-rerank: cli/rerank.c $(BUILD)/libaxl.a
+	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
+
+$(BUILD)/example_%: examples/%.c $(BUILD)/libaxl.a
 	$(CC) -Iinclude $(WARN) $(CFLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
 
 # Tests
@@ -41,7 +44,8 @@ $(BUILD):
 	mkdir -p $@
 
 # AXL_ARTEFACTS: directory with bge-m3/ and bge-reranker-v2-m3/ (tools/convert.py).
-# AXL_GOLDEN: bge-m3 golden fixtures (tools/golden.py). Model-backed tests skip without them.
+# AXL_GOLDEN: golden fixture root with bge-m3/ (tools/golden.py) and bge-reranker-v2-m3/
+# (tools/golden_rerank.py). Model-backed tests skip without them.
 check: $(addprefix $(BUILD)/,$(AXL_TESTS) $(AXL_FUZZ))
 	$(BUILD)/test_foundation $(AXL_ARTEFACTS)
 	$(BUILD)/test_grapheme test/data/GraphemeBreakTest.txt
@@ -50,13 +54,14 @@ check: $(addprefix $(BUILD)/,$(AXL_TESTS) $(AXL_FUZZ))
 	$(BUILD)/fuzz_safetensors fuzz/corpus/safetensors
 	@if [ -n "$(AXL_ARTEFACTS)" ]; then $(BUILD)/fuzz_tokenizer $(AXL_ARTEFACTS)/bge-m3/tokenizer.json; fi
 	@if [ -n "$(AXL_ARTEFACTS)" ] && [ -n "$(AXL_GOLDEN)" ]; then \
-	    $(BUILD)/test_encoder $(AXL_ARTEFACTS)/bge-m3 $(AXL_GOLDEN) && \
-	    $(BUILD)/test_api $(AXL_ARTEFACTS) $(AXL_GOLDEN); \
+	    $(BUILD)/test_encoder $(AXL_ARTEFACTS)/bge-m3 $(AXL_GOLDEN)/bge-m3 && \
+	    $(BUILD)/test_api $(AXL_ARTEFACTS) $(AXL_GOLDEN)/bge-m3 && \
+	    $(BUILD)/test_rerank $(AXL_ARTEFACTS) $(AXL_GOLDEN)/bge-reranker-v2-m3; \
 	else echo "test_encoder/test_api: skipped (set AXL_ARTEFACTS and AXL_GOLDEN)"; fi
 
 # Long sequences (2048 and 8192 tokens; several minutes on CPU).
 check-long: $(BUILD)/test_encoder
-	$(BUILD)/test_encoder $(AXL_ARTEFACTS)/bge-m3 $(AXL_GOLDEN) --long
+	$(BUILD)/test_encoder $(AXL_ARTEFACTS)/bge-m3 $(AXL_GOLDEN)/bge-m3 --long
 
 # AddressSanitizer does not run with Apple's toolchain here; use a Linux host (README).
 sanitize:
