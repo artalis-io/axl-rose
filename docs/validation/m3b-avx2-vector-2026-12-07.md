@@ -80,7 +80,8 @@ on both sides, far below rank 10.
 
 Run time on core, 32 threads: 591 s (legal), 1,194 s (medical) and 1,087 s
 (HU→EN medical) for 3,600 pairs each. The M1 scalar reference would have
-needed about 20 CPU-hours for all 10,800 pairs.
+needed about 20 CPU-hours for all 10,800 pairs. A vLLM job shared core
+during these runs, so these times are not a throughput measurement.
 
 ## Reproduce
 

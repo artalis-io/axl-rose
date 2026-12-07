@@ -21,11 +21,14 @@
 #if defined(__GNUC__) || defined(__clang__)
 #define AXL_HAVE_VEC 1
 
-/* The helpers below are internal static inline functions; GCC's x86 note that
- * 32-byte vector arguments change the ABI without -mavx cannot apply to them.
- * GCC reports it at every inlined call site, so it stays off for the rest of
- * the including file; no vector type crosses a real ABI boundary in Axl Rose. */
-#if defined(__GNUC__) && !defined(__clang__)
+/* The helpers below are internal static inline functions; the x86 diagnostic
+ * that 32-byte vector arguments change the ABI without -mavx cannot apply to
+ * them. GCC and clang both report it (clang as an error under -Werror), at
+ * every inlined call site, so it stays off for the rest of the including file;
+ * no vector type crosses a real ABI boundary in Axl Rose. */
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Wpsabi"
+#else
 #pragma GCC diagnostic ignored "-Wpsabi"
 #endif
 

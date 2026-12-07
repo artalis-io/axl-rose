@@ -1,7 +1,8 @@
 /* safetensors header validation on arbitrary files (written to a temp file and mapped). */
+#include "fuzz_driver.h" /* first: defines _POSIX_C_SOURCE before any system header */
+
 #include <unistd.h>
 
-#include "fuzz_driver.h"
 #include "internal.h"
 
 int axl_fuzz_setup(int argc, char **argv)
