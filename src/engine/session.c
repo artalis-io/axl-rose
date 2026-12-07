@@ -51,7 +51,7 @@ static void pool_work(pool *p) {
             pthread_mutex_unlock(&p->mu);
             return;
         }
-        size_t b = p->next, e = b + p->chunk < p->total ? b + p->chunk : p->total;
+        size_t b = p->next, e = axl_pool_claim_end(b, p->total, p->chunk);
         p->next = e;
         axl_task_fn fn = p->fn;
         void *arg = p->arg;
@@ -94,8 +94,7 @@ static void pool_for(void *context, size_t n, axl_task_fn fn, void *arg) {
     p->total = n;
     p->next = 0;
     p->done = 0;
-    size_t parts = (p->count + 1) * 4;
-    p->chunk = n / parts ? n / parts : 1;
+    p->chunk = axl_pool_chunk(n, p->count + 1);
     p->generation++;
     pthread_cond_broadcast(&p->work_cv);
     pthread_mutex_unlock(&p->mu);
@@ -455,13 +454,13 @@ static axl_status embed_all(axl_session *s, const axl_string *texts, size_t n, u
                                   false, &tl[i]);
     for (size_t i = 0; i < n && !st;) {
         size_t first = i, rows = 0, nseq = 0;
+        size_t last = axl_pack_batch(&tl[0].count, sizeof *tl, n, first, s->max_tokens);
         offsets[0] = 0;
-        while (i < n && (nseq == 0 || rows + tl[i].count <= s->max_tokens)) {
+        for (; i < last; i++) {
             for (size_t k = 0; k < tl[i].count; k++)
                 ids[rows + k] = tl[i].tokens[k].id;
             rows += tl[i].count;
             offsets[++nseq] = rows;
-            i++;
         }
         const float *hidden = NULL;
         /* dense needs only <s>; sparse needs every row */
@@ -608,12 +607,12 @@ static axl_status rerank_all(axl_session *s, axl_string query, const axl_token_l
     }
     for (size_t i = 0; i < n && !st;) {
         size_t first = i, rows = 0, nseq = 0;
+        size_t last = axl_pack_batch(len, sizeof *len, n, first, s->max_tokens);
         offsets[0] = 0;
-        while (i < n && (nseq == 0 || rows + len[i] <= s->max_tokens)) {
+        for (; i < last; i++) {
             memcpy(packed + rows, ids[i], len[i] * sizeof *packed);
             rows += len[i];
             offsets[++nseq] = rows;
-            i++;
         }
         const float *hidden = NULL;
         st = forward(s, packed, offsets, nseq, 1, &hidden);
@@ -648,10 +647,7 @@ axl_status axl_rerank(axl_session *s, axl_string query, const axl_string *passag
     }
     /* Defaults fit the session: 1024 or the session maximum if smaller, and a
      * query budget of 256 or what the pair budget leaves. */
-    if (!o.max_tokens)
-        o.max_tokens = s->max_tokens < 1024 ? (uint32_t)s->max_tokens : 1024u;
-    if (!o.max_query_tokens && o.max_tokens >= 6)
-        o.max_query_tokens = o.max_tokens - 5 < 256 ? o.max_tokens - 5 : 256u;
+    axl_rerank_defaults(s->max_tokens, &o.max_tokens, &o.max_query_tokens);
     if (o.truncation != AXL_TRUNCATE_PASSAGE && o.truncation != AXL_TRUNCATE_LONGEST_FIRST)
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_rerank_options.truncation is unknown");
     if (o.max_tokens < 6 || o.max_tokens > s->max_tokens)

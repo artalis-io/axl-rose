@@ -1,7 +1,7 @@
 # Canonical source membership. The root Makefile (and a future amalgamation)
 # consume these lists; do not keep a second inventory elsewhere.
 
-AXL_CORE_SRC   = src/core/foundation.c src/core/json.c
+AXL_CORE_SRC   = src/core/foundation.c src/core/json.c src/core/plan.c
 AXL_MODEL_SRC  = src/model/safetensors.c src/model/grapheme.c src/model/tokenizer.c src/model/model.c
 AXL_ENGINE_SRC = src/engine/kernels_linear.c src/engine/encoder.c src/engine/session.c
 

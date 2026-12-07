@@ -1,0 +1,33 @@
+{
+  "lean": {
+    "main": "Budget.lean",
+    "data": "BudgetData.lean",
+    "axiom_free": [
+      "truncationCoverage",
+      "defaultsCoverage",
+      "packingCoverage",
+      "truncationTable",
+      "defaultsTable",
+      "packingTable"
+    ],
+    "theorems": [
+      "truncationCoverage",
+      "defaultsCoverage",
+      "packingCoverage",
+      "truncationTable",
+      "keep_le",
+      "keep_fits",
+      "keep_fills",
+      "keep_shorter",
+      "keep_balanced",
+      "defaultsTable",
+      "defaults_valid",
+      "passage_fits",
+      "passage_flag",
+      "packingTable",
+      "pack_progress"
+    ],
+    "mutation": "drop the first row of truncation"
+  },
+  "tlc": []
+}

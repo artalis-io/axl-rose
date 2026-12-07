@@ -1,0 +1,103 @@
+{
+  "tla": "Pool.tla",
+  "lean": {
+    "main": "Pool.lean",
+    "data": "PoolData.lean",
+    "axiom_free": [
+      "coverage",
+      "chunksTable",
+      "chunk_pos"
+    ],
+    "theorems": [
+      "coverage",
+      "chunksTable",
+      "chunk_pos",
+      "claims_nonempty",
+      "claims_cover"
+    ],
+    "mutation": "drop the first row of chunks"
+  },
+  "tlc": [
+    {
+      "name": "two-workers",
+      "expect": "ok"
+    },
+    {
+      "name": "one-worker-chunk-two",
+      "expect": "ok"
+    },
+    {
+      "name": "three-workers",
+      "expect": "ok"
+    },
+    {
+      "name": "MC_Buggy_NoBroadcast",
+      "expect": "temporal",
+      "events": [
+        "CallerWaits",
+        "Counted"
+      ]
+    },
+    {
+      "name": "MC_Buggy_EarlyReturn",
+      "expect": "Complete",
+      "events": [
+        "Claimed",
+        "NoChunk",
+        "Returned"
+      ]
+    },
+    {
+      "name": "MC_Buggy_RacyClaim",
+      "expect": "NoDuplicate",
+      "events": [
+        "RacyRead",
+        "RacyRead",
+        "RacyWrite",
+        "RacyWrite"
+      ]
+    },
+    {
+      "name": "MC_Buggy_IfWait",
+      "expect": "Complete",
+      "events": [
+        "CallerWaits",
+        "SpuriousWakeup",
+        "Returned"
+      ]
+    },
+    {
+      "name": "MC_Buggy_NoStopBroadcast",
+      "expect": "temporal",
+      "events": [
+        "WorkerWaits",
+        "StopSet"
+      ]
+    },
+    {
+      "name": "MC_Witness_StaleClaim",
+      "expect": "NoStaleClaim",
+      "events": [
+        "Returned",
+        "Published",
+        "StaleClaim"
+      ]
+    },
+    {
+      "name": "MC_Witness_Spurious",
+      "expect": "NoSpurious",
+      "events": [
+        "WorkerWaits",
+        "SpuriousWakeup"
+      ]
+    },
+    {
+      "name": "MC_Witness_CallerAlone",
+      "expect": "NoCallerAlone",
+      "events": [
+        "Published",
+        "Returned"
+      ]
+    }
+  ]
+}

@@ -76,6 +76,19 @@ jobs:
           make -j4 BUILD=build-mingw CC=x86_64-w64-mingw32-gcc-posix AR=x86_64-w64-mingw32-ar
           build-mingw/libaxl.a build-mingw/example_embed build-mingw/example_rerank
 
+  formal:
+    # TLC model checking and Lean proofs (formal/README.md), with the tool
+    # versions and checksums pinned in formal/tools.json.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Fetch the pinned proof tools
+        run: python3 tools/formal.py --fetch "$RUNNER_TEMP/formal-tools" >> "$GITHUB_ENV"
+      - run: make -j4 formal-check
+        env:
+          AXL_JAVA: ${{ env.JAVA_HOME_17_X64 }}/bin/java
+
   cuda-build:
     # Compilation and linking only; not a GPU qualification.
     runs-on: ubuntu-24.04

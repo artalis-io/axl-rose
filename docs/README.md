@@ -14,6 +14,7 @@
 | [M4 CUDA receipt](validation/m4-cuda-2026-12-07.md) | CUDA backend: tolerance gates, full-depth rerank on the GPU, sanitizers, throughput |
 | [E2 tokenizer receipt](validation/e2-tokenizer-stream-2026-12-07.md) | Streaming tokenizer (bounded memory, early stop) and floating-point environment independence: M0 gate rerun, differential and hostile-input results |
 | [Release engineering](release.md) | Install layout, ABI and export rules, hardening, source package, release checklist |
+| [Formal checks](../formal/README.md) | TLA+ model of the thread pool and Lean proofs of budget arithmetic, tied to the C code |
 | [Audits](audits/README.md) | Dated C and architecture-axis audits with their fixes |
 | [Tools](../tools/README.md) | Development tools: converter, reference generators, qualification harnesses |
 

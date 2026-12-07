@@ -10,6 +10,7 @@
 | `cli/` | Thin command-line clients (`axl-embed`, `axl-rerank`) | Public API plus `src/core` utilities (strict JSON, file mapping) through `internal.h`; no engine or model internals, no second implementation. |
 | `examples/` | Public-API consumers | Compile against `include/` only. |
 | `test/` | Unit, conformance (GraphemeBreakTest), tokenizer reference, golden encoder and public API tests; ABI probe and fixture; installed-consumer check | Model-backed tests need external artefacts and fixtures; they never ship weights. |
+| `formal/` | TLA+ and Lean models (thread pool, budgets), buggy variants, checks and source maps | `make formal-check`; C drivers export tables from the library; models are pinned to reviewed source hashes. See [formal/README.md](../formal/README.md). |
 | `fuzz/` | Fuzz targets for JSON, safetensors and tokenizer, plus seed corpora | Standalone deterministic drivers in `make check`; libFuzzer with `FUZZ=libfuzzer`. |
 | `tools/` | Offline converter, golden and float64 reference generators, tokenizer and retrieval qualification harnesses | Python is development tooling only, never a runtime dependency. See [tools/README.md](../tools/README.md). |
 | `config/sources.mk` | Canonical source membership and private include order | The single source inventory. |

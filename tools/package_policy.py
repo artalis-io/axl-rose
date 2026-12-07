@@ -14,7 +14,7 @@ import tarfile
 ALLOWED_TOP = {
     ".clang-format", ".gitattributes", ".gitignore", "AGENTS.md", "LICENSE", "NOTICE",
     "README.md", "THIRD_PARTY.md", "VERSION", "Makefile", "compile_flags.txt",
-    "cli", "config", "docs", "examples", "fuzz", "include", "mk", "src", "test", "tools",
+    "cli", "config", "docs", "examples", "formal", "fuzz", "include", "mk", "src", "test", "tools",
 }
 REQUIRED = {
     "LICENSE", "NOTICE", "THIRD_PARTY.md", "README.md", "VERSION", "Makefile",

@@ -79,6 +79,7 @@ make thread-sanitize               # Linux; use setarch -R if TSan reports an un
 make fuzz-smoke                    # Linux clang, libFuzzer
 make abi-check install-check       # public ABI fixture, exports, installed C/C++ consumers
 make harden-check distcheck        # Linux: ELF hardening; source package builds and tests
+make formal-check                  # TLC and Lean (formal/README.md; tools via tools/formal.py --fetch)
 ```
 
 Public API changes also update `test/abi_contract.c`, `test/fixtures/abi-1.json`
@@ -90,10 +91,16 @@ Changes to kernels, the encoder, heads, tokenizer or CUDA also need
 model-backed checks: `make check` with artefacts and goldens, `make check-long`
 for long-sequence changes, and `make CUDA=1 check-cuda` on a GPU for CUDA
 changes. Formatting-only or refactoring changes must leave `axl-embed` and
-`axl-rerank` outputs byte-identical; compare with `cmp`. Tokenizer changes
-also rerun the M0 gate against the Hugging Face references
+`axl-rerank` outputs byte-identical; compare with `cmp`.
+
+Tokenizer changes also rerun the M0 gate against the Hugging Face references
 (`tools/tokenizer_gate.sh`). `test_tokenizer_stream` keeps the streaming,
 settling and checkpoint paths equal to a whole-word reference build.
+
+A change to a file listed in a `formal/*/source-map.json` needs the model
+reviewed against it, then `tools/formal.py --review`. A change to
+`src/core/plan.c` also needs its tables regenerated
+(`tools/formal.py --regenerate`).
 
 Tests exercise behaviour and failure boundaries: allocation faults, malformed
 inputs, ownership, executors, truncation and packed batching. Add a focused

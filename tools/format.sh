@@ -14,5 +14,5 @@ if [ "${1:-}" = --check ]; then
 else
     set -- -i
 fi
-find src include cli examples test fuzz -type f \( -name '*.c' -o -name '*.h' -o -name '*.cu' \) \
+find src include cli examples test fuzz formal -type f \( -name '*.c' -o -name '*.h' -o -name '*.cu' \) \
     ! -name grapheme_tables.h -print | LC_ALL=C sort | xargs "$fmt" "$@"

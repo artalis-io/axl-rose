@@ -11,7 +11,7 @@ evidence. Numerics and qualification evidence already meet that standard.
 | E1 | CI and lint | **Done** |
 | E2 | Dated C and axis audits, with fixes and follow-ups | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)); multi-GPU test pending |
 | E3 | Release engineering | **Done** ([release.md](release.md)) |
-| E4 | Formal verification (TLA+, Lean, CRust) | Planned |
+| E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets) |
 | E5 | Windows | Started (cross-build in CI) |
 | E6 | GPU evidence | Planned |
 | E7 | Agent conventions (`AGENTS.md`, `CLAUDE.md`, audit skills) | **Done** |
@@ -78,20 +78,25 @@ an amalgamated single-file build if Hull wants to vendor the source.
 
 ## E4. Formal verification
 
-Inkleberry's layout: one `formal/<area>/` per component with TLA+ and Lean
-models, known-buggy variants the checker must reject (`MC_Buggy_*.cfg`),
-`checks.json` and a `source-map.json` tying model actions to C code.
-Candidates:
-- **TLA+:** thread pool and `AXL_EXEC_CALLER` executor protocol (completion,
-  no lost or duplicated work items, shutdown); session lifecycle
-  (create, concurrent calls, free).
-- **Lean:** token budgets: longest-first pair truncation, the `truncated`
-  flag, packed-batch offsets and attention key ranges; bounds lemmas for the
-  safetensors header and JSON parser.
-- **CRust:** the parsers, the arena and the allocator wrappers.
+`make formal-check` follows Inkleberry's layout: one `formal/<area>/` per
+component, known-buggy variants the checker must reject, `checks.json`, and a
+`source-map.json` pinning the reviewed C sources. It runs in CI with TLC 1.7.4
+and Lean 4.19.0, pinned by checksum. See [formal/README.md](../formal/README.md).
 
-Best started now that E2 and E3 are done: the API is audited and its ABI is
-pinned by a fixture.
+**Done:**
+- `formal/pool`: a TLA+ model of the thread pool, covering safety and
+  termination, with five buggy variants and three witnesses. Lean proofs of
+  its chunk arithmetic.
+- `formal/budget`: Lean proofs of longest-first truncation, rerank defaults,
+  the passage policy and packed batches. The arithmetic now lives in
+  `src/core/plan.c`, and the tables are exported from it.
+
+**Next:**
+- Lean bounds lemmas for the safetensors header and JSON parser checks.
+- CRust ownership checking of the parsers, the arena and the allocator
+  wrappers.
+- A proof of the streaming tokenizer's settling rule. Today it is covered by
+  differential tests.
 
 ## E5. Windows
 

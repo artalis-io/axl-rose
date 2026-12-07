@@ -1,0 +1,7 @@
+{
+  "scope": "Pool.tla: the internal thread pool (pool_for, pool_work, pool_main, pool_destroy in src/engine/session.c) with one mutex, two condition variables, broadcast, spurious wakeups, generations, chunk claiming and shutdown; jobs run in sequence by one caller, as the session contract requires. Pool.lean: the chunk arithmetic of src/core/plan.c. Not a C11 memory-model or compiler proof: the mutex is assumed to order every access it protects.",
+  "files": {
+    "src/engine/session.c": "41dcf444bb0478dd544e5753a6b6cd89ccca73fc81f3276d4782afeeb3b7b4a8",
+    "src/core/plan.c": "79fa26c0917c1a42cbbad045be67be3822b1f751fda7ccb83f7d88553b42ed5b"
+  }
+}

@@ -156,7 +156,18 @@ fuzz-smoke:
 	    build-fuzz/fuzz_tokenizer -max_total_time=$(FUZZ_SECONDS) build-fuzz/corpus-tokenizer; \
 	else echo "fuzz_tokenizer: skipped (set AXL_ARTEFACTS)"; fi
 
-# clang-format 18 (CLANG_FORMAT=...) and source boundary checks (tools/lint.py).
+# Formal checks (formal/README.md): Lean proofs over tables exported from the C
+# code, and TLC model checking. Tools: AXL_LEAN, AXL_TLA_JAR, AXL_JAVA, pinned in
+# formal/tools.json (tools/formal.py --fetch DIR prints the settings).
+FORMAL_AREAS = $(notdir $(patsubst %/,%,$(dir $(wildcard formal/*/checks.json))))
+$(BUILD)/formal_%: formal/%/driver.c $(BUILD)/libaxl.a
+	$(PROGRAM) $< $(LINK) -o $@
+
+formal-check: $(addprefix $(BUILD)/formal_,$(FORMAL_AREAS))
+	rm -rf $(BUILD)/formal-report
+	$(PYTHON) tools/formal.py --build $(BUILD) --output $(BUILD)/formal-report
+
+# clang-format 18.1.8 (CLANG_FORMAT=...) and source boundary checks (tools/lint.py).
 PYTHON ?= python3
 format:
 	tools/format.sh
@@ -262,4 +273,4 @@ clean:
 	rm -rf build build-asan build-tsan build-fuzz build-mingw
 
 .PHONY: all check check-cuda check-long sanitize thread-sanitize fuzz-smoke format lint clean \
-	install uninstall install-check abi-check harden-check dist distcheck release-check
+	install uninstall install-check abi-check harden-check dist distcheck release-check formal-check

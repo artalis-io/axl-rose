@@ -77,6 +77,23 @@ typedef struct {
 void axl_fpenv_enter(axl_fpenv *e);
 void axl_fpenv_leave(const axl_fpenv *e);
 
+/* ---- budgets and scheduling (plan.c) -------------------------------------
+ * Pure arithmetic; formal/budget and formal/pool prove its properties. */
+
+/* Longest-first pair truncation (Hugging Face tokenizers): content lengths
+ * n1, n2 cut to fit m; *k1 <= n1, *k2 <= n2. */
+void axl_pair_truncation(size_t n1, size_t n2, size_t m, size_t *k1, size_t *k2);
+/* Fills zero rerank limits: 1024 or the session maximum if smaller; a query
+ * budget of 256 or max_tokens - 5 if smaller. */
+void axl_rerank_defaults(size_t session_max, uint32_t *max_tokens, uint32_t *max_query_tokens);
+/* The packed batch starting at `first`: sequences are taken while their rows
+ * fit `budget`, and always at least one. counts[i] is read at byte offset
+ * i * stride. Returns the index after the batch. */
+size_t axl_pack_batch(const size_t *counts, size_t stride, size_t n, size_t first, size_t budget);
+/* Thread-pool chunks: about four per thread, at least one index. */
+size_t axl_pool_chunk(size_t n, size_t threads);
+size_t axl_pool_claim_end(size_t next, size_t total, size_t chunk);
+
 /* ---- files (foundation.c) ------------------------------------------------ */
 
 typedef struct {

@@ -1,0 +1,8 @@
+{
+  "scope": "Budget.lean: axl_pair_truncation, axl_rerank_defaults and axl_pack_batch (src/core/plan.c) as exported by formal/budget/driver.c, and the passage policy arithmetic of pair_ids (src/engine/session.c). The tables are exhaustive over their finite domains; the general theorems are about the Lean specifications, which the tables tie to the C functions.",
+  "files": {
+    "src/core/plan.c": "79fa26c0917c1a42cbbad045be67be3822b1f751fda7ccb83f7d88553b42ed5b",
+    "src/engine/session.c": "41dcf444bb0478dd544e5753a6b6cd89ccca73fc81f3276d4782afeeb3b7b4a8",
+    "src/model/tokenizer.c": "6bca51e068e5172faea123ca1775e9f51ec68184debca8ec11366bfb6cb4bcdb"
+  }
+}

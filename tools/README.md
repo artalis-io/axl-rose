@@ -21,6 +21,7 @@ torch, transformers 5.26, tokenizers 0.23.3, FlagEmbedding).
 | `format.sh`, `lint.py` | `make format` / `make lint`: clang-format 18.1.8 and source boundary checks |
 | `check_abi.py`, `check_exports.py` | `make abi-check`: public layouts and constants against the fixture; exported and namespaced symbols |
 | `check_hardening.py` | `make harden-check`: ELF hardening of the shipped binaries (Linux) |
+| `formal.py` | `make formal-check`: Lean and TLC over formal/, table regeneration, source-map review, pinned tool fetch |
 | `package_policy.py` | `make dist`: source package contents policy |
 
 Generated references, fixtures, corpora and model artefacts stay outside the

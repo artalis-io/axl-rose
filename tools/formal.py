@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Formal checks (make formal-check): Lean proofs over tables exported from the
+C code, and TLC model checking, per area of formal/.
+
+  formal.py --build BUILD --output DIR [--area NAME ...]
+  formal.py --build BUILD --regenerate     rewrite the *Data.lean tables
+  formal.py --review                       re-pin source-map.json after review
+  formal.py --fetch DIR                    fetch the pinned TLC and Lean into DIR
+
+Tools come from AXL_LEAN, AXL_TLA_JAR and AXL_JAVA (default: java); their
+versions and checksums must match formal/tools.json. For each area:
+1. Its Lean files contain no sorry, admit or axiom, and every C file in its
+   source-map.json still has the reviewed SHA-256: a code change needs a
+   review of the model before the check passes again.
+2. The area's driver (BUILD/formal_<area>, built from formal/<area>/driver.c
+   against the library) regenerates the data table, which must equal the
+   committed one.
+3. Lean checks the theorems. Table theorems must use no axioms at all, and
+   the others only propext, Quot.sound and Classical.choice. A copy of the
+   table with one row removed must make Lean fail.
+4. TLC checks every configuration in checks.json: "ok" ones completely,
+   including liveness; buggy and witness ones must be violated on the named
+   invariant ("temporal" for liveness), through the listed events in order.
+A JSON report with tool, input and source hashes is written to the output
+directory.
+"""
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+FORMAL = ROOT / 'formal'
+ALLOWED_AXIOMS = {'propext', 'Quot.sound', 'Classical.choice'}
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1 << 20), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def run(command, timeout=1800, **kwargs):
+    return subprocess.run([str(x) for x in command], capture_output=True, text=True,
+                          encoding='utf-8', timeout=timeout, **kwargs)
+
+
+def fail(message, log=''):
+    if log:
+        print(log[-20000:])
+    raise SystemExit('formal: ' + message)
+
+
+def pins():
+    return json.loads((FORMAL / 'tools.json').read_text(encoding='utf-8'))
+
+
+def lean_host():
+    system, machine = platform.system(), platform.machine()
+    if system == 'Linux' and machine in ('x86_64', 'AMD64'):
+        return 'linux'
+    if system == 'Darwin' and machine == 'arm64':
+        return 'darwin_aarch64'
+    fail('no pinned Lean build for %s %s' % (system, machine))
+
+
+def fetch(directory):
+    """Downloads the pinned tools, checks their SHA-256 and prints the
+    environment for formal-check."""
+    p = pins()
+    d = Path(directory).resolve()
+    d.mkdir(parents=True, exist_ok=True)
+    host = p['lean'][lean_host()]
+    for name, url, want in (('tla2tools.jar', p['tlc']['url'], p['tlc']['sha256']),
+                            ('lean.tar.zst', host['url'], host['sha256'])):
+        path = d / name
+        if not path.exists() or sha256(path) != want:
+            with urllib.request.urlopen(url, timeout=300) as r, open(path, 'wb') as f:
+                shutil.copyfileobj(r, f)
+        if sha256(path) != want:
+            fail('checksum mismatch for ' + name)
+    if not (d / host['dir']).exists():
+        result = run(['tar', '-xf', d / 'lean.tar.zst', '-C', d])
+        if result.returncode:
+            fail('cannot extract Lean (tar needs zstd support)', result.stdout + result.stderr)
+    print('AXL_TLA_JAR=%s' % (d / 'tla2tools.jar'))
+    print('AXL_LEAN=%s' % (d / host['dir'] / 'bin' / 'lean'))
+
+
+def areas():
+    return sorted(p.name for p in FORMAL.iterdir() if (p / 'checks.json').exists())
+
+
+def data_lean(area, namespace, exported):
+    text = 'import Std\nnamespace %s\n' % namespace
+    for key in sorted(exported):
+        text += 'def %s : List (List Nat) := %s\n' % (key, json.dumps(exported[key]).replace(' ', ''))
+    return text + 'end %s\n' % namespace
+
+
+def namespace_of(area):
+    return 'Axl' + ''.join(w.capitalize() for w in re.split(r'[-_]', area))
+
+
+def regenerated(area, build):
+    driver = Path(build).resolve() / ('formal_' + area)
+    result = run([driver])
+    if result.returncode:
+        fail('driver failed: ' + str(driver), result.stdout + result.stderr)
+    return data_lean(area, namespace_of(area), json.loads(result.stdout)), driver
+
+
+def source_check(area):
+    model = FORMAL / area
+    for path in model.glob('*.lean'):
+        if re.search(r'\b(?:sorry|admit)\b|^\s*axiom\b', path.read_text(encoding='utf-8'), re.M):
+            fail('unreviewed Lean assumption in %s/%s' % (area, path.name))
+    mapping = json.loads((model / 'source-map.json').read_text(encoding='utf-8'))
+    for file, wanted in mapping['files'].items():
+        if sha256(ROOT / file) != wanted:
+            fail('%s changed since the %s model was reviewed: review formal/%s, then run '
+                 'tools/formal.py --review' % (file, area, area))
+    return mapping
+
+
+def review():
+    for area in areas():
+        path = FORMAL / area / 'source-map.json'
+        mapping = json.loads(path.read_text(encoding='utf-8'))
+        mapping['files'] = {f: sha256(ROOT / f) for f in mapping['files']}
+        path.write_text(json.dumps(mapping, indent=2) + '\n', encoding='utf-8')
+        print('re-pinned', path.relative_to(ROOT))
+
+
+def check_lean(area, cfg, lean, output, record):
+    model = FORMAL / area
+    data, main = cfg['data'], cfg['main']
+    stem = data[:-len('.lean')]
+    result = record('lean-data', [lean, '-o', output / (stem + '.olean'), model / data])
+    if result.returncode:
+        fail(area + ': Lean data does not compile', result.stdout + result.stderr)
+    env = dict(os.environ, LEAN_PATH=str(output))
+    result = record('lean', [lean, model / main], env=env)
+    log = result.stdout + result.stderr
+    if result.returncode or 'error' in log:
+        fail(area + ': Lean proof failed', log)
+    found = {}
+    for name, deps in re.findall(r"'[\w.]*?\.(\w+)' (does not depend on any axioms|depends on axioms: \[[^\]]*\])", log):
+        found[name] = set() if deps.startswith('does not') else set(
+            x.strip() for x in deps[deps.index('[') + 1:-1].split(','))
+    for name in cfg['theorems']:
+        if name not in found:
+            fail('%s: theorem %s not checked' % (area, name), log)
+        if name in cfg['axiom_free'] and found[name]:
+            fail('%s: table theorem %s uses axioms %s' % (area, name, sorted(found[name])))
+        if found[name] - ALLOWED_AXIOMS:
+            fail('%s: %s uses axioms %s' % (area, name, sorted(found[name] - ALLOWED_AXIOMS)))
+    # Mutation: a table missing its first row must not prove.
+    mutant = output / 'missing-row'
+    mutant.mkdir()
+    text = (model / data).read_text(encoding='utf-8')
+    changed = re.sub(r':= \[\[[0-9,]*\],', ':= [', text, count=1)
+    if changed == text:
+        fail(area + ': row mutation did not apply')
+    (mutant / data).write_text(changed, encoding='utf-8', newline='\n')
+    result = record('lean-mutant-data', [lean, '-o', mutant / (stem + '.olean'), mutant / data])
+    if result.returncode:
+        fail(area + ': mutated data does not compile', result.stdout + result.stderr)
+    result = record('lean-mutant', [lean, model / main], env=dict(os.environ, LEAN_PATH=str(mutant)))
+    if not result.returncode:
+        fail(area + ': Lean accepted a table with a missing row')
+    return {'theorems': {n: sorted(found[n]) for n in cfg['theorems']}, 'missing_row_rejected': True}
+
+
+def check_tlc(area, spec, cases, java, jar, output, record):
+    model = FORMAL / area
+    results = []
+    for case in cases:
+        name = case['name']
+        start = time.monotonic()
+        result = record(name, [java, '-Xmx3g', '-XX:+UseParallelGC', '-cp', jar, 'tlc2.TLC',
+                               '-workers', '1', '-seed', '20261207', '-fp', '0', '-metadir',
+                               output / ('tlc-' + name), '-config', model / (name + '.cfg'),
+                               model / spec])
+        log = result.stdout + result.stderr
+        if case['expect'] == 'ok':
+            if result.returncode or 'Model checking completed. No error has been found.' not in log:
+                fail('%s: TLC did not complete %s' % (area, name), log)
+        elif case['expect'] == 'temporal':
+            if result.returncode != 13 or 'Temporal properties were violated' not in log:
+                fail('%s: %s did not violate liveness' % (area, name), log)
+        elif result.returncode != 12 or 'Invariant %s is violated' % case['expect'] not in log:
+            fail('%s: %s did not violate %s' % (area, name, case['expect']), log)
+        events = re.findall(r'event = "([^"]+)"', log)
+        cursor = 0
+        for trigger in case.get('events', []):
+            try:
+                cursor = events.index(trigger, cursor) + 1
+            except ValueError:
+                fail('%s: %s trace lacks event %s in order' % (area, name, trigger), log)
+        states = re.findall(r'([0-9,]+) distinct states found', log)
+        results.append({'name': name, 'expect': case['expect'],
+                        'distinct_states': int(states[-1].replace(',', '')) if states else None,
+                        'seconds': round(time.monotonic() - start, 1)})
+        print('  %s: %s (%s)' % (name, case['expect'], results[-1]['distinct_states']))
+    return results
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--build', default='build')
+    ap.add_argument('--output')
+    ap.add_argument('--area', action='append')
+    ap.add_argument('--regenerate', action='store_true')
+    ap.add_argument('--review', action='store_true')
+    ap.add_argument('--fetch')
+    args = ap.parse_args()
+    if args.fetch:
+        return fetch(args.fetch)
+    if args.review:
+        return review()
+    selected = args.area or areas()
+    if args.regenerate:
+        for area in selected:
+            cfg = json.loads((FORMAL / area / 'checks.json').read_text(encoding='utf-8'))['lean']
+            text, _ = regenerated(area, args.build)
+            (FORMAL / area / cfg['data']).write_text(text, encoding='utf-8', newline='\n')
+            print('regenerated formal/%s/%s' % (area, cfg['data']))
+        return
+    if not args.output:
+        fail('--output is required')
+    p = pins()
+    lean = os.environ.get('AXL_LEAN') or fail('set AXL_LEAN (tools/formal.py --fetch DIR)')
+    jar = os.environ.get('AXL_TLA_JAR') or fail('set AXL_TLA_JAR (tools/formal.py --fetch DIR)')
+    java = os.environ.get('AXL_JAVA', 'java')
+    if sha256(jar) != p['tlc']['sha256']:
+        fail('TLC jar does not match formal/tools.json')
+    version = run([lean, '--version'])
+    if version.returncode or not version.stdout.startswith('Lean (version %s,' % p['lean']['version']):
+        fail('Lean is not version ' + p['lean']['version'], version.stdout + version.stderr)
+    output = Path(args.output).resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    report = {'passed': False, 'lean_version': version.stdout.strip(),
+              'tlc_sha256': p['tlc']['sha256'], 'runner_sha256': sha256(__file__), 'areas': {}}
+    for area in selected:
+        print('formal/%s' % area)
+        cfg = json.loads((FORMAL / area / 'checks.json').read_text(encoding='utf-8'))
+        out = output / area
+        out.mkdir()
+
+        def record(name, command, **kwargs):
+            result = run(command, **kwargs)
+            (out / (name + '.log')).write_text(result.stdout + result.stderr, encoding='utf-8')
+            return result
+
+        mapping = source_check(area)
+        text, driver = regenerated(area, args.build)
+        committed = (FORMAL / area / cfg['lean']['data']).read_text(encoding='utf-8')
+        if text != committed:
+            fail('%s: %s differs from what the C code exports; run tools/formal.py --regenerate '
+                 'and review' % (area, cfg['lean']['data']))
+        entry = {'source_map': mapping, 'driver_sha256': sha256(driver),
+                 'inputs': {f.name: sha256(f) for f in sorted((FORMAL / area).iterdir()) if f.is_file()}}
+        entry['lean'] = check_lean(area, cfg['lean'], lean, out, record)
+        print('  Lean: %d theorems, missing row rejected' % len(cfg['lean']['theorems']))
+        if cfg.get('tlc'):
+            entry['tlc'] = check_tlc(area, cfg['tla'], cfg['tlc'], java, jar, out, record)
+        report['areas'][area] = entry
+    report['passed'] = True
+    (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    print('formal: passed (%s)' % ', '.join(selected))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

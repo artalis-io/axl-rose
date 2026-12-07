@@ -1643,23 +1643,8 @@ axl_status axl_tokenizer_encode_pair(const axl_tokenizer *t, const axl_alloc *al
     }
     /* truncate_encodings, LongestFirst, on the content budget max - 4. */
     size_t n1 = nx, n2 = ny;
-    if (max_tokens && n1 + n2 > m) {
-        size_t lo = n1 < n2 ? n1 : n2, hi;
-        bool swap = n1 > n2;
-        if (lo > m)
-            hi = lo;
-        else
-            hi = lo > m - lo ? lo : m - lo;
-        if (lo + hi > m) {
-            lo = m / 2;
-            hi = lo + m % 2;
-        }
-        size_t k1 = swap ? hi : lo, k2 = swap ? lo : hi;
-        if (k1 < n1)
-            n1 = k1;
-        if (k2 < n2)
-            n2 = k2;
-    }
+    if (max_tokens)
+        axl_pair_truncation(nx, ny, m, &n1, &n2);
     size_t total = n1 + n2 + 4;
     axl_token *v = axl_malloc(alloc, total * sizeof *v);
     if (!v) {
