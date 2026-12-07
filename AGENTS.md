@@ -73,11 +73,18 @@ For host, API or build changes:
 
 ```sh
 make -j8 check                     # add AXL_ARTEFACTS=... AXL_GOLDEN=... for model-backed tests
-make lint                          # clang-format 18 (CLANG_FORMAT=...) and tools/lint.py
+make lint                          # clang-format 18.1.8 (CLANG_FORMAT=...) and tools/lint.py
 make sanitize                      # Linux: ASan + UBSan
 make thread-sanitize               # Linux; use setarch -R if TSan reports an unexpected mapping
 make fuzz-smoke                    # Linux clang, libFuzzer
+make abi-check install-check       # public ABI fixture, exports, installed C/C++ consumers
+make harden-check distcheck        # Linux: ELF hardening; source package builds and tests
 ```
+
+Public API changes also update `test/abi_contract.c`, `test/fixtures/abi-1.json`
+and `config/axl.exports` under the rules in [docs/release.md](docs/release.md):
+appending fields is compatible; any other layout, value or symbol change is a
+new ABI version.
 
 Changes to kernels, the encoder, heads, tokenizer or CUDA also need
 model-backed checks: `make check` with artefacts and goldens, `make check-long`

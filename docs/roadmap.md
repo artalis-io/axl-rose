@@ -8,9 +8,9 @@ evidence. Numerics and qualification evidence already meet that standard.
 
 | # | Item | State |
 | --- | --- | --- |
-| E1 | CI and lint | **Done** (first CI run on push) |
+| E1 | CI and lint | **Done** |
 | E2 | Dated C and axis audits, with fixes | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)) |
-| E3 | Release engineering | Planned |
+| E3 | Release engineering | **Done** ([release.md](release.md)) |
 | E4 | Formal verification (TLA+, Lean, CRust) | Planned |
 | E5 | Windows | Started (cross-build in CI) |
 | E6 | GPU evidence | Planned |
@@ -23,11 +23,18 @@ permissions:
 - `make check` on Linux x86-64 (GCC, clang), Linux arm64 (GCC) and macOS (clang);
 - ASan + UBSan with leak detection, ThreadSanitizer, libFuzzer smoke runs
   (JSON, safetensors; 30 s each);
-- `make lint`: clang-format 18 and `tools/lint.py` (no termination, stdio,
+- `make lint`: clang-format 18.1.8 (pinned; CI installs it from PyPI) and `tools/lint.py` (no termination, stdio,
   environment reads or raw allocation in `src/`; no FMA outside the opt-in
   tiers; public-header and client include boundaries; generated banner);
 - CUDA compile and link for sm_121 and sm_86 in the NVIDIA container;
-- Windows x86-64 cross-compile and link (MinGW-w64).
+- Windows x86-64 cross-compile and link (MinGW-w64);
+- ABI and installed-consumer checks on every host, ELF hardening and the
+  source package on Linux (E3).
+
+The workflow also runs on demand (`gh workflow run ci.yml`). Pushes to this
+repository did not start runs on 2026-12-07 although the workflow is active;
+the cause is in the repository or organisation Actions settings, not the
+workflow file.
 
 Model-backed and GPU checks need artefacts and hardware, so CI does not run
 them; receipts in `docs/validation/` record them. Open follow-up: a CI job
@@ -50,14 +57,24 @@ Inkleberry does. Open items they raised:
 
 ## E3. Release engineering
 
-- `VERSION`-driven `make install`, pkg-config file, shared library with
-  version-scripted exports.
-- ABI fixture for `include/axl.h` (struct sizes, offsets, enum values,
-  exported symbols) with an `abi-check` target.
-- Installed-consumer checks (C and C++) against the installed tree.
-- ELF hardening flags (RELRO, BIND_NOW, stack protector, FORTIFY) and a check
-  that they are present.
-- Source package with an allowlist and checksums; release checklist.
+Done; see [release.md](release.md):
+- `make install` / `uninstall` (`PREFIX`, `DESTDIR`), pkg-config file
+  `axl.pc`, shared library `libaxl.so.1` / `libaxl.1.dylib` built with hidden
+  visibility and an explicit export list (`config/axl.exports`).
+- `make abi-check`: public layouts and constants against
+  `test/fixtures/abi-1.json`, with a coverage check so new members cannot be
+  missed; exported symbols equal the `AXL_API` functions; the static archive
+  stays in the `axl_` namespace.
+- `make install-check`: C11 and C++ consumers against the staged install,
+  static, shared and through pkg-config.
+- Hardening by default (stack protector; on Linux FORTIFY, PIE, full RELRO,
+  NX stack) and `make harden-check` on the shipped binaries.
+- `make dist` / `distcheck`: source package from `HEAD` with a package policy
+  and checksum, rebuilt and tested from the tarball; `make release-check` and
+  a release checklist.
+
+All of it runs in CI. Open: Windows DLL and import library (with E5);
+an amalgamated single-file build if Hull wants to vendor the source.
 
 ## E4. Formal verification
 
@@ -73,7 +90,8 @@ Candidates:
   safetensors header and JSON parser.
 - **CRust:** the parsers, the arena and the allocator wrappers.
 
-Best started after E2 and E3, on an audited and frozen API.
+Best started now that E2 and E3 are done: the API is audited and its ABI is
+pinned by a fixture.
 
 ## E5. Windows
 

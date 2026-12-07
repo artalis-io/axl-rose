@@ -9,14 +9,15 @@
 | `src/cuda/` | CUDA encoder backend (`make CUDA=1`): weight upload, cuBLAS FP32 GEMMs, embedding, LayerNorm, GELU and packed-sequence attention kernels | Only `src/engine/session.c` calls it (`axl_cuda.h`); heads stay on the CPU. Tolerance-qualified, not bit-identical. |
 | `cli/` | Thin command-line clients (`axl-embed`, `axl-rerank`) | Public API plus `src/core` utilities (strict JSON, file mapping) through `internal.h`; no engine or model internals, no second implementation. |
 | `examples/` | Public-API consumers | Compile against `include/` only. |
-| `test/` | Unit, conformance (GraphemeBreakTest), tokenizer reference, golden encoder and public API tests | Model-backed tests need external artefacts and fixtures; they never ship weights. |
+| `test/` | Unit, conformance (GraphemeBreakTest), tokenizer reference, golden encoder and public API tests; ABI probe and fixture; installed-consumer check | Model-backed tests need external artefacts and fixtures; they never ship weights. |
 | `fuzz/` | Fuzz targets for JSON, safetensors and tokenizer, plus seed corpora | Standalone deterministic drivers in `make check`; libFuzzer with `FUZZ=libfuzzer`. |
 | `tools/` | Offline converter, golden and float64 reference generators, tokenizer and retrieval qualification harnesses | Python is development tooling only, never a runtime dependency. See [tools/README.md](../tools/README.md). |
 | `config/sources.mk` | Canonical source membership and private include order | The single source inventory. |
-| `mk/toolchain.mk` | Compiler, warning and numerical policy (`-ffp-contract=off`) | The root `Makefile` stays the only entry point. |
+| `config/axl.exports`, `config/axl.pc.in` | Exported symbols of the shared library; pkg-config template | `make abi-check` keeps the export list equal to the `AXL_API` functions. |
+| `mk/toolchain.mk` | Compiler, warning, numerical (`-ffp-contract=off`), visibility and hardening policy | The root `Makefile` stays the only entry point. |
 | `logo.png`, `logo-small.png` | Project logo (README) and padded 1280×640 social preview under 1 MB | Artwork only. |
 | `docs/` | Architecture, roadmap, dated validation receipts and audits | Not executable proof; receipts point to reproducible commands. |
-| `.github/workflows/` | CI: host checks, sanitizers, fuzz smoke, lint, CUDA build | Host-only; model-backed and GPU qualification run on reserved hardware. |
+| `.github/workflows/` | CI: host checks, ABI and install checks, sanitizers, fuzz smoke, lint, hardening and source package, Windows cross-build, CUDA build | Host-only; model-backed and GPU qualification run on reserved hardware. |
 | `AGENTS.md`, `CLAUDE.md`, `.claude/skills/` | Engineering contract for contributors and agents; audit skills | `make lint` enforces the mechanical rules (`tools/lint.py`). |
 
 ```mermaid

@@ -1,0 +1,17 @@
+# Exported symbols of the shared library: exactly the AXL_API functions in
+# include/axl.h (tools/check_exports.py verifies both). ABI major version 1.
+axl_api_version
+axl_embed
+axl_embeddings_free
+axl_last_error
+axl_model_free
+axl_model_get_info
+axl_model_load
+axl_rerank
+axl_session_create
+axl_session_free
+axl_session_kernels
+axl_status_string
+axl_tokenize
+axl_tokens_free
+axl_version

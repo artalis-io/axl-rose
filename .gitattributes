@@ -1,0 +1,6 @@
+# Source package (make dist): repository tooling and large images stay out.
+/.github export-ignore
+/.claude export-ignore
+/CLAUDE.md export-ignore
+/logo.png export-ignore
+/logo-small.png export-ignore

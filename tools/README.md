@@ -18,6 +18,10 @@ torch, transformers 5.26, tokenizers 0.23.3, FlagEmbedding).
 | `rerank_gate.py` | M2 practitioner gate: prepares first-stage candidate pairs and reference logits, then compares Axl Rose's ranking |
 | `compare_embed.py` | Backend gate: compares two `axl-embed` outputs (dense cosine, sparse ids and weights, token counts); standard library only |
 | `compare_retrieval.py` | M1 retrieval gate: Axl Rose vs Phase 0 reference vectors and nDCG on a qualification set |
+| `format.sh`, `lint.py` | `make format` / `make lint`: clang-format 18.1.8 and source boundary checks |
+| `check_abi.py`, `check_exports.py` | `make abi-check`: public layouts and constants against the fixture; exported and namespaced symbols |
+| `check_hardening.py` | `make harden-check`: ELF hardening of the shipped binaries (Linux) |
+| `package_policy.py` | `make dist`: source package contents policy |
 
 Generated references, fixtures, corpora and model artefacts stay outside the
 repository, with manifests recording their hashes.

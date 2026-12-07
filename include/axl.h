@@ -22,13 +22,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The library is built with hidden visibility; AXL_API marks the exported
+ * interface. Windows DLL consumers define AXL_SHARED. */
 #if defined(_WIN32) && defined(AXL_SHARED)
 #if defined(AXL_BUILD_SHARED)
 #define AXL_API __declspec(dllexport)
 #else
 #define AXL_API __declspec(dllimport)
 #endif
-#elif defined(__GNUC__) && defined(AXL_SHARED)
+#elif defined(__GNUC__) && !defined(_WIN32)
 #define AXL_API __attribute__((visibility("default")))
 #else
 #define AXL_API

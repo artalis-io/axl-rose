@@ -115,8 +115,9 @@ against the CPU tiers on a GB10.
 ```sh
 git clone https://github.com/artalis-io/axl-rose.git
 cd axl-rose
-make            # build/libaxl.a, build/axl-embed, build/example_embed
+make            # build/libaxl.a, libaxl.so/.dylib, axl-embed, axl-rerank, examples
 make check      # unit, grapheme, tokenizer and fuzz tests; model-backed tests need artefacts
+make install    # PREFIX=/usr/local: axl.h, libraries, axl.pc, tools (docs/release.md)
 ```
 
 A C11 compiler, `libm` and POSIX threads are enough. The build uses
@@ -143,12 +144,18 @@ without CUDA reject that name with `AXL_ERROR_INVALID_ARGUMENT`.
 Development gates (CI runs them on every push; see `.github/workflows/ci.yml`):
 
 ```sh
-make lint             # clang-format 18 (CLANG_FORMAT=...) and source boundary checks
-make format           # apply clang-format 18
+make lint             # clang-format 18.1.8 (CLANG_FORMAT=...) and source boundary checks
+make format           # apply clang-format 18.1.8
 make sanitize         # Linux: AddressSanitizer + UndefinedBehaviorSanitizer
 make thread-sanitize  # Linux; on aarch64 run under setarch $(uname -m) -R
 make fuzz-smoke       # Linux clang: libFuzzer, FUZZ_SECONDS per target
+make abi-check        # public layouts, constants and exported symbols against the fixture
+make install-check    # staged install; C and C++ consumers, static, shared and pkg-config
+make harden-check     # Linux: RELRO, BIND_NOW, NX stack, stack protector, FORTIFY, PIE
+make distcheck        # source package from HEAD: policy check, then build and test it
 ```
+
+Release procedure, ABI rules and hardening: [docs/release.md](docs/release.md).
 
 AddressSanitizer does not run with Apple's toolchain on the development Mac.
 Contributors and coding agents follow [AGENTS.md](AGENTS.md). Open engineering

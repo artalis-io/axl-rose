@@ -1,11 +1,12 @@
 # Axl Rose: XLM-R retrieval inference (BGE-M3, bge-reranker-v2-m3) in C11.
-# Scalar reference backend (milestone M1). See README.md and docs/README.md.
+# See README.md, docs/README.md and docs/release.md.
+.DELETE_ON_ERROR:
 
 include mk/toolchain.mk
 include config/sources.mk
 
 AXL_VERSION := $(shell cat VERSION)
-CPPFLAGS += -Iinclude $(AXL_PRIVATE_INCLUDE) -DAXL_VERSION_STRING=\"$(AXL_VERSION)\"
+CPPFLAGS += -Iinclude $(AXL_PRIVATE_INCLUDE) -DAXL_VERSION_STRING=\"$(AXL_VERSION)\" $(HARDEN_CPPFLAGS)
 BUILD = build
 LIB_OBJ = $(addprefix $(BUILD)/,$(notdir $(AXL_LIB_SRC:.c=.o)))
 HEADERS = include/axl.h $(AXL_PRIVATE_HEADERS)
@@ -18,7 +19,7 @@ ifeq ($(CUDA),1)
 CUDA_ROOT ?= /usr/local/cuda
 CUDA_ARCH ?= 121
 NVCC = $(CUDA_ROOT)/bin/nvcc
-CUDAFLAGS = -O3 -std=c++17 -gencode arch=compute_$(CUDA_ARCH),code=sm_$(CUDA_ARCH) -Xcompiler -Wall,-Wextra
+CUDAFLAGS = -O3 -std=c++17 -gencode arch=compute_$(CUDA_ARCH),code=sm_$(CUDA_ARCH) -Xcompiler -Wall,-Wextra,-fPIC,-fvisibility=hidden
 CPPFLAGS += -DAXL_HAVE_CUDA -Isrc/cuda -I$(CUDA_ROOT)/include
 LIB_OBJ += $(BUILD)/cuda_encoder.o
 HEADERS += $(AXL_CUDA_HEADERS)
@@ -27,34 +28,67 @@ $(BUILD)/cuda_encoder.o: src/cuda/encoder.cu $(HEADERS) | $(BUILD)
 	$(NVCC) $(CPPFLAGS) $(CUDAFLAGS) -c $< -o $@
 endif
 
-all: $(BUILD)/libaxl.a $(BUILD)/axl-embed $(BUILD)/axl-rerank $(BUILD)/example_embed $(BUILD)/example_rerank
+# Shared library: ABI major 1 (AXL_API_VERSION); exports exactly config/axl.exports.
+ifeq ($(AXL_OS),darwin)
+SHARED = $(BUILD)/libaxl.dylib
+SHARED_REAL = $(BUILD)/libaxl.$(AXL_VERSION).dylib
+SHARED_ABI = $(BUILD)/libaxl.1.dylib
+SHARED_FLAGS = -dynamiclib -Wl,-install_name,@rpath/libaxl.1.dylib -Wl,-exported_symbols_list,$(BUILD)/axl.exports.darwin
+SHARED_EXPORTS = $(BUILD)/axl.exports.darwin
+else ifeq ($(AXL_OS),linux)
+SHARED = $(BUILD)/libaxl.so
+SHARED_REAL = $(BUILD)/libaxl.so.$(AXL_VERSION)
+SHARED_ABI = $(BUILD)/libaxl.so.1
+SHARED_FLAGS = -shared -Wl,-soname,libaxl.so.1 -Wl,--version-script,$(BUILD)/axl.map -Wl,-z,defs
+SHARED_EXPORTS = $(BUILD)/axl.map
+endif
+
+all: $(BUILD)/libaxl.a $(SHARED) $(SHARED_ABI) $(BUILD)/axl-embed $(BUILD)/axl-rerank $(BUILD)/example_embed $(BUILD)/example_rerank
 
 $(BUILD)/%.o: %.c $(HEADERS) | $(BUILD)
-	$(CC) $(CPPFLAGS) $(WARN) $(FPFLAGS) $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(WARN) $(FPFLAGS) $(LIB_CFLAGS) $(HARDEN_CFLAGS) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/libaxl.a: $(LIB_OBJ)
+	rm -f $@
 	$(AR) rcs $@ $^
+
+EXPORTS = $(shell sed -e '/^[[:punct:]]/d' config/axl.exports)
+$(BUILD)/axl.map: config/axl.exports | $(BUILD)
+	{ echo 'AXL_1 {'; echo '  global:'; for s in $(EXPORTS); do echo "    $$s;"; done; echo '  local: *;'; echo '};'; } > $@
+$(BUILD)/axl.exports.darwin: config/axl.exports | $(BUILD)
+	for s in $(EXPORTS); do echo "_$$s"; done > $@
+
+ifneq ($(SHARED),)
+$(SHARED_REAL): $(LIB_OBJ) $(SHARED_EXPORTS)
+	$(CC) $(SHARED_FLAGS) $(LDFLAGS) $(LIB_OBJ) $(LDLIBS) -o $@
+$(SHARED_ABI) $(SHARED): $(SHARED_REAL)
+	ln -sf $(notdir $<) $@
+endif
+
+# Programs: hardened (PIE on Linux) and linked statically against libaxl.a.
+PROGRAM = $(CC) $(CPPFLAGS) $(WARN) $(PROGRAM_CFLAGS) $(HARDEN_CFLAGS) $(CFLAGS)
+LINK = $(PROGRAM_LDFLAGS) $(LDFLAGS) $(BUILD)/libaxl.a $(LDLIBS)
 
 # Command-line client and public-API example
 $(BUILD)/axl-embed: cli/embed.c cli/cli_util.h $(BUILD)/libaxl.a
-	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
+	$(PROGRAM) $< $(LINK) -o $@
 
 $(BUILD)/axl-rerank: cli/rerank.c cli/cli_util.h $(BUILD)/libaxl.a
-	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
+	$(PROGRAM) $< $(LINK) -o $@
 
 $(BUILD)/example_%: examples/%.c $(BUILD)/libaxl.a
-	$(CC) -Iinclude $(WARN) $(CFLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
+	$(CC) -Iinclude $(HARDEN_CPPFLAGS) $(WARN) $(PROGRAM_CFLAGS) $(HARDEN_CFLAGS) $(CFLAGS) $< $(LINK) -o $@
 
 # Tests
 $(BUILD)/test_%: test/test_%.c $(BUILD)/libaxl.a
-	$(CC) $(CPPFLAGS) $(WARN) $(FPFLAGS) $(CFLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
+	$(PROGRAM) $(FPFLAGS) $< $(LINK) -o $@
 
 # Fuzz targets: standalone drivers by default; FUZZ=libfuzzer builds libFuzzer entry points.
 ifeq ($(FUZZ),libfuzzer)
 FUZZ_FLAGS = -DAXL_LIBFUZZER -fsanitize=fuzzer,address,undefined
 endif
 $(BUILD)/fuzz_%: fuzz/fuzz_%.c $(BUILD)/libaxl.a
-	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) $(FUZZ_FLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
+	$(PROGRAM) $(FUZZ_FLAGS) $< $(LINK) -o $@
 
 $(BUILD):
 	mkdir -p $@
@@ -85,18 +119,18 @@ check-long: $(BUILD)/test_encoder
 
 # AddressSanitizer does not run with Apple's toolchain here; use a Linux host (README).
 sanitize:
-	$(MAKE) BUILD=build-asan CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" check
+	$(MAKE) BUILD=build-asan HARDEN=0 CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" check
 
 # ThreadSanitizer (Linux clang or GCC); the pool and caller-executor paths are
 # model-backed, so set AXL_ARTEFACTS and AXL_GOLDEN for meaningful coverage.
 thread-sanitize:
-	$(MAKE) BUILD=build-tsan CFLAGS="-O1 -g -fsanitize=thread -fno-omit-frame-pointer" check
+	$(MAKE) BUILD=build-tsan HARDEN=0 CFLAGS="-O1 -g -fsanitize=thread -fno-omit-frame-pointer" check
 
 # libFuzzer smoke runs (Linux clang): FUZZ_SECONDS per target, seeded from fuzz/corpus.
 FUZZ_SECONDS ?= 30
 FUZZ_TARGETS = json safetensors
 fuzz-smoke:
-	$(MAKE) BUILD=build-fuzz CC=clang FUZZ=libfuzzer CFLAGS="-O1 -g -fsanitize=fuzzer-no-link,address,undefined" $(addprefix build-fuzz/fuzz_,$(FUZZ_TARGETS))
+	$(MAKE) BUILD=build-fuzz HARDEN=0 CC=clang FUZZ=libfuzzer CFLAGS="-O1 -g -fsanitize=fuzzer-no-link,address,undefined" $(addprefix build-fuzz/fuzz_,$(FUZZ_TARGETS))
 	@for t in $(FUZZ_TARGETS); do \
 	    mkdir -p build-fuzz/corpus-$$t && \
 	    build-fuzz/fuzz_$$t -max_total_time=$(FUZZ_SECONDS) build-fuzz/corpus-$$t fuzz/corpus/$$t || exit 1; \
@@ -115,7 +149,101 @@ lint:
 	tools/format.sh --check
 	$(PYTHON) tools/lint.py
 
+# ---- release engineering (docs/release.md) ---------------------------------
+PREFIX ?= /usr/local
+LIBDIR ?= $(PREFIX)/lib
+INCLUDEDIR ?= $(PREFIX)/include
+BINDIR ?= $(PREFIX)/bin
+PKGCONFIGDIR ?= $(LIBDIR)/pkgconfig
+# pkg-config paths relative to ${prefix} when they lie under it (relocatable).
+pc_path = $(if $(filter $(PREFIX)/%,$(1)),$${prefix}$(patsubst $(PREFIX)%,%,$(1)),$(1))
+
+$(BUILD)/axl.pc: config/axl.pc.in VERSION | $(BUILD)
+	sed -e 's|@PREFIX@|$(PREFIX)|' -e 's|@LIBDIR@|$(call pc_path,$(LIBDIR))|' \
+	    -e 's|@INCLUDEDIR@|$(call pc_path,$(INCLUDEDIR))|' -e 's|@VERSION@|$(AXL_VERSION)|' \
+	    -e 's|@LIBS_PRIVATE@|$(strip $(LDLIBS))|' $< > $@
+
+install: all $(BUILD)/axl.pc
+	mkdir -p $(DESTDIR)$(INCLUDEDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(BINDIR) $(DESTDIR)$(PKGCONFIGDIR)
+	cp include/axl.h $(DESTDIR)$(INCLUDEDIR)/
+	cp $(BUILD)/libaxl.a $(DESTDIR)$(LIBDIR)/
+ifneq ($(SHARED),)
+	cp $(SHARED_REAL) $(DESTDIR)$(LIBDIR)/
+	ln -sf $(notdir $(SHARED_REAL)) $(DESTDIR)$(LIBDIR)/$(notdir $(SHARED_ABI))
+	ln -sf $(notdir $(SHARED_REAL)) $(DESTDIR)$(LIBDIR)/$(notdir $(SHARED))
+endif
+	cp $(BUILD)/axl-embed $(BUILD)/axl-rerank $(DESTDIR)$(BINDIR)/
+	cp $(BUILD)/axl.pc $(DESTDIR)$(PKGCONFIGDIR)/
+
+uninstall:
+	rm -f $(DESTDIR)$(INCLUDEDIR)/axl.h $(DESTDIR)$(LIBDIR)/libaxl.a $(DESTDIR)$(PKGCONFIGDIR)/axl.pc
+	rm -f $(DESTDIR)$(BINDIR)/axl-embed $(DESTDIR)$(BINDIR)/axl-rerank
+ifneq ($(SHARED),)
+	rm -f $(addprefix $(DESTDIR)$(LIBDIR)/,$(notdir $(SHARED_REAL) $(SHARED_ABI) $(SHARED)))
+endif
+
+# Installed-consumer check: stage an install, then build test/installed_consumer.c
+# as C11 and C++ against the staged header only, linked statically and (where
+# built) against the shared library, and run each.
+STAGE = $(CURDIR)/$(BUILD)/stage
+CONSUMER_WARN = -Wall -Wextra -pedantic -Werror
+install-check:
+	$(MAKE) install DESTDIR=$(STAGE) PREFIX=/usr/local
+	$(CC) -std=c11 $(CONSUMER_WARN) -I$(STAGE)/usr/local/include -DAXL_EXPECT_VERSION=\"$(AXL_VERSION)\" \
+	    test/installed_consumer.c $(STAGE)/usr/local/lib/libaxl.a $(LDLIBS) -o $(BUILD)/installed-static
+	$(BUILD)/installed-static
+	$(CXX) -x c++ -std=c++11 $(CONSUMER_WARN) -I$(STAGE)/usr/local/include -DAXL_EXPECT_VERSION=\"$(AXL_VERSION)\" \
+	    -c test/installed_consumer.c -o $(BUILD)/installed-cxx.o
+	$(CXX) $(BUILD)/installed-cxx.o $(STAGE)/usr/local/lib/libaxl.a $(LDLIBS) -o $(BUILD)/installed-cxx
+	$(BUILD)/installed-cxx
+ifneq ($(SHARED),)
+	$(CC) -std=c11 $(CONSUMER_WARN) -I$(STAGE)/usr/local/include -DAXL_EXPECT_VERSION=\"$(AXL_VERSION)\" \
+	    test/installed_consumer.c -L$(STAGE)/usr/local/lib -Wl,-rpath,$(STAGE)/usr/local/lib -laxl -o $(BUILD)/installed-shared
+	$(BUILD)/installed-shared
+endif
+	@if command -v pkg-config >/dev/null 2>&1; then \
+	    flags=$$(PKG_CONFIG_PATH=$(STAGE)/usr/local/lib/pkgconfig pkg-config --define-variable=prefix=$(STAGE)/usr/local --cflags --libs axl) && \
+	    echo "pkg-config: $$flags" && \
+	    $(CC) -std=c11 $(CONSUMER_WARN) -DAXL_EXPECT_VERSION=\"$(AXL_VERSION)\" test/installed_consumer.c $$flags \
+	        -Wl,-rpath,$(STAGE)/usr/local/lib -o $(BUILD)/installed-pkgconfig && $(BUILD)/installed-pkgconfig; \
+	else echo "pkg-config: skipped (not installed)"; fi
+
+# ABI contract: public layouts and values against test/fixtures/abi-1.json, and
+# exported symbols against config/axl.exports.
+$(BUILD)/abi_contract: test/abi_contract.c include/axl.h | $(BUILD)
+	$(CC) -std=c11 $(CONSUMER_WARN) -Iinclude $< -o $@
+
+abi-check: $(BUILD)/abi_contract $(BUILD)/libaxl.a $(SHARED)
+	$(BUILD)/abi_contract > $(BUILD)/abi-current.json
+	$(PYTHON) tools/check_abi.py test/fixtures/abi-1.json $(BUILD)/abi-current.json include/axl.h
+	$(PYTHON) tools/check_exports.py --os $(AXL_OS) include/axl.h config/axl.exports $(BUILD)/libaxl.a $(SHARED_REAL)
+
+# ELF hardening of the shipped binaries (Linux).
+harden-check: all
+	$(PYTHON) tools/check_hardening.py $(BUILD)/axl-embed $(BUILD)/axl-rerank $(SHARED_REAL)
+
+# Source package from the committed tree (HEAD), checked against the package
+# policy; distcheck builds and tests the extracted package.
+DIST = axl-rose-$(AXL_VERSION)
+dist: | $(BUILD)
+	git archive --format=tar --prefix=$(DIST)/ HEAD | gzip -n -9 > $(BUILD)/$(DIST).tar.gz
+	$(PYTHON) tools/package_policy.py $(BUILD)/$(DIST).tar.gz $(DIST)
+	cd $(BUILD) && { command -v sha256sum >/dev/null && sha256sum $(DIST).tar.gz || shasum -a 256 $(DIST).tar.gz; } > $(DIST).tar.gz.sha256
+	@cat $(BUILD)/$(DIST).tar.gz.sha256
+
+distcheck: dist
+	rm -rf $(BUILD)/distcheck && mkdir -p $(BUILD)/distcheck
+	tar -xzf $(BUILD)/$(DIST).tar.gz -C $(BUILD)/distcheck
+	$(MAKE) -C $(BUILD)/distcheck/$(DIST) all check install-check abi-check
+
+# Everything a release needs, short of model-backed and GPU qualification.
+release-check:
+	@test -z "$$(git status --porcelain)" || { echo "release-check: working tree not clean"; exit 1; }
+	$(MAKE) lint all check abi-check install-check distcheck
+	@if [ "$(AXL_OS)" = linux ]; then $(MAKE) harden-check; fi
+
 clean:
 	rm -rf build build-asan build-tsan build-fuzz build-mingw
 
-.PHONY: all check check-cuda check-long sanitize thread-sanitize fuzz-smoke format lint clean
+.PHONY: all check check-cuda check-long sanitize thread-sanitize fuzz-smoke format lint clean \
+	install uninstall install-check abi-check harden-check dist distcheck release-check
