@@ -35,6 +35,7 @@ typedef struct axl_model axl_model;
 
 /* Public discriminants have a fixed representation; their values are ABI. */
 typedef uint32_t axl_status;
+
 enum {
     AXL_OK = 0,
     AXL_ERROR_INVALID_ARGUMENT = 1,
@@ -46,6 +47,7 @@ enum {
 };
 
 typedef uint32_t axl_log_level;
+
 enum { AXL_LOG_ERROR = 0, AXL_LOG_WARNING = 1, AXL_LOG_INFO = 2 };
 
 typedef void *(*axl_allocate_fn)(void *context, size_t size);
@@ -83,10 +85,12 @@ typedef struct {
 } axl_model_options;
 
 #define AXL_MODEL_OPTIONS_INIT                                                                     \
-    {                                                                                              \
-        sizeof(axl_model_options), AXL_API_VERSION, 0u,                                            \
-            {sizeof(axl_allocator), NULL, NULL, NULL, NULL}, NULL, NULL                            \
-    }
+    {sizeof(axl_model_options),                                                                    \
+     AXL_API_VERSION,                                                                              \
+     0u,                                                                                           \
+     {sizeof(axl_allocator), NULL, NULL, NULL, NULL},                                              \
+     NULL,                                                                                         \
+     NULL}
 
 /* Counted UTF-8; need not be NUL-terminated. */
 typedef struct {
@@ -95,6 +99,7 @@ typedef struct {
 } axl_string;
 
 typedef uint32_t axl_model_kind;
+
 enum { AXL_MODEL_BGE_M3 = 1, AXL_MODEL_BGE_RERANKER_V2_M3 = 2 };
 
 typedef struct {
@@ -151,6 +156,7 @@ typedef void (*axl_task_fn)(void *arg, size_t begin, size_t end);
 typedef void (*axl_parallel_for_fn)(void *context, size_t n, axl_task_fn fn, void *arg);
 
 typedef uint32_t axl_exec_mode;
+
 enum {
     AXL_EXEC_SERIAL = 0, /* single-threaded reference */
     AXL_EXEC_POOL = 1,   /* internal bounded thread pool owned by the session */
@@ -161,8 +167,8 @@ typedef struct {
     size_t struct_size;
     uint32_t api_version;
     axl_exec_mode mode;
-    uint32_t threads;      /* AXL_EXEC_POOL: worker threads (1..256) */
-    uint32_t max_tokens;   /* longest sequence the session accepts (2..8192); 0 = 8192 */
+    uint32_t threads;    /* AXL_EXEC_POOL: worker threads (1..256) */
+    uint32_t max_tokens; /* longest sequence the session accepts (2..8192); 0 = 8192 */
     /* AXL_EXEC_CALLER. Worker threads that run fn need at least 256 KiB of stack. */
     void *executor_context;
     axl_parallel_for_fn parallel_for;
@@ -206,9 +212,10 @@ typedef struct {
 } axl_sparse_term;
 
 typedef struct {
-    const float *dense;  /* 1024 floats, L2-normalised; NULL unless requested */
+    const float *dense; /* 1024 floats, L2-normalised; NULL unless requested */
     size_t dense_dim;
-    const axl_sparse_term *sparse; /* sorted by token_id; special tokens and weights <= 0 excluded */
+    const axl_sparse_term
+        *sparse; /* sorted by token_id; special tokens and weights <= 0 excluded */
     size_t sparse_count;
     uint32_t tokens;    /* tokens encoded, including <s> and </s> */
     uint32_t truncated; /* nonzero when the text exceeded max_tokens */
@@ -234,6 +241,7 @@ AXL_API void axl_embeddings_free(axl_session *session, axl_embedding *embeddings
  * per document in the application. */
 
 typedef uint32_t axl_truncation;
+
 enum { AXL_TRUNCATE_PASSAGE = 0, AXL_TRUNCATE_LONGEST_FIRST = 1 };
 
 typedef struct {
@@ -248,8 +256,9 @@ typedef struct {
 /* Requires a bge-reranker-v2-m3 model. Writes n raw logits to scores (higher
  * is more relevant; apply a sigmoid for a 0..1 value). If truncated is not
  * NULL it receives n flags marking pairs that were truncated. */
-AXL_API axl_status axl_rerank(axl_session *session, axl_string query, const axl_string *passages, size_t n,
-                              const axl_rerank_options *options, float *scores, uint32_t *truncated);
+AXL_API axl_status axl_rerank(axl_session *session, axl_string query, const axl_string *passages,
+                              size_t n, const axl_rerank_options *options, float *scores,
+                              uint32_t *truncated);
 
 AXL_API const char *axl_version(void);
 AXL_API uint32_t axl_api_version(void);

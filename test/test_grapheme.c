@@ -16,8 +16,7 @@ static int failures;
 
 enum { MAX_CP = 64 };
 
-static size_t encode(uint32_t c, uint8_t *out)
-{
+static size_t encode(uint32_t c, uint8_t *out) {
     if (c < 0x80) {
         out[0] = (uint8_t)c;
         return 1;
@@ -42,8 +41,7 @@ static size_t encode(uint32_t c, uint8_t *out)
 
 /* Runs one case in GraphemeBreakTest notation ("÷ 0061 × 0308 ÷ ...").
  * Returns 1 on agreement, 0 on mismatch, -1 on a malformed line. */
-static int run_case(const char *spec, const char *where)
-{
+static int run_case(const char *spec, const char *where) {
     uint8_t text[MAX_CP * 4];
     bool expect[MAX_CP * 4 + 1], got[MAX_CP * 4 + 1];
     size_t len = 0;
@@ -97,8 +95,7 @@ static int run_case(const char *spec, const char *where)
     return 1;
 }
 
-static void conformance(const char *path)
-{
+static void conformance(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) {
         fprintf(stderr, "cannot open %s\n", path);
@@ -130,8 +127,7 @@ static void conformance(const char *path)
         failures++;
 }
 
-static void targeted(void)
-{
+static void targeted(void) {
     static const char *const cases[] = {
         /* Hungarian, precomposed: ő ű á */
         "÷ 0151 ÷ 0171 ÷ 00E1 ÷",
@@ -157,11 +153,12 @@ static void targeted(void)
         "÷ 1F1ED × 1F1FA ÷ 1F1FA × 1F1F8 ÷ 1F1E6 ÷",
         "÷ 0061 ÷ 1F1ED × 1F1FA ÷ 1F1E6 × 1F1E7 ÷ 1F1E8 ÷ 0062 ÷",
         "÷ 1F1E6 × 1F1E7 ÷ 1F1E8 × 1F1E9 ÷ 1F1EA × 1F1EB ÷ 1F1EC ÷",
-        /* Devanagari: हिन्दी, क्षि, क्‍ष (ZWJ), linker without consonant */
+        /* Devanagari: हिन्दी, क्षि, क्‍ष (ZWJ) */
         "÷ 0939 × 093F ÷ 0928 × 094D × 0926 × 0940 ÷",
         "÷ 0915 × 094D × 0937 × 093F ÷",
         "÷ 0915 × 094D × 200D × 0937 ÷",
         "÷ 0915 × 093C × 094D × 0937 ÷",
+        /* Devanagari: linker without a preceding consonant */
         "÷ 0061 × 094D ÷ 0915 ÷",
         "÷ 094D ÷ 0915 ÷",
         "÷ 0915 × 094D × 094D × 0937 × 094D × 0924 ÷",
@@ -215,8 +212,7 @@ static void targeted(void)
     printf("targeted: %zu cases + RI run\n", sizeof cases / sizeof cases[0]);
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     conformance(argc > 1 ? argv[1] : "test/data/GraphemeBreakTest.txt");
     targeted();
     if (failures) {

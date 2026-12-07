@@ -33,29 +33,30 @@ static int failures;
 static axl_alloc A;
 
 /* Expected ids for the passage policy, from public tokenization (independent of session.c). */
-static size_t passage_policy_ids(const axl_model *m, const char *q, const char *p, uint32_t max_tokens,
-                                 uint32_t max_query, uint32_t *out)
-{
+static size_t passage_policy_ids(const axl_model *m, const char *q, const char *p,
+                                 uint32_t max_tokens, uint32_t max_query, uint32_t *out) {
     axl_tokenize_options to = AXL_TOKENIZE_OPTIONS_INIT;
     to.add_special = 0;
     axl_tokens *qt = NULL, *pt = NULL;
     axl_string qs = {q, strlen(q)}, ps = {p, strlen(p)};
-    if (axl_tokenize(m, qs, &to, &qt) || axl_tokenize(m, ps, &to, &pt)) return 0;
+    if (axl_tokenize(m, qs, &to, &qt) || axl_tokenize(m, ps, &to, &pt))
+        return 0;
     size_t qn = qt->count < max_query ? qt->count : max_query, room = max_tokens - 4 - qn;
     size_t pn = pt->count < room ? pt->count : room, k = 0;
     out[k++] = 0;
-    for (size_t i = 0; i < qn; i++) out[k++] = qt->tokens[i].id;
+    for (size_t i = 0; i < qn; i++)
+        out[k++] = qt->tokens[i].id;
     out[k++] = 2;
     out[k++] = 2;
-    for (size_t i = 0; i < pn; i++) out[k++] = pt->tokens[i].id;
+    for (size_t i = 0; i < pn; i++)
+        out[k++] = pt->tokens[i].id;
     out[k++] = 2;
     axl_tokens_free(m, qt);
     axl_tokens_free(m, pt);
     return k;
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     if (argc < 3) {
         fprintf(stderr, "usage: test_rerank ARTEFACTS_DIR GOLDEN_DIR [--long]\n");
         return 2;
@@ -100,7 +101,8 @@ int main(int argc, char **argv)
         axl_json *c;
         CHECK(axl_json_parse(&ar, p, ln, "case", &c) == AXL_OK, "parse case");
         const char *name = axl_json_get(c, "name")->u.string.data;
-        const axl_json *q = axl_json_get(c, "query"), *ps = axl_json_get(c, "passage"), *gid = axl_json_get(c, "ids");
+        const axl_json *q = axl_json_get(c, "query"), *ps = axl_json_get(c, "passage"),
+                       *gid = axl_json_get(c, "ids");
         uint64_t mt, mq, tr;
         axl_json_u64(axl_json_get(c, "max_tokens"), &mt);
         axl_json_u64(axl_json_get(c, "max_query_tokens"), &mq);
@@ -115,14 +117,17 @@ int main(int argc, char **argv)
         size_t n = 0;
         if (lf) {
             axl_token_list tl = {0};
-            CHECK(axl_tokenizer_encode_pair(axl_model_tokenizer(m), &A, q->u.string.data, q->u.string.length,
-                                            ps->u.string.data, ps->u.string.length, (uint32_t)mt, &tl) == AXL_OK,
+            CHECK(axl_tokenizer_encode_pair(axl_model_tokenizer(m), &A, q->u.string.data,
+                                            q->u.string.length, ps->u.string.data,
+                                            ps->u.string.length, (uint32_t)mt, &tl) == AXL_OK,
                   "%s: pair encode", name);
             n = tl.count;
-            for (size_t i = 0; i < n; i++) ids[i] = tl.tokens[i].id;
+            for (size_t i = 0; i < n; i++)
+                ids[i] = tl.tokens[i].id;
             axl_free(&A, tl.tokens);
         } else
-            n = passage_policy_ids(m, q->u.string.data, ps->u.string.data, (uint32_t)mt, (uint32_t)mq, ids);
+            n = passage_policy_ids(m, q->u.string.data, ps->u.string.data, (uint32_t)mt,
+                                   (uint32_t)mq, ids);
         int ids_ok = n == gid->u.array.count;
         for (size_t i = 0; ids_ok && i < n; i++) {
             uint64_t v;
@@ -136,18 +141,23 @@ int main(int argc, char **argv)
         ro.max_tokens = (uint32_t)mt;
         ro.max_query_tokens = (uint32_t)mq;
         ro.truncation = lf ? AXL_TRUNCATE_LONGEST_FIRST : AXL_TRUNCATE_PASSAGE;
-        axl_string qs = {q->u.string.data, q->u.string.length}, pss = {ps->u.string.data, ps->u.string.length};
+        axl_string qs = {q->u.string.data, q->u.string.length},
+                   pss = {ps->u.string.data, ps->u.string.length};
         float sp = 0, ss = 0;
         uint32_t tp = 9;
         CHECK(axl_rerank(pool, qs, &pss, 1, &ro, &sp, &tp) == AXL_OK, "%s: rerank", name);
         if (n <= 256) {
-            CHECK(axl_rerank(serial, qs, &pss, 1, &ro, &ss, NULL) == AXL_OK, "%s: serial rerank", name);
+            CHECK(axl_rerank(serial, qs, &pss, 1, &ro, &ss, NULL) == AXL_OK, "%s: serial rerank",
+                  name);
             CHECK(!memcmp(&sp, &ss, sizeof sp), "%s: serial and pool scores differ", name);
         }
-        double g32 = axl_json_get(c, "logit_f32")->u.number, g64 = axl_json_get(c, "logit_f64")->u.number;
+        double g32 = axl_json_get(c, "logit_f32")->u.number,
+               g64 = axl_json_get(c, "logit_f64")->u.number;
         double e32 = fabs(sp - g32), e64 = fabs(sp - g64);
-        if (e32 > worst32) worst32 = e32;
-        if (e64 > worst64) worst64 = e64;
+        if (e32 > worst32)
+            worst32 = e32;
+        if (e64 > worst64)
+            worst64 = e64;
         CHECK(e32 <= 1e-3, "%s: logit %.6f vs reference %.6f", name, sp, g32);
         CHECK(tp == tr, "%s: truncated flag %u, golden %llu", name, tp, (unsigned long long)tr);
         printf("%-22s %5zu tokens  %-13s logit %+.6f  |d f32| %.1e  |d f64| %.1e%s\n", name, n,
@@ -162,12 +172,14 @@ int main(int argc, char **argv)
         axl_string q = {qtext, strlen(qtext)};
         const char *texts[3] = {"A felmondási idő harminc nap.", "Az apixabán adagja.", ""};
         axl_string ps[3];
-        for (int i = 0; i < 3; i++) ps[i] = (axl_string){texts[i], strlen(texts[i])};
+        for (int i = 0; i < 3; i++)
+            ps[i] = (axl_string){texts[i], strlen(texts[i])};
         float batch[3], one;
         CHECK(axl_rerank(pool, q, ps, 3, NULL, batch, NULL) == AXL_OK, "batch rerank");
         for (int i = 0; i < 3; i++) {
             CHECK(axl_rerank(pool, q, &ps[i], 1, NULL, &one, NULL) == AXL_OK, "single rerank");
-            CHECK(!memcmp(&one, &batch[i], sizeof one), "batch result %d differs from single call", i);
+            CHECK(!memcmp(&one, &batch[i], sizeof one), "batch result %d differs from single call",
+                  i);
         }
         CHECK(batch[0] > batch[1], "relevant passage should outscore an unrelated one");
     }
@@ -178,18 +190,22 @@ int main(int argc, char **argv)
         float sc = 1;
         axl_rerank_options ro = AXL_RERANK_OPTIONS_INIT;
         ro.max_tokens = 5;
-        CHECK(axl_rerank(pool, q, &ps, 1, &ro, &sc, NULL) == AXL_ERROR_INVALID_ARGUMENT, "max_tokens 5 rejected");
+        CHECK(axl_rerank(pool, q, &ps, 1, &ro, &sc, NULL) == AXL_ERROR_INVALID_ARGUMENT,
+              "max_tokens 5 rejected");
         ro.max_tokens = 64;
         ro.max_query_tokens = 60;
         CHECK(axl_rerank(pool, q, &ps, 1, &ro, &sc, NULL) == AXL_ERROR_INVALID_ARGUMENT,
               "max_query_tokens > max_tokens-5 rejected");
         ro.max_query_tokens = 0;
         ro.truncation = 7;
-        CHECK(axl_rerank(pool, q, &ps, 1, &ro, &sc, NULL) == AXL_ERROR_INVALID_ARGUMENT, "unknown policy rejected");
+        CHECK(axl_rerank(pool, q, &ps, 1, &ro, &sc, NULL) == AXL_ERROR_INVALID_ARGUMENT,
+              "unknown policy rejected");
         axl_string bad = {"\xff", 1};
-        CHECK(axl_rerank(pool, q, &bad, 1, NULL, &sc, NULL) != AXL_OK && sc == 0, "invalid UTF-8 rejected, score 0");
+        CHECK(axl_rerank(pool, q, &bad, 1, NULL, &sc, NULL) != AXL_OK && sc == 0,
+              "invalid UTF-8 rejected, score 0");
         axl_embedding *e = (axl_embedding *)1;
-        CHECK(axl_embed(pool, &q, 1, NULL, &e) == AXL_ERROR_INVALID_ARGUMENT && !e, "embed on reranker rejected");
+        CHECK(axl_embed(pool, &q, 1, NULL, &e) == AXL_ERROR_INVALID_ARGUMENT && !e,
+              "embed on reranker rejected");
     }
     printf("worst |d| vs FP32 reference %.2e, vs float64 %.2e\n", worst32, worst64);
     free(ids);

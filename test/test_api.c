@@ -45,15 +45,17 @@ typedef struct {
     void *arg;
     size_t b, e;
 } slice;
-static void *slice_main(void *p)
-{
+
+static void *slice_main(void *p) {
     slice *s = p;
-    if (s->b < s->e) s->fn(s->arg, s->b, s->e);
+    if (s->b < s->e)
+        s->fn(s->arg, s->b, s->e);
     return NULL;
 }
+
 static int caller_calls;
-static void caller_for(void *context, size_t n, axl_task_fn fn, void *arg)
-{
+
+static void caller_for(void *context, size_t n, axl_task_fn fn, void *arg) {
     size_t t = (size_t)(uintptr_t)context;
     caller_calls++;
     pthread_t th[16];
@@ -65,12 +67,12 @@ static void caller_for(void *context, size_t n, axl_task_fn fn, void *arg)
         sl[i] = (slice){fn, arg, n * i / t, n * (i + 1) / t};
         pthread_create(&th[i], &attr, slice_main, &sl[i]);
     }
-    for (size_t i = 0; i < t; i++) pthread_join(th[i], NULL);
+    for (size_t i = 0; i < t; i++)
+        pthread_join(th[i], NULL);
     pthread_attr_destroy(&attr);
 }
 
-static axl_embedding *embed(axl_session *s, const char *text)
-{
+static axl_embedding *embed(axl_session *s, const char *text) {
     axl_string str = {text, strlen(text)};
     axl_embedding *e = NULL;
     axl_status st = axl_embed(s, &str, 1, NULL, &e);
@@ -78,9 +80,8 @@ static axl_embedding *embed(axl_session *s, const char *text)
     return e;
 }
 
-static void compare_golden(const char *golden_dir, const char *name, const char *text, const axl_model *m,
-                           const axl_embedding *e)
-{
+static void compare_golden(const char *golden_dir, const char *name, const char *text,
+                           const axl_model *m, const axl_embedding *e) {
     axl_alloc A;
     axl_alloc_init(&A, NULL);
     char path[1024];
@@ -94,15 +95,18 @@ static void compare_golden(const char *golden_dir, const char *name, const char 
     axl_arena_init(&ar, &A, 1 << 16);
     axl_safetensors st;
     CHECK(axl_safetensors_parse(&ar, &map, &st) == AXL_OK, "parse golden");
-    const axl_tensor *gid = axl_safetensors_find(&st, "ids"), *gd = axl_safetensors_find(&st, "dense"),
-                     *gsi = axl_safetensors_find(&st, "sparse_ids"), *gsw = axl_safetensors_find(&st, "sparse_w");
+    const axl_tensor *gid = axl_safetensors_find(&st, "ids"),
+                     *gd = axl_safetensors_find(&st, "dense"),
+                     *gsi = axl_safetensors_find(&st, "sparse_ids"),
+                     *gsw = axl_safetensors_find(&st, "sparse_w");
 
     /* token ids: the public tokenizer must reproduce the golden ids */
     axl_tokens *tk = NULL;
     axl_string str = {text, strlen(text)};
     CHECK(axl_tokenize(m, str, NULL, &tk) == AXL_OK, "tokenize");
     int ids_ok = tk && tk->count == gid->shape[0];
-    for (size_t i = 0; ids_ok && i < tk->count; i++) ids_ok = tk->tokens[i].id == (uint32_t)((const int32_t *)gid->data)[i];
+    for (size_t i = 0; ids_ok && i < tk->count; i++)
+        ids_ok = tk->tokens[i].id == (uint32_t)((const int32_t *)gid->data)[i];
     CHECK(ids_ok, "%s: token ids differ from golden", name);
     CHECK(e->tokens == gid->shape[0], "%s: token count", name);
     axl_tokens_free(m, tk);
@@ -110,7 +114,9 @@ static void compare_golden(const char *golden_dir, const char *name, const char 
     /* dense */
     double dot = 0, na = 0, nb = 0;
     const float *g = gd->data;
-    for (size_t i = 0; i < 1024; i++) dot += (double)e->dense[i] * g[i], na += (double)e->dense[i] * e->dense[i], nb += (double)g[i] * g[i];
+    for (size_t i = 0; i < 1024; i++)
+        dot += (double)e->dense[i] * g[i], na += (double)e->dense[i] * e->dense[i],
+            nb += (double)g[i] * g[i];
     double cos = dot / sqrt(na * nb);
     CHECK(cos >= 0.99999, "%s: dense cosine %.9f", name, cos);
 
@@ -126,38 +132,43 @@ static void compare_golden(const char *golden_dir, const char *name, const char 
         uint32_t ib = b < gn ? (uint32_t)gi[b] : UINT32_MAX;
         if (ia == ib) {
             double d = fabs((double)e->sparse[a].weight - gw[b]);
-            if (d > worst) worst = d;
+            if (d > worst)
+                worst = d;
             a++, b++;
         } else if (ia < ib) {
-            if (e->sparse[a].weight > 1e-4) id_mismatch++;
+            if (e->sparse[a].weight > 1e-4)
+                id_mismatch++;
             a++;
         } else {
-            if (gw[b] > 1e-4) id_mismatch++;
+            if (gw[b] > 1e-4)
+                id_mismatch++;
             b++;
         }
     }
-    CHECK(worst <= 1e-4 && !id_mismatch, "%s: sparse max|d| %.3e, id mismatches %d", name, worst, id_mismatch);
+    CHECK(worst <= 1e-4 && !id_mismatch, "%s: sparse max|d| %.3e, id mismatches %d", name, worst,
+          id_mismatch);
     /* invariants: sorted ids, positive weights, spans inside the text */
     for (size_t i = 0; i < e->sparse_count; i++) {
-        CHECK(i == 0 || e->sparse[i - 1].token_id < e->sparse[i].token_id, "%s: sparse not sorted", name);
+        CHECK(i == 0 || e->sparse[i - 1].token_id < e->sparse[i].token_id, "%s: sparse not sorted",
+              name);
         CHECK(e->sparse[i].weight > 0, "%s: non-positive weight", name);
-        CHECK(e->sparse[i].begin <= e->sparse[i].end && e->sparse[i].end <= strlen(text), "%s: span", name);
+        CHECK(e->sparse[i].begin <= e->sparse[i].end && e->sparse[i].end <= strlen(text),
+              "%s: span", name);
         CHECK(e->sparse[i].token_id > 3, "%s: special token in sparse output", name);
     }
-    printf("%-12s %3u tokens  dense cos %.9f  sparse terms %zu (golden %zu)  max|d| %.2e\n", name, e->tokens, cos,
-           e->sparse_count, gn, worst);
+    printf("%-12s %3u tokens  dense cos %.9f  sparse terms %zu (golden %zu)  max|d| %.2e\n", name,
+           e->tokens, cos, e->sparse_count, gn, worst);
     axl_arena_free(&ar);
     axl_unmap(&map);
 }
 
-static int same(const axl_embedding *x, const axl_embedding *y)
-{
-    if (memcmp(x->dense, y->dense, 1024 * sizeof(float)) || x->sparse_count != y->sparse_count) return 0;
+static int same(const axl_embedding *x, const axl_embedding *y) {
+    if (memcmp(x->dense, y->dense, 1024 * sizeof(float)) || x->sparse_count != y->sparse_count)
+        return 0;
     return !memcmp(x->sparse, y->sparse, x->sparse_count * sizeof *x->sparse);
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     if (argc < 3) {
         fprintf(stderr, "usage: test_api ARTEFACTS_DIR GOLDEN_DIR\n");
         return 2;
@@ -187,12 +198,15 @@ int main(int argc, char **argv)
     struct {
         const char *name, *text;
     } cases[] = {{"en_short", EN}, {"hu_short", HU}, {"multilingual", MIX}};
+
     for (size_t i = 0; i < 3; i++) {
         axl_embedding *a = embed(pooled, cases[i].text), *b = embed(serial, cases[i].text),
                       *c = embed(caller, cases[i].text);
-        if (!a || !b || !c) continue;
+        if (!a || !b || !c)
+            continue;
         compare_golden(argv[2], cases[i].name, cases[i].text, m, a);
-        CHECK(same(a, b) && same(a, c), "%s: serial, pool and caller results are not bit-identical", cases[i].name);
+        CHECK(same(a, b) && same(a, c), "%s: serial, pool and caller results are not bit-identical",
+              cases[i].name);
         axl_embeddings_free(pooled, a, 1);
         axl_embeddings_free(serial, b, 1);
         axl_embeddings_free(caller, c, 1);
@@ -214,7 +228,8 @@ int main(int argc, char **argv)
         CHECK(axl_embed(tight, all, 3, NULL, &tb) == AXL_OK, "tight batch");
         for (int i = 0; batch && tb && i < 3; i++) {
             axl_embedding *one = embed(serial, all[i].data);
-            CHECK(one && same(&batch[i], one) && same(&tb[i], one), "text %d: packed batch differs from single", i);
+            CHECK(one && same(&batch[i], one) && same(&tb[i], one),
+                  "text %d: packed batch differs from single", i);
             axl_embeddings_free(serial, one, 1);
         }
         axl_embeddings_free(pooled, batch, 3);
@@ -230,7 +245,9 @@ int main(int argc, char **argv)
     axl_embedding *batch = NULL;
     CHECK(axl_embed(pooled, texts, 3, &eo, &batch) == AXL_OK, "batch embed");
     if (batch) {
-        CHECK(batch[0].tokens == 8 && batch[0].truncated && batch[0].sparse == NULL && batch[0].dense, "truncation");
+        CHECK(batch[0].tokens == 8 && batch[0].truncated && batch[0].sparse == NULL &&
+                  batch[0].dense,
+              "truncation");
         CHECK(batch[2].tokens == 2 && !batch[2].truncated, "empty text");
         axl_embeddings_free(pooled, batch, 3);
     }
@@ -238,16 +255,20 @@ int main(int argc, char **argv)
     /* argument validation */
     axl_embedding *bad = (axl_embedding *)1;
     eo.outputs = 0;
-    CHECK(axl_embed(serial, texts, 1, &eo, &bad) == AXL_ERROR_INVALID_ARGUMENT && bad == NULL, "outputs=0 rejected");
+    CHECK(axl_embed(serial, texts, 1, &eo, &bad) == AXL_ERROR_INVALID_ARGUMENT && bad == NULL,
+          "outputs=0 rejected");
     eo.outputs = AXL_EMBED_DENSE;
     eo.max_tokens = 9000;
-    CHECK(axl_embed(serial, texts, 1, &eo, &bad) == AXL_ERROR_INVALID_ARGUMENT, "max_tokens > 8192 rejected");
+    CHECK(axl_embed(serial, texts, 1, &eo, &bad) == AXL_ERROR_INVALID_ARGUMENT,
+          "max_tokens > 8192 rejected");
     axl_string invalid = {"\xff\xfe", 2};
-    CHECK(axl_embed(serial, &invalid, 1, NULL, &bad) != AXL_OK && bad == NULL, "invalid UTF-8 rejected");
+    CHECK(axl_embed(serial, &invalid, 1, NULL, &bad) != AXL_OK && bad == NULL,
+          "invalid UTF-8 rejected");
     so.mode = AXL_EXEC_POOL;
     so.threads = 0;
     axl_session *s2 = NULL;
-    CHECK(axl_session_create(m, &so, &s2) == AXL_ERROR_INVALID_ARGUMENT && !s2, "pool with 0 threads rejected");
+    CHECK(axl_session_create(m, &so, &s2) == AXL_ERROR_INVALID_ARGUMENT && !s2,
+          "pool with 0 threads rejected");
 
     axl_session_free(serial);
     axl_session_free(pooled);

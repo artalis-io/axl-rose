@@ -1,0 +1,64 @@
+name: Axl Rose
+on:
+  push:
+    branches: [main, 'feat/**', 'fix/**']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+
+# Host checks only. Model-backed tests (golden encoder, API, reranker) need
+# external artefacts and skip here; they, and every GPU check, run explicitly
+# on reserved hardware and are recorded in docs/validation/.
+jobs:
+  host:
+    name: Host (${{ matrix.os }}, ${{ matrix.cc }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, cc: gcc}
+          - {os: ubuntu-24.04, cc: clang}
+          - {os: ubuntu-24.04-arm, cc: gcc}
+          - {os: macos-15, cc: clang}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: make -j4 CC=${{ matrix.cc }} all check
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: AddressSanitizer + UndefinedBehaviorSanitizer
+        run: make -j4 sanitize CC=clang
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+      - name: libFuzzer smoke (JSON, safetensors)
+        run: make fuzz-smoke FUZZ_SECONDS=30
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+
+  thread-sanitizer:
+    # ubuntu-22.04: TSan's shadow mapping and 24.04's mmap randomisation conflict.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: make -j4 thread-sanitize CC=clang
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: sudo apt-get update && sudo apt-get install -y clang-format-18
+      - run: make lint
+
+  cuda-build:
+    # Compilation and linking only; not a GPU qualification.
+    runs-on: ubuntu-24.04
+    container: nvidia/cuda:13.0.0-devel-ubuntu24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: apt-get update && apt-get install -y make
+      - run: make -j4 CUDA=1 CUDA_ARCH=121 all build/test_cuda
+      - run: make clean && make -j4 CUDA=1 CUDA_ARCH=86 all build/test_cuda

@@ -23,8 +23,7 @@ static int failures;
 
 static axl_alloc A;
 
-static void test_sha256(void)
-{
+static void test_sha256(void) {
     struct {
         const char *in, *hex;
     } v[] = {
@@ -33,6 +32,7 @@ static void test_sha256(void)
         {"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
          "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"},
     };
+
     for (size_t i = 0; i < sizeof v / sizeof v[0]; i++) {
         uint8_t d[32];
         char hx[65];
@@ -51,8 +51,7 @@ static void test_sha256(void)
     free(m);
 }
 
-static int parses(const char *s)
-{
+static int parses(const char *s) {
     axl_arena ar;
     axl_arena_init(&ar, &A, 4096);
     axl_json *j;
@@ -61,18 +60,17 @@ static int parses(const char *s)
     return st == AXL_OK;
 }
 
-static void test_json(void)
-{
+static void test_json(void) {
     CHECK(parses("{\"a\":[1,2.5,-3e2,true,false,null,\"x\\u00e9\\ud83d\\ude00\"]}"));
     CHECK(parses("  [ ]  "));
-    CHECK(!parses("{\"a\":1,\"a\":2}"));          /* duplicate key */
-    CHECK(!parses("[1,]"));                       /* trailing comma */
-    CHECK(!parses("[01]"));                       /* leading zero */
-    CHECK(!parses("\"\\ud800\""));                /* unpaired surrogate */
-    CHECK(!parses("\"\xc3\x28\""));                /* invalid UTF-8 */
-    CHECK(!parses("\"a\nb\""));                   /* raw control char */
-    CHECK(!parses("[1] x"));                      /* trailing data */
-    CHECK(!parses("[1e999]"));                    /* out of range */
+    CHECK(!parses("{\"a\":1,\"a\":2}")); /* duplicate key */
+    CHECK(!parses("[1,]"));              /* trailing comma */
+    CHECK(!parses("[01]"));              /* leading zero */
+    CHECK(!parses("\"\\ud800\""));       /* unpaired surrogate */
+    CHECK(!parses("\"\xc3\x28\""));      /* invalid UTF-8 */
+    CHECK(!parses("\"a\nb\""));          /* raw control char */
+    CHECK(!parses("[1] x"));             /* trailing data */
+    CHECK(!parses("[1e999]"));           /* out of range */
     char deep[200];
     memset(deep, '[', 100);
     memset(deep + 100, ']', 100);
@@ -96,18 +94,21 @@ static void test_json(void)
 }
 
 /* Writes a synthetic safetensors file and returns the parse status. */
-static axl_status st_case(const char *header, size_t data_bytes)
-{
+static axl_status st_case(const char *header, size_t data_bytes) {
     char path[] = "/tmp/axl-st-XXXXXX";
     int fd = mkstemp(path);
     size_t hl = strlen(header), pad = (8 - (8 + hl) % 8) % 8;
     uint8_t len[8];
-    for (int i = 0; i < 8; i++) len[i] = (uint8_t)((hl + pad) >> (8 * i));
-    if (write(fd, len, 8) != 8 || write(fd, header, hl) != (ssize_t)hl) return AXL_ERROR_IO;
+    for (int i = 0; i < 8; i++)
+        len[i] = (uint8_t)((hl + pad) >> (8 * i));
+    if (write(fd, len, 8) != 8 || write(fd, header, hl) != (ssize_t)hl)
+        return AXL_ERROR_IO;
     for (size_t i = 0; i < pad; i++)
-        if (write(fd, " ", 1) != 1) return AXL_ERROR_IO;
+        if (write(fd, " ", 1) != 1)
+            return AXL_ERROR_IO;
     for (size_t i = 0; i < data_bytes; i++)
-        if (write(fd, "\0", 1) != 1) return AXL_ERROR_IO;
+        if (write(fd, "\0", 1) != 1)
+            return AXL_ERROR_IO;
     close(fd);
     axl_mapping m;
     axl_status s = axl_map_file(path, &m);
@@ -123,24 +124,30 @@ static axl_status st_case(const char *header, size_t data_bytes)
     return s;
 }
 
-static void test_safetensors_synthetic(void)
-{
+static void test_safetensors_synthetic(void) {
     CHECK(st_case("{\"a\":{\"dtype\":\"F32\",\"shape\":[2,2],\"data_offsets\":[0,16]},"
-                  "\"__metadata__\":{\"k\":\"v\"}}", 16) == AXL_OK);
-    CHECK(st_case("{\"a\":{\"dtype\":\"F32\",\"shape\":[2,2],\"data_offsets\":[0,12]}}", 12) != AXL_OK);
-    CHECK(st_case("{\"a\":{\"dtype\":\"F32\",\"shape\":[2],\"data_offsets\":[0,8]}}", 16) != AXL_OK); /* trailing */
+                  "\"__metadata__\":{\"k\":\"v\"}}",
+                  16) == AXL_OK);
+    CHECK(st_case("{\"a\":{\"dtype\":\"F32\",\"shape\":[2,2],\"data_offsets\":[0,12]}}", 12) !=
+          AXL_OK);
+    CHECK(st_case("{\"a\":{\"dtype\":\"F32\",\"shape\":[2],\"data_offsets\":[0,8]}}", 16) !=
+          AXL_OK); /* trailing */
     CHECK(st_case("{\"a\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]},"
-                  "\"b\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[8,12]}}", 12) != AXL_OK); /* gap */
+                  "\"b\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[8,12]}}",
+                  12) != AXL_OK); /* gap */
     CHECK(st_case("{\"a\":{\"dtype\":\"F32\",\"shape\":[2],\"data_offsets\":[0,8]},"
-                  "\"b\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[4,8]}}", 8) != AXL_OK); /* overlap */
+                  "\"b\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[4,8]}}",
+                  8) != AXL_OK); /* overlap */
     CHECK(st_case("{\"a\":{\"dtype\":\"I64\",\"shape\":[1],\"data_offsets\":[0,8]}}", 8) != AXL_OK);
-    CHECK(st_case("{\"a\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4],\"x\":1}}", 4) != AXL_OK);
-    CHECK(st_case("{\"a\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,40]}}", 4) != AXL_OK); /* OOB */
+    CHECK(st_case("{\"a\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4],\"x\":1}}", 4) !=
+          AXL_OK);
+    CHECK(st_case("{\"a\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,40]}}", 4) !=
+          AXL_OK); /* OOB */
 }
 
-static void test_artefact(const char *dir, const char *model, size_t tensors)
-{
-    char *path = axl_path_join(&A, dir, model), *file = axl_path_join(&A, path, "model.safetensors");
+static void test_artefact(const char *dir, const char *model, size_t tensors) {
+    char *path = axl_path_join(&A, dir, model),
+         *file = axl_path_join(&A, path, "model.safetensors");
     axl_mapping m;
     axl_status s = axl_map_file(file, &m);
     CHECK(s == AXL_OK);
@@ -151,7 +158,8 @@ static void test_artefact(const char *dir, const char *model, size_t tensors)
         CHECK(axl_safetensors_parse(&ar, &m, &st) == AXL_OK);
         CHECK(st.count == tensors);
         const axl_tensor *w = axl_safetensors_find(&st, "embeddings.word_embeddings.weight");
-        CHECK(w && w->dtype == AXL_DTYPE_F32 && w->rank == 2 && w->shape[0] == 250002 && w->shape[1] == 1024);
+        CHECK(w && w->dtype == AXL_DTYPE_F32 && w->rank == 2 && w->shape[0] == 250002 &&
+              w->shape[1] == 1024);
         CHECK(axl_safetensors_find(&st, "encoder.layer.23.output.LayerNorm.bias") != NULL);
         CHECK(axl_json_is_string(axl_json_get(st.metadata, "format"), "axl-rose-artefact/1"));
         printf("%s: %zu tensors ok\n", model, st.count);
@@ -162,8 +170,7 @@ static void test_artefact(const char *dir, const char *model, size_t tensors)
     axl_free(&A, path);
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     axl_alloc_init(&A, NULL);
     test_sha256();
     test_json();

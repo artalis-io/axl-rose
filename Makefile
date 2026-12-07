@@ -86,7 +86,35 @@ check-long: $(BUILD)/test_encoder
 sanitize:
 	$(MAKE) BUILD=build-asan CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" check
 
-clean:
-	rm -rf build build-asan build-tsan
+# ThreadSanitizer (Linux clang or GCC); the pool and caller-executor paths are
+# model-backed, so set AXL_ARTEFACTS and AXL_GOLDEN for meaningful coverage.
+thread-sanitize:
+	$(MAKE) BUILD=build-tsan CFLAGS="-O1 -g -fsanitize=thread -fno-omit-frame-pointer" check
 
-.PHONY: all check check-cuda check-long sanitize clean
+# libFuzzer smoke runs (Linux clang): FUZZ_SECONDS per target, seeded from fuzz/corpus.
+FUZZ_SECONDS ?= 30
+FUZZ_TARGETS = json safetensors
+fuzz-smoke:
+	$(MAKE) BUILD=build-fuzz CC=clang FUZZ=libfuzzer CFLAGS="-O1 -g -fsanitize=fuzzer-no-link,address,undefined" $(addprefix build-fuzz/fuzz_,$(FUZZ_TARGETS))
+	@for t in $(FUZZ_TARGETS); do \
+	    mkdir -p build-fuzz/corpus-$$t && \
+	    build-fuzz/fuzz_$$t -max_total_time=$(FUZZ_SECONDS) build-fuzz/corpus-$$t fuzz/corpus/$$t || exit 1; \
+	done
+	@if [ -n "$(AXL_ARTEFACTS)" ]; then mkdir -p build-fuzz/corpus-tokenizer && \
+	    AXL_TOKENIZER_JSON=$(AXL_ARTEFACTS)/bge-m3/tokenizer.json \
+	    build-fuzz/fuzz_tokenizer -max_total_time=$(FUZZ_SECONDS) build-fuzz/corpus-tokenizer; \
+	else echo "fuzz_tokenizer: skipped (set AXL_ARTEFACTS)"; fi
+
+# clang-format 18 (CLANG_FORMAT=...) and source boundary checks (tools/lint.py).
+PYTHON ?= python3
+format:
+	tools/format.sh
+
+lint:
+	tools/format.sh --check
+	$(PYTHON) tools/lint.py
+
+clean:
+	rm -rf build build-asan build-tsan build-fuzz
+
+.PHONY: all check check-cuda check-long sanitize thread-sanitize fuzz-smoke format lint clean

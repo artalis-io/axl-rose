@@ -46,6 +46,7 @@ bool axl_mul_overflow(size_t count, size_t size, size_t *out);
 
 /* Bump arena for parse trees and immutable tables. Freed as a whole. */
 typedef struct axl_arena_chunk axl_arena_chunk;
+
 typedef struct {
     const axl_alloc *alloc;
     axl_arena_chunk *head;
@@ -85,6 +86,7 @@ typedef struct {
     void *context;
     axl_log_fn fn;
 } axl_logger;
+
 void axl_log(const axl_logger *logger, axl_log_level level, const char *fmt, ...) AXL_PRINTF(3, 4);
 
 /* ---- JSON (json.c) --------------------------------------------------------
@@ -104,6 +106,7 @@ typedef enum {
 } axl_json_kind;
 
 typedef struct axl_json axl_json;
+
 typedef struct {
     const char *key;
     size_t key_length;
@@ -112,16 +115,20 @@ typedef struct {
 
 struct axl_json {
     axl_json_kind kind;
+
     union {
         double number;
+
         struct {
             const char *data;
             size_t length;
         } string;
+
         struct {
             axl_json **items;
             size_t count;
         } array;
+
         struct {
             axl_json_member *members;
             size_t count;
@@ -173,8 +180,8 @@ axl_status axl_tokenizer_encode(const axl_tokenizer *t, const axl_alloc *alloc, 
 /* Pair <s> A </s></s> B </s>. max_tokens (0 = unlimited) includes the four
  * specials; over the limit, contents are cut with HF's longest_first rule. */
 axl_status axl_tokenizer_encode_pair(const axl_tokenizer *t, const axl_alloc *alloc, const char *a,
-                                     size_t a_length, const char *b, size_t b_length, uint32_t max_tokens,
-                                     axl_token_list *out);
+                                     size_t a_length, const char *b, size_t b_length,
+                                     uint32_t max_tokens, axl_token_list *out);
 
 /* Special token ids of the XLM-R vocabulary. */
 enum { AXL_TOKEN_BOS = 0, AXL_TOKEN_PAD = 1, AXL_TOKEN_EOS = 2, AXL_TOKEN_UNK = 3 };
@@ -182,7 +189,12 @@ enum { AXL_TOKEN_BOS = 0, AXL_TOKEN_PAD = 1, AXL_TOKEN_EOS = 2, AXL_TOKEN_UNK = 
 /* ---- safetensors (safetensors.c) ----------------------------------------- */
 
 /* I32 is accepted for test fixtures; model weights are bound as F32 only. */
-typedef enum { AXL_DTYPE_F32 = 1, AXL_DTYPE_F16 = 2, AXL_DTYPE_BF16 = 3, AXL_DTYPE_I32 = 4 } axl_dtype;
+typedef enum {
+    AXL_DTYPE_F32 = 1,
+    AXL_DTYPE_F16 = 2,
+    AXL_DTYPE_BF16 = 3,
+    AXL_DTYPE_I32 = 4
+} axl_dtype;
 
 typedef struct {
     const char *name;

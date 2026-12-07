@@ -18,8 +18,7 @@
 
 /* Decodes one scalar value at text[*i] (valid UTF-8 guaranteed by callers)
  * and advances *i past it. */
-static uint32_t decode_next(const uint8_t *text, size_t *i)
-{
+static uint32_t decode_next(const uint8_t *text, size_t *i) {
     uint32_t b = text[*i];
     if (b < 0x80) {
         *i += 1;
@@ -42,8 +41,7 @@ static uint32_t decode_next(const uint8_t *text, size_t *i)
 }
 
 /* Decodes the scalar value ending at text[*i - 1] and moves *i to its start. */
-static uint32_t decode_prev(const uint8_t *text, size_t *i)
-{
+static uint32_t decode_prev(const uint8_t *text, size_t *i) {
     size_t start = *i - 1;
     while ((text[start] & 0xC0u) == 0x80u)
         start--;
@@ -52,8 +50,7 @@ static uint32_t decode_prev(const uint8_t *text, size_t *i)
     return decode_next(text, &j);
 }
 
-static size_t range_find(const axl_grapheme_range *r, size_t n, uint32_t c)
-{
+static size_t range_find(const axl_grapheme_range *r, size_t n, uint32_t c) {
     size_t lo = 0, hi = n;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
@@ -68,8 +65,7 @@ static size_t range_find(const axl_grapheme_range *r, size_t n, uint32_t c)
 }
 
 /* GraphemeCursor::grapheme_category, including its ASCII fast path. */
-static int category(uint32_t c)
-{
+static int category(uint32_t c) {
     if (c <= 0x7E) {
         if (c >= 0x20)
             return AXL_GC_Any;
@@ -80,14 +76,12 @@ static int category(uint32_t c)
     return k == n ? AXL_GC_Any : axl_gcb_cats[k];
 }
 
-static bool is_incb_extend(uint32_t c)
-{
+static bool is_incb_extend(uint32_t c) {
     size_t n = sizeof axl_incb_extend_ranges / sizeof axl_incb_extend_ranges[0];
     return range_find(axl_incb_extend_ranges, n, c) != n;
 }
 
-static bool is_incb_linker(uint32_t c)
-{
+static bool is_incb_linker(uint32_t c) {
     size_t lo = 0, hi = sizeof axl_incb_linkers / sizeof axl_incb_linkers[0];
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
@@ -104,8 +98,7 @@ static bool is_incb_linker(uint32_t c)
 enum { PAIR_NOT_BREAK, PAIR_BREAK, PAIR_EXTENDED, PAIR_INCB, PAIR_REGIONAL, PAIR_EMOJI };
 
 /* check_pair() from grapheme.rs, same arm order. */
-static int check_pair(int before, int after)
-{
+static int check_pair(int before, int after) {
     if (before == AXL_GC_CR && after == AXL_GC_LF)
         return PAIR_NOT_BREAK; /* GB3 */
     if (before == AXL_GC_Control || before == AXL_GC_CR || before == AXL_GC_LF)
@@ -131,7 +124,7 @@ static int check_pair(int before, int after)
         return PAIR_EMOJI; /* GB11 */
     if (before == AXL_GC_Regional_Indicator && after == AXL_GC_Regional_Indicator)
         return PAIR_REGIONAL; /* GB12, GB13 */
-    return PAIR_BREAK; /* GB999 */
+    return PAIR_BREAK;        /* GB999 */
 }
 
 /* handle_incb_consonant over text[0, end): break unless the code points
@@ -140,8 +133,7 @@ static int check_pair(int before, int after)
  * forward linker count with this backward count; both cover exactly the same
  * window (since the last code point that is neither linker nor InCB=Extend),
  * so the scan alone decides the same way. */
-static bool incb_break(const uint8_t *text, size_t end)
-{
+static bool incb_break(const uint8_t *text, size_t end) {
     size_t i = end, linkers = 0;
     while (i > 0) {
         uint32_t c = decode_prev(text, &i);
@@ -155,8 +147,7 @@ static bool incb_break(const uint8_t *text, size_t end)
 
 /* handle_emoji over text[0, end), seen_zwj = false: the code point before
  * `end` must be ZWJ, then GCB=Extend* back to an Extended_Pictographic. */
-static bool emoji_break(const uint8_t *text, size_t end)
-{
+static bool emoji_break(const uint8_t *text, size_t end) {
     size_t i = end;
     if (i == 0)
         return true;
@@ -188,8 +179,7 @@ static bool emoji_break(const uint8_t *text, size_t end)
  *     control or at the start of text, both of which end the scan with the
  *     same answer the crate gives.
  */
-size_t axl_grapheme_next(const uint8_t *text, size_t length, size_t pos)
-{
+size_t axl_grapheme_next(const uint8_t *text, size_t length, size_t pos) {
     size_t offset = pos;
     uint32_t ch = decode_next(text, &offset);
     int before = category(ch);

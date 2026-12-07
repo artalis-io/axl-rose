@@ -31,8 +31,7 @@ static int failures;
         }                                                                                          \
     } while (0)
 
-static double now(void)
-{
+static double now(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + ts.tv_nsec * 1e-9;
@@ -45,20 +44,21 @@ typedef struct {
     size_t fail_at; /* allocation number that fails; SIZE_MAX = never */
 } counter;
 
-static void *c_alloc(void *ctx, size_t n)
-{
+static void *c_alloc(void *ctx, size_t n) {
     counter *c = ctx;
-    if (c->calls++ == c->fail_at) return NULL;
+    if (c->calls++ == c->fail_at)
+        return NULL;
     return malloc(n ? n : 1);
 }
-static void *c_realloc(void *ctx, void *p, size_t n)
-{
+
+static void *c_realloc(void *ctx, void *p, size_t n) {
     counter *c = ctx;
-    if (c->calls++ == c->fail_at) return NULL;
+    if (c->calls++ == c->fail_at)
+        return NULL;
     return realloc(p, n ? n : 1);
 }
-static void c_free(void *ctx, void *p)
-{
+
+static void c_free(void *ctx, void *p) {
     (void)ctx;
     free(p);
 }
@@ -74,38 +74,38 @@ typedef struct {
     axl_tokenizer *tok;
 } loaded;
 
-static axl_status load_json(const char *path, const axl_alloc *al, loaded *L)
-{
+static axl_status load_json(const char *path, const axl_alloc *al, loaded *L) {
     memset(L, 0, sizeof *L);
     axl_arena_init(&L->json_arena, al, 1u << 24);
     axl_arena_init(&L->arena, al, 1u << 20);
     size_t n;
     axl_status s = axl_read_file(al, path, 64u << 20, &L->buf, &n);
-    if (s) return s;
+    if (s)
+        return s;
     return axl_json_parse(&L->json_arena, (const char *)L->buf, n, "tokenizer.json", &L->root);
 }
 
-static void unload(const axl_alloc *al, loaded *L)
-{
+static void unload(const axl_alloc *al, loaded *L) {
     axl_arena_free(&L->arena);
     axl_arena_free(&L->json_arena);
     axl_free(al, L->buf);
 }
 
-static axl_status build_fresh(loaded *L, axl_arena *arena, axl_tokenizer **out)
-{
+static axl_status build_fresh(loaded *L, axl_arena *arena, axl_tokenizer **out) {
     axl_arena_init(arena, &A, 1u << 20);
     return axl_tokenizer_build(arena, L->root, out);
 }
 
 /* ---- helpers --------------------------------------------------------------------- */
 
-static int encode_ids(const axl_tokenizer *t, const char *s, size_t n, uint32_t *ids, size_t cap, size_t *count)
-{
+static int encode_ids(const axl_tokenizer *t, const char *s, size_t n, uint32_t *ids, size_t cap,
+                      size_t *count) {
     axl_token_list l;
-    if (axl_tokenizer_encode(t, &A, s, n, true, 0, &l)) return 0;
+    if (axl_tokenizer_encode(t, &A, s, n, true, 0, &l))
+        return 0;
     *count = l.count;
-    for (size_t i = 0; i < l.count && i < cap; i++) ids[i] = l.tokens[i].id;
+    for (size_t i = 0; i < l.count && i < cap; i++)
+        ids[i] = l.tokens[i].id;
     axl_free(&A, l.tokens);
     return 1;
 }
@@ -124,52 +124,70 @@ typedef struct {
 static const fixture FIX[] = {
     {S("Hello  world  "), 1, {0, 35378, 8999, 6, 2}, 5},
     {S("Hello  world  "), 2, {0, 35378, 8999, 2}, 4},
-    {S("\t a\xc2\xa0" "b\xe3\x80\x80" "c\n"), 1, {0, 10, 876, 501, 6, 2}, 6},
-    {S("\t a\xc2\xa0" "b\xe3\x80\x80" "c\n"), 2, {0, 10, 876, 501, 2}, 5},
+    {S("\t a\xc2\xa0"
+       "b\xe3\x80\x80"
+       "c\n"),
+     1,
+     {0, 10, 876, 501, 6, 2},
+     6},
+    {S("\t a\xc2\xa0"
+       "b\xe3\x80\x80"
+       "c\n"),
+     2,
+     {0, 10, 876, 501, 2},
+     5},
     {S("\xe4\xbd\xa0\xe5\xa5\xbd"), 3, {0, 6, 124084, 2}, 4},
     {S("\xe2\x84\xa2 \xef\xac\x81 \xe2\x91\xa0"), 3, {0, 50523, 809, 106, 2}, 5},
-    {S("e\xcc\x81 \xef\xbc\xa1\xcc\x81"), 3, {0, 393, 62, 2}, 4}, /* whole-grapheme replacement drops U+0301 */
+    {S("e\xcc\x81 \xef\xbc\xa1\xcc\x81"),
+     3,
+     {0, 393, 62, 2},
+     4}, /* whole-grapheme replacement drops U+0301 */
     {S(""), 3, {0, 2}, 2},
     {S("   "), 1, {0, 6, 2}, 3},
     {S("   "), 2, {0, 2}, 2},
-    {S("a\x1e" "b"), 3, {0, 1563, 2}, 3},
-    {S("\xc3\x81rv\xc3\xadzt\xc5\xb1r\xc5\x91 t\xc3\xbck\xc3\xb6rf\xc3\xbar\xc3\xb3g\xc3\xa9p"), 3,
-     {0, 24133, 62579, 18, 70017, 2983, 221997, 420, 12595, 209360, 2}, 11},
+    {S("a\x1e"
+       "b"),
+     3,
+     {0, 1563, 2},
+     3},
+    {S("\xc3\x81rv\xc3\xadzt\xc5\xb1r\xc5\x91 t\xc3\xbck\xc3\xb6rf\xc3\xbar\xc3\xb3g\xc3\xa9p"),
+     3,
+     {0, 24133, 62579, 18, 70017, 2983, 221997, 420, 12595, 209360, 2},
+     11},
     {S("<s> x <mask>"), 3, {0, 4426, 7, 2740, 1022, 4426, 1510, 92, 2740, 2}, 10},
     {S("<unk></s><pad>"), 3, {0, 4426, 3678, 172132, 7, 74047, 4299, 2740, 2}, 9},
 };
 
-static void test_fixtures(const axl_tokenizer *t, int model)
-{
+static void test_fixtures(const axl_tokenizer *t, int model) {
     for (size_t i = 0; i < sizeof FIX / sizeof FIX[0]; i++) {
-        if (!(FIX[i].model & model)) continue;
+        if (!(FIX[i].model & model))
+            continue;
         uint32_t ids[64];
         size_t n = 0;
         CHECK(encode_ids(t, FIX[i].text, FIX[i].len, ids, 64, &n));
         int ok = n == FIX[i].n && !memcmp(ids, FIX[i].ids, n * sizeof *ids);
-        if (!ok) fprintf(stderr, "fixture %zu (model %d) mismatch\n", i, model);
+        if (!ok)
+            fprintf(stderr, "fixture %zu (model %d) mismatch\n", i, model);
         CHECK(ok);
     }
 }
 
-static void test_offsets(const axl_tokenizer *t)
-{
+static void test_offsets(const axl_tokenizer *t) {
     /* "™ x": ™ expands to "TM"; offsets map to the whole source character. */
     axl_token_list l;
     CHECK(axl_tokenizer_encode(t, &A, S("\xe2\x84\xa2 x"), true, 0, &l) == AXL_OK);
-    CHECK(l.count == 4 && l.tokens[1].begin == 0 && l.tokens[1].end == 3 && l.tokens[2].begin == 3 &&
-          l.tokens[2].end == 5);
+    CHECK(l.count == 4 && l.tokens[1].begin == 0 && l.tokens[1].end == 3 &&
+          l.tokens[2].begin == 3 && l.tokens[2].end == 5);
     CHECK(l.tokens[0].begin == l.tokens[0].end && l.tokens[3].begin == l.tokens[3].end);
     axl_free(&A, l.tokens);
     /* Prepended "▁" alone: empty span at the next character. */
     CHECK(axl_tokenizer_encode(t, &A, S("\xe4\xbd\xa0\xe5\xa5\xbd"), true, 0, &l) == AXL_OK);
-    CHECK(l.count == 4 && l.tokens[1].begin == 0 && l.tokens[1].end == 0 && l.tokens[2].begin == 0 &&
-          l.tokens[2].end == 6);
+    CHECK(l.count == 4 && l.tokens[1].begin == 0 && l.tokens[1].end == 0 &&
+          l.tokens[2].begin == 0 && l.tokens[2].end == 6);
     axl_free(&A, l.tokens);
 }
 
-static void test_truncation(const axl_tokenizer *t)
-{
+static void test_truncation(const axl_tokenizer *t) {
     axl_token_list l;
     const char *s = "one two three four five six";
     size_t n = strlen(s);
@@ -193,7 +211,8 @@ static void test_truncation(const axl_tokenizer *t)
     axl_free(&A, l.tokens);
     /* Invalid UTF-8 is rejected. */
     CHECK(axl_tokenizer_encode(t, &A, "\xff", 1, true, 0, &l) == AXL_ERROR_INVALID_ARGUMENT);
-    CHECK(axl_tokenizer_encode(t, &A, "\xed\xa0\x80", 3, true, 0, &l) == AXL_ERROR_INVALID_ARGUMENT);
+    CHECK(axl_tokenizer_encode(t, &A, "\xed\xa0\x80", 3, true, 0, &l) ==
+          AXL_ERROR_INVALID_ARGUMENT);
     CHECK(axl_tokenizer_encode(t, &A, "\xc0\x80", 2, true, 0, &l) == AXL_ERROR_INVALID_ARGUMENT);
     CHECK(axl_tokenizer_encode(t, &A, "a\xe2\x82", 3, true, 0, &l) == AXL_ERROR_INVALID_ARGUMENT);
     /* Embedded NUL is ordinary text. */
@@ -205,17 +224,23 @@ static void test_truncation(const axl_tokenizer *t)
     size_t pf = l.count;
     CHECK(l.tokens[0].id == AXL_TOKEN_BOS && l.tokens[pf - 1].id == AXL_TOKEN_EOS && !l.truncated);
     axl_free(&A, l.tokens);
-    CHECK(axl_tokenizer_encode_pair(t, &A, "a b c", 5, "d e f g h i", 11, 4, &l) == AXL_OK && l.count == 4 &&
-          l.truncated);
+    CHECK(axl_tokenizer_encode_pair(t, &A, "a b c", 5, "d e f g h i", 11, 4, &l) == AXL_OK &&
+          l.count == 4 && l.truncated);
     axl_free(&A, l.tokens);
     CHECK(axl_tokenizer_encode_pair(t, &A, "a", 1, "b", 1, 3, &l) == AXL_ERROR_INVALID_ARGUMENT);
 }
 
 /* Literal text: control strings never produce control ids. */
-static void test_literal(const axl_tokenizer *t)
-{
-    const char *cases[] = {"<s>", "</s>", "<pad>", "<unk>", "<mask>", "a<s>b</s>c", "\xef\xbc\x9cs\xef\xbc\x9e",
-                           "<mask><mask>", " <unk> "};
+static void test_literal(const axl_tokenizer *t) {
+    const char *cases[] = {"<s>",
+                           "</s>",
+                           "<pad>",
+                           "<unk>",
+                           "<mask>",
+                           "a<s>b</s>c",
+                           "\xef\xbc\x9cs\xef\xbc\x9e",
+                           "<mask><mask>",
+                           " <unk> "};
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         axl_token_list l;
         CHECK(axl_tokenizer_encode(t, &A, cases[i], strlen(cases[i]), true, 0, &l) == AXL_OK);
@@ -227,11 +252,11 @@ static void test_literal(const axl_tokenizer *t)
     }
 }
 
-static void test_encode_oom(const axl_tokenizer *t)
-{
+static void test_encode_oom(const axl_tokenizer *t) {
     counter c = {0, SIZE_MAX};
     axl_alloc ca = {&c, c_alloc, c_realloc, c_free};
-    const char *s = "Árvíztűrő tükörfúrógép \xe2\x84\xa2 and a long-ish tail to force growth of the buffers. ";
+    const char *s =
+        "Árvíztűrő tükörfúrógép \xe2\x84\xa2 and a long-ish tail to force growth of the buffers. ";
     char big[4096];
     size_t n = 0;
     while (n + strlen(s) < sizeof big) {
@@ -253,8 +278,10 @@ static void test_encode_oom(const axl_tokenizer *t)
         c.calls = 0;
         c.fail_at = k;
         st = axl_tokenizer_encode_pair(t, &ca, big, n, s, strlen(s), 64, &l);
-        if (st == AXL_OK) axl_free(&A, l.tokens);
-        else CHECK(st == AXL_ERROR_OUT_OF_MEMORY && l.tokens == NULL);
+        if (st == AXL_OK)
+            axl_free(&A, l.tokens);
+        else
+            CHECK(st == AXL_ERROR_OUT_OF_MEMORY && l.tokens == NULL);
     }
     CHECK(successes == 1);
 }
@@ -263,13 +290,13 @@ static void test_encode_oom(const axl_tokenizer *t)
 
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-static char *b64_encode(const uint8_t *p, size_t n, size_t *out_n)
-{
+static char *b64_encode(const uint8_t *p, size_t n, size_t *out_n) {
     size_t m = (n + 2) / 3 * 4;
     char *o = malloc(m + 1);
     size_t k = 0;
     for (size_t i = 0; i < n; i += 3) {
-        uint32_t w = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+        uint32_t w = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) |
+                     (i + 2 < n ? p[i + 2] : 0);
         o[k++] = B64[w >> 18 & 63];
         o[k++] = B64[w >> 12 & 63];
         o[k++] = i + 1 < n ? B64[w >> 6 & 63] : '=';
@@ -280,8 +307,7 @@ static char *b64_encode(const uint8_t *p, size_t n, size_t *out_n)
     return o;
 }
 
-static uint8_t *b64_decode_t(const char *s, size_t n, size_t *out_n)
-{
+static uint8_t *b64_decode_t(const char *s, size_t n, size_t *out_n) {
     uint8_t *o = malloc(n / 4 * 3 + 3);
     size_t k = 0;
     uint32_t w = 0;
@@ -298,10 +324,11 @@ static uint8_t *b64_decode_t(const char *s, size_t n, size_t *out_n)
     return o;
 }
 
-static axl_json *jget(axl_json *o, const char *k) { return (axl_json *)axl_json_get(o, k); }
+static axl_json *jget(axl_json *o, const char *k) {
+    return (axl_json *)axl_json_get(o, k);
+}
 
-static axl_status build_with(loaded *L)
-{
+static axl_status build_with(loaded *L) {
     axl_arena ar;
     axl_tokenizer *t;
     axl_status s = build_fresh(L, &ar, &t);
@@ -314,13 +341,13 @@ static axl_status build_with(loaded *L)
         axl_json saved = *(target);                                                                \
         *(target) = (value);                                                                       \
         axl_status st_ = build_with(L);                                                            \
-        if (st_ != AXL_ERROR_MODEL) fprintf(stderr, "mutation %s accepted\n", #target " := " #value); \
+        if (st_ != AXL_ERROR_MODEL)                                                                \
+            fprintf(stderr, "mutation %s accepted\n", #target " := " #value);                      \
         CHECK(st_ == AXL_ERROR_MODEL);                                                             \
         *(target) = saved;                                                                         \
     } while (0)
 
-static axl_json jstr(const char *s)
-{
+static axl_json jstr(const char *s) {
     axl_json v;
     memset(&v, 0, sizeof v);
     v.kind = AXL_JSON_STRING;
@@ -328,16 +355,16 @@ static axl_json jstr(const char *s)
     v.u.string.length = strlen(s);
     return v;
 }
-static axl_json jnum(double d)
-{
+
+static axl_json jnum(double d) {
     axl_json v;
     memset(&v, 0, sizeof v);
     v.kind = AXL_JSON_NUMBER;
     v.u.number = d;
     return v;
 }
-static axl_json jkind(axl_json_kind k)
-{
+
+static axl_json jkind(axl_json_kind k) {
     axl_json v;
     memset(&v, 0, sizeof v);
     v.kind = k;
@@ -345,8 +372,7 @@ static axl_json jkind(axl_json_kind k)
 }
 
 /* Builds with a replaced charsmap (raw bytes); returns the status. */
-static axl_status with_charsmap(loaded *L, axl_json *cm, const uint8_t *raw, size_t n, int probe)
-{
+static axl_status with_charsmap(loaded *L, axl_json *cm, const uint8_t *raw, size_t n, int probe) {
     size_t bn;
     char *b = b64_encode(raw, n, &bn);
     axl_json saved = *cm;
@@ -357,8 +383,12 @@ static axl_status with_charsmap(loaded *L, axl_json *cm, const uint8_t *raw, siz
     axl_status s = build_fresh(L, &ar, &t);
     if (!s && probe) {
         /* Whatever the table, lookups must stay in bounds (ASan). */
-        const char *texts[] = {"abc", "\xe2\x84\xa2\xef\xac\x81", "Ő\xcc\x81 x", "\xf0\x9f\x98\x80\xe2\x80\x8d",
-                               "\x01\x7f\xc2\x80", "\xef\xbc\xa1\xef\xbc\xa2"};
+        const char *texts[] = {"abc",
+                               "\xe2\x84\xa2\xef\xac\x81",
+                               "Ő\xcc\x81 x",
+                               "\xf0\x9f\x98\x80\xe2\x80\x8d",
+                               "\x01\x7f\xc2\x80",
+                               "\xef\xbc\xa1\xef\xbc\xa2"};
         for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) {
             axl_token_list l;
             if (axl_tokenizer_encode(t, &A, texts[i], strlen(texts[i]), true, 0, &l) == AXL_OK)
@@ -371,8 +401,7 @@ static axl_status with_charsmap(loaded *L, axl_json *cm, const uint8_t *raw, siz
     return s;
 }
 
-static void test_malformed(loaded *L, int model)
-{
+static void test_malformed(loaded *L, int model) {
     axl_json *root = L->root;
     axl_json *norm = jget(root, "normalizer"), *list = jget(norm, "normalizers");
     axl_json **items = list->u.array.items;
@@ -399,7 +428,8 @@ static void test_malformed(loaded *L, int model)
     MUTATE(cm, jstr("AAAA"));
     MUTATE(cm, jstr("not base64!"));
     MUTATE(cm, jstr("QUJD"));
-    if (model == 2) MUTATE(jget(items[1], "strip_right"), jkind(AXL_JSON_FALSE));
+    if (model == 2)
+        MUTATE(jget(items[1], "strip_right"), jkind(AXL_JSON_FALSE));
     {
         size_t saved = vocab->u.array.count;
         vocab->u.array.count = saved - 1;
@@ -433,13 +463,16 @@ static void test_malformed(loaded *L, int model)
         u[0x61] = 0x61u | 1u << 8; /* 'a' leaf, offset 0: value unit is itself -> offset 0x161 */
         syn[0] = 0, syn[1] = 4, syn[2] = 0, syn[3] = 0;
         for (int i = 0; i < 256; i++)
-            for (int k = 0; k < 4; k++) syn[4 + 4 * i + k] = (uint8_t)(u[i] >> (8 * k));
+            for (int k = 0; k < 4; k++)
+                syn[4 + 4 * i + k] = (uint8_t)(u[i] >> (8 * k));
         memcpy(syn + 1028, "b\0c\0", 4);
-        CHECK(with_charsmap(L, cm, syn, sizeof syn, 0) == AXL_ERROR_MODEL); /* string offset out of range */
-        u[0x61] = 0x61u | 1u << 8 | 1u << 10;                              /* offset 1 -> value unit 0x60 */
-        u[0x60] = 0x80000000u;                                             /* value 0, never a label */
+        CHECK(with_charsmap(L, cm, syn, sizeof syn, 0) ==
+              AXL_ERROR_MODEL);               /* string offset out of range */
+        u[0x61] = 0x61u | 1u << 8 | 1u << 10; /* offset 1 -> value unit 0x60 */
+        u[0x60] = 0x80000000u;                /* value 0, never a label */
         for (int i = 0; i < 256; i++)
-            for (int k = 0; k < 4; k++) syn[4 + 4 * i + k] = (uint8_t)(u[i] >> (8 * k));
+            for (int k = 0; k < 4; k++)
+                syn[4 + 4 * i + k] = (uint8_t)(u[i] >> (8 * k));
         size_t bn;
         char *b = b64_encode(syn, sizeof syn, &bn);
         axl_json saved = *cm;
@@ -466,7 +499,8 @@ static void test_malformed(loaded *L, int model)
     for (int it = 0; it < 24; it++) {
         memcpy(m, raw, n);
         int flips = 1 + rand() % 4;
-        for (int f = 0; f < flips; f++) m[4 + (size_t)rand() % (n - 4)] ^= (uint8_t)(1u << (rand() % 8));
+        for (int f = 0; f < flips; f++)
+            m[4 + (size_t)rand() % (n - 4)] ^= (uint8_t)(1u << (rand() % 8));
         axl_status s = with_charsmap(L, cm, m, n, 1);
         CHECK(s == AXL_OK || s == AXL_ERROR_MODEL);
         s ? rejected++ : accepted++;
@@ -479,12 +513,12 @@ static void test_malformed(loaded *L, int model)
     axl_arena ar;
     axl_arena_init(&ar, &A, 1u << 20);
     axl_json *j;
-    CHECK(axl_json_parse(&ar, (const char *)L->buf, 100000, "tokenizer.json", &j) == AXL_ERROR_MODEL);
+    CHECK(axl_json_parse(&ar, (const char *)L->buf, 100000, "tokenizer.json", &j) ==
+          AXL_ERROR_MODEL);
     axl_arena_free(&ar);
 }
 
-static void test_build_oom(loaded *L)
-{
+static void test_build_oom(loaded *L) {
     static const size_t points[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 30};
     for (size_t i = 0; i < sizeof points / sizeof points[0]; i++) {
         counter c = {0, points[i]};
@@ -498,15 +532,17 @@ static void test_build_oom(loaded *L)
     }
 }
 
-static void perf_long(const axl_tokenizer *t, const char *name)
-{
+static void perf_long(const axl_tokenizer *t, const char *name) {
     static const char *para =
-        "A munkáltató a munkaviszonyt felmondással megszüntetheti, ha a munkavállaló magatartása ezt indokolja. "
-        "The Court held that the appellant's dismissal was contrary to Article 14 of the Constitution. "
+        "A munkáltató a munkaviszonyt felmondással megszüntetheti, ha a munkavállaló magatartása "
+        "ezt indokolja. "
+        "The Court held that the appellant's dismissal was contrary to Article 14 of the "
+        "Constitution. "
         "Съешь же ещё этих мягких французских булок. 我能吞下玻璃而不伤身体。 नमस्ते दुनिया ";
     size_t pl = strlen(para), n = 0, cap = 64000;
     char *buf = malloc(cap);
-    while (n + pl < cap) memcpy(buf + n, para, pl), n += pl;
+    while (n + pl < cap)
+        memcpy(buf + n, para, pl), n += pl;
     axl_token_list l;
     double best = 1e9;
     size_t count = 0;
@@ -514,24 +550,26 @@ static void perf_long(const axl_tokenizer *t, const char *name)
         double t0 = now();
         CHECK(axl_tokenizer_encode(t, &A, buf, n, true, 0, &l) == AXL_OK);
         double dt = now() - t0;
-        if (dt < best) best = dt;
+        if (dt < best)
+            best = dt;
         count = l.count;
         axl_free(&A, l.tokens);
     }
     CHECK(axl_tokenizer_encode(t, &A, buf, n, true, 8192, &l) == AXL_OK);
     CHECK(l.count == 8192 && l.truncated && l.untruncated_count == count);
     axl_free(&A, l.tokens);
-    printf("  %s: %zu bytes -> %zu tokens in %.2f ms (%.0f tokens/s)\n", name, n, count, best * 1e3, count / best);
+    printf("  %s: %zu bytes -> %zu tokens in %.2f ms (%.0f tokens/s)\n", name, n, count, best * 1e3,
+           count / best);
     free(buf);
 }
 
-static void test_tokenizer_json(const char *path, int model)
-{
+static void test_tokenizer_json(const char *path, int model) {
     printf("%s\n", path);
     loaded L;
     double t0 = now();
     CHECK(load_json(path, &A, &L) == AXL_OK);
-    if (!L.root) return;
+    if (!L.root)
+        return;
     double t1 = now();
     CHECK(axl_tokenizer_build(&L.arena, L.root, &L.tok) == AXL_OK);
     double t2 = now();
@@ -553,8 +591,7 @@ static void test_tokenizer_json(const char *path, int model)
 }
 
 /* Both models must share the vocabulary and charsmap. */
-static void test_same_vocab(const char *p1, const char *p2)
-{
+static void test_same_vocab(const char *p1, const char *p2) {
     loaded a, b;
     CHECK(load_json(p1, &A, &a) == AXL_OK && load_json(p2, &A, &b) == AXL_OK);
     if (a.root && b.root) {
@@ -569,9 +606,11 @@ static void test_same_vocab(const char *p1, const char *p2)
                    x->u.array.items[1]->u.number == y->u.array.items[1]->u.number;
         }
         CHECK(same);
-        const axl_json *ca = axl_json_get(axl_json_get(a.root, "normalizer"), "normalizers")->u.array.items[0],
-                       *cb = axl_json_get(axl_json_get(b.root, "normalizer"), "normalizers")->u.array.items[0];
-        const axl_json *sa = axl_json_get(ca, "precompiled_charsmap"), *sb = axl_json_get(cb, "precompiled_charsmap");
+        const axl_json
+            *ca = axl_json_get(axl_json_get(a.root, "normalizer"), "normalizers")->u.array.items[0],
+            *cb = axl_json_get(axl_json_get(b.root, "normalizer"), "normalizers")->u.array.items[0];
+        const axl_json *sa = axl_json_get(ca, "precompiled_charsmap"),
+                       *sb = axl_json_get(cb, "precompiled_charsmap");
         CHECK(sa->u.string.length == sb->u.string.length &&
               !memcmp(sa->u.string.data, sb->u.string.data, sa->u.string.length));
     }
@@ -581,23 +620,24 @@ static void test_same_vocab(const char *p1, const char *p2)
 
 /* ---- public model API --------------------------------------------------------- */
 
-static int file_exists(const char *p)
-{
+static int file_exists(const char *p) {
     struct stat st;
     return stat(p, &st) == 0;
 }
 
-static void test_model_api(const char *dir, const char *name, axl_model_kind kind, int full_hash)
-{
+static void test_model_api(const char *dir, const char *name, axl_model_kind kind, int full_hash) {
     axl_model_options o = AXL_MODEL_OPTIONS_INIT;
-    if (!full_hash) o.flags = AXL_LOAD_SKIP_WEIGHT_HASH;
+    if (!full_hash)
+        o.flags = AXL_LOAD_SKIP_WEIGHT_HASH;
     axl_model *m = NULL;
     double t0 = now();
     axl_status s = axl_model_load(dir, &o, &m);
     double dt = now() - t0;
     CHECK(s == AXL_OK);
-    if (s) return;
-    printf("  %s: axl_model_load %.0f ms (%s)\n", name, dt * 1e3, full_hash ? "weights hashed" : "weight hash skipped");
+    if (s)
+        return;
+    printf("  %s: axl_model_load %.0f ms (%s)\n", name, dt * 1e3,
+           full_hash ? "weights hashed" : "weight hash skipped");
     axl_model_info info;
     memset(&info, 0, sizeof info);
     info.struct_size = sizeof info;
@@ -607,11 +647,13 @@ static void test_model_api(const char *dir, const char *name, axl_model_kind kin
     axl_tokens *t = NULL;
     axl_string txt = {"Hello  world", 12};
     CHECK(axl_tokenize(m, txt, NULL, &t) == AXL_OK);
-    CHECK(t && t->count == 4 && t->tokens[1].id == 35378 && t->tokens[2].id == 8999 && !t->truncated);
+    CHECK(t && t->count == 4 && t->tokens[1].id == 35378 && t->tokens[2].id == 8999 &&
+          !t->truncated);
     axl_tokens_free(m, t);
     axl_tokenize_options to = AXL_TOKENIZE_OPTIONS_INIT;
     to.max_tokens = 3;
-    CHECK(axl_tokenize(m, txt, &to, &t) == AXL_OK && t->count == 3 && t->truncated && t->untruncated_count == 4);
+    CHECK(axl_tokenize(m, txt, &to, &t) == AXL_OK && t->count == 3 && t->truncated &&
+          t->untruncated_count == 4);
     axl_tokens_free(m, t);
     to.max_tokens = 8193;
     CHECK(axl_tokenize(m, txt, &to, &t) == AXL_ERROR_INVALID_ARGUMENT && t == NULL);
@@ -646,30 +688,32 @@ static void test_model_api(const char *dir, const char *name, axl_model_kind kin
 
 /* ---- differential comparison ----------------------------------------------------- */
 
-static int ids_equal_json(const axl_json *ids, const axl_token *t, size_t n)
-{
-    if (!ids || ids->kind != AXL_JSON_ARRAY || ids->u.array.count != n) return 0;
+static int ids_equal_json(const axl_json *ids, const axl_token *t, size_t n) {
+    if (!ids || ids->kind != AXL_JSON_ARRAY || ids->u.array.count != n)
+        return 0;
     for (size_t i = 0; i < n; i++) {
         uint64_t v;
-        if (!axl_json_u64(ids->u.array.items[i], &v) || v != t[i].id) return 0;
+        if (!axl_json_u64(ids->u.array.items[i], &v) || v != t[i].id)
+            return 0;
     }
     return 1;
 }
 
-static void json_escape(FILE *f, const char *s, size_t n)
-{
+static void json_escape(FILE *f, const char *s, size_t n) {
     fputc('"', f);
     for (size_t i = 0; i < n; i++) {
         unsigned char c = (unsigned char)s[i];
-        if (c == '"' || c == '\\') fprintf(f, "\\%c", c);
-        else if (c < 0x20) fprintf(f, "\\u%04x", c);
-        else fputc(c, f);
+        if (c == '"' || c == '\\')
+            fprintf(f, "\\%c", c);
+        else if (c < 0x20)
+            fprintf(f, "\\u%04x", c);
+        else
+            fputc(c, f);
     }
     fputc('"', f);
 }
 
-static int run_refs(const char *src, const char *refs, const char *diff_path, int max_report)
-{
+static int run_refs(const char *src, const char *refs, const char *diff_path, int max_report) {
     axl_model *model = NULL;
     loaded L;
     memset(&L, 0, sizeof L);
@@ -704,7 +748,8 @@ static int run_refs(const char *src, const char *refs, const char *diff_path, in
         return 2;
     }
     FILE *diffs = diff_path ? fopen(diff_path, "w") : NULL;
-    size_t gate = 0, gate_ok = 0, lit = 0, lit_ok = 0, lit_vs_split = 0, lit_ctrl = 0, trunc_ok = 0, trunc = 0;
+    size_t gate = 0, gate_ok = 0, lit = 0, lit_ok = 0, lit_vs_split = 0, lit_ctrl = 0, trunc_ok = 0,
+           trunc = 0;
     size_t off_tok = 0, off_tok_ok = 0, off_rec = 0, off_rec_ok = 0, total_tokens = 0, reported = 0;
     size_t off_bucket[4] = {0}; /* begin differs only, end differs only, both, ... */
     double enc_s = 0, worst = 0;
@@ -723,8 +768,10 @@ static int run_refs(const char *src, const char *refs, const char *diff_path, in
                            *untr = axl_json_get(r, "untruncated");
             int is_lit = axl_json_get(r, "literal") != NULL;
             uint64_t max = 0, un = 0;
-            if (mt) axl_json_u64(mt, &max);
-            if (untr) axl_json_u64(untr, &un);
+            if (mt)
+                axl_json_u64(mt, &max);
+            if (untr)
+                axl_json_u64(untr, &un);
             const axl_token *tk = NULL;
             size_t n = 0, untrunc = 0;
             uint32_t truncated = 0;
@@ -733,27 +780,33 @@ static int run_refs(const char *src, const char *refs, const char *diff_path, in
             double e0 = now();
             axl_status st;
             if (pair) {
-                st = axl_tokenizer_encode_pair(L.tok, &A, text->u.string.data, text->u.string.length,
-                                               pair->u.string.data, pair->u.string.length, (uint32_t)max, &tl);
-                tk = tl.tokens, n = tl.count, untrunc = tl.untruncated_count, truncated = tl.truncated;
+                st = axl_tokenizer_encode_pair(L.tok, &A, text->u.string.data,
+                                               text->u.string.length, pair->u.string.data,
+                                               pair->u.string.length, (uint32_t)max, &tl);
+                tk = tl.tokens, n = tl.count, untrunc = tl.untruncated_count,
+                truncated = tl.truncated;
             } else if (model && (mt || ids->u.array.count <= 8192)) {
                 /* Public API (bounded by the 8192-token model maximum). */
                 axl_tokenize_options o = AXL_TOKENIZE_OPTIONS_INIT;
                 o.max_tokens = (uint32_t)max;
                 axl_string s = {text->u.string.data, text->u.string.length};
                 st = axl_tokenize(model, s, &o, &at);
-                if (!st) tk = at->tokens, n = at->count, untrunc = at->untruncated_count, truncated = at->truncated;
+                if (!st)
+                    tk = at->tokens, n = at->count, untrunc = at->untruncated_count,
+                    truncated = at->truncated;
             } else {
                 /* Internal encoder: references longer than the model maximum are
                  * untruncated HF tokenizations, compared without a limit. */
-                st = axl_tokenizer_encode(L.tok, &A, text->u.string.data, text->u.string.length, true,
-                                          (uint32_t)max, &tl);
-                tk = tl.tokens, n = tl.count, untrunc = tl.untruncated_count, truncated = tl.truncated;
+                st = axl_tokenizer_encode(L.tok, &A, text->u.string.data, text->u.string.length,
+                                          true, (uint32_t)max, &tl);
+                tk = tl.tokens, n = tl.count, untrunc = tl.untruncated_count,
+                truncated = tl.truncated;
             }
             double dt = now() - e0;
             enc_s += dt;
             total_tokens += n;
-            if (dt > worst) worst = dt, worst_tokens = n;
+            if (dt > worst)
+                worst = dt, worst_tokens = n;
             int ok = st == AXL_OK && ids_equal_json(ids, tk, n);
             if (ok && mt) {
                 trunc++;
@@ -767,7 +820,8 @@ static int run_refs(const char *src, const char *refs, const char *diff_path, in
                 lit_vs_split += !ids_equal_json(axl_json_get(r, "ids_hf_split"), tk, n);
                 for (size_t i = 1; st == AXL_OK && i + 1 < n; i++) {
                     uint32_t v = tk[i].id;
-                    if (!pair && (v == 0 || v == 1 || v == 2 || v == 250001)) lit_ctrl++;
+                    if (!pair && (v == 0 || v == 1 || v == 2 || v == 250001))
+                        lit_ctrl++;
                 }
             } else {
                 gate++;
@@ -775,8 +829,10 @@ static int run_refs(const char *src, const char *refs, const char *diff_path, in
             }
             if (!ok && reported < (size_t)max_report) {
                 reported++;
-                fprintf(stderr, "MISMATCH %.*s (status %u): ours", (int)id->u.string.length, id->u.string.data, st);
-                for (size_t i = 0; i < n && i < 40; i++) fprintf(stderr, " %u", tk[i].id);
+                fprintf(stderr, "MISMATCH %.*s (status %u): ours", (int)id->u.string.length,
+                        id->u.string.data, st);
+                for (size_t i = 0; i < n && i < 40; i++)
+                    fprintf(stderr, " %u", tk[i].id);
                 fprintf(stderr, "\n");
             }
             /* Offsets (secondary): content tokens of id-exact single records. */
@@ -798,12 +854,17 @@ static int run_refs(const char *src, const char *refs, const char *diff_path, in
                             size_t tlen = text->u.string.length;
                             fprintf(diffs, "{\"id\":");
                             json_escape(diffs, id->u.string.data, id->u.string.length);
-                            fprintf(diffs, ",\"i\":%zu,\"token\":%u,\"ours\":[%u,%u],\"hf\":[%llu,%llu],\"ours_text\":", i,
-                                    tk[i].id, tk[i].begin, tk[i].end, (unsigned long long)b, (unsigned long long)e);
+                            fprintf(diffs,
+                                    ",\"i\":%zu,\"token\":%u,\"ours\":[%u,%u],\"hf\":[%llu,%llu],"
+                                    "\"ours_text\":",
+                                    i, tk[i].id, tk[i].begin, tk[i].end, (unsigned long long)b,
+                                    (unsigned long long)e);
                             json_escape(diffs, tx + tk[i].begin, tk[i].end - tk[i].begin);
                             fprintf(diffs, ",\"hf_text\":");
-                            if (b <= e && e <= tlen) json_escape(diffs, tx + b, (size_t)(e - b));
-                            else fprintf(diffs, "null");
+                            if (b <= e && e <= tlen)
+                                json_escape(diffs, tx + b, (size_t)(e - b));
+                            else
+                                fprintf(diffs, "null");
                             fprintf(diffs, "}\n");
                         }
                     }
@@ -811,7 +872,8 @@ static int run_refs(const char *src, const char *refs, const char *diff_path, in
                 off_rec++;
                 off_rec_ok += all;
             }
-            if (at) axl_tokens_free(model, at);
+            if (at)
+                axl_tokens_free(model, at);
             axl_free(&A, tl.tokens);
         } else if (len) {
             fprintf(stderr, "bad reference line: %s\n", axl_last_error());
@@ -821,7 +883,8 @@ static int run_refs(const char *src, const char *refs, const char *diff_path, in
         p += len + 1;
     }
     axl_unmap(&f);
-    if (diffs) fclose(diffs);
+    if (diffs)
+        fclose(diffs);
     printf("{\"refs\":\"%s\",\"load_ms\":%.0f,\"gate_exact\":%zu,\"gate_total\":%zu,"
            "\"truncation_exact\":%zu,\"truncation_total\":%zu,"
            "\"literal_exact\":%zu,\"literal_total\":%zu,\"literal_differs_from_hf_split\":%zu,"
@@ -829,32 +892,37 @@ static int run_refs(const char *src, const char *refs, const char *diff_path, in
            "\"offset_records_agree\":%zu,\"offset_records\":%zu,\"offset_diff_begin\":%zu,"
            "\"offset_diff_end\":%zu,\"offset_diff_both\":%zu,\"tokens\":%zu,\"encode_s\":%.3f,"
            "\"tokens_per_s\":%.0f,\"slowest_ms\":%.2f,\"slowest_tokens\":%zu}\n",
-           refs, load_s * 1e3, gate_ok, gate, trunc_ok, trunc, lit_ok, lit, lit_vs_split, lit_ctrl, off_tok_ok,
-           off_tok, off_rec_ok, off_rec, off_bucket[0], off_bucket[1], off_bucket[2], total_tokens, enc_s,
-           total_tokens / (enc_s > 0 ? enc_s : 1), worst * 1e3, worst_tokens);
+           refs, load_s * 1e3, gate_ok, gate, trunc_ok, trunc, lit_ok, lit, lit_vs_split, lit_ctrl,
+           off_tok_ok, off_tok, off_rec_ok, off_rec, off_bucket[0], off_bucket[1], off_bucket[2],
+           total_tokens, enc_s, total_tokens / (enc_s > 0 ? enc_s : 1), worst * 1e3, worst_tokens);
     axl_model_free(model);
     axl_arena_free(&L.arena);
     return gate_ok == gate && lit_ok == lit && lit_ctrl == 0 && !failures ? 0 : 1;
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     axl_alloc_init(&A, NULL);
     if (argc >= 4 && !strcmp(argv[1], "--refs")) {
         const char *diffs = NULL;
         int max_report = 20;
         for (int i = 4; i + 1 < argc; i += 2) {
-            if (!strcmp(argv[i], "--offset-diffs")) diffs = argv[i + 1];
-            else if (!strcmp(argv[i], "--max-report")) max_report = atoi(argv[i + 1]);
+            if (!strcmp(argv[i], "--offset-diffs"))
+                diffs = argv[i + 1];
+            else if (!strcmp(argv[i], "--max-report"))
+                max_report = atoi(argv[i + 1]);
         }
         return run_refs(argv[2], argv[3], diffs, max_report);
     }
     if (argc >= 3 && !strcmp(argv[1], "--tokenizer-json")) {
-        for (int i = 2; i < argc; i++) test_tokenizer_json(argv[i], strstr(argv[i], "reranker") ? 2 : 1);
-        if (argc == 4) test_same_vocab(argv[2], argv[3]);
+        for (int i = 2; i < argc; i++)
+            test_tokenizer_json(argv[i], strstr(argv[i], "reranker") ? 2 : 1);
+        if (argc == 4)
+            test_same_vocab(argv[2], argv[3]);
     } else if (argc > 1) {
-        char *d1 = axl_path_join(&A, argv[1], "bge-m3"), *d2 = axl_path_join(&A, argv[1], "bge-reranker-v2-m3");
-        char *t1 = axl_path_join(&A, d1, "tokenizer.json"), *t2 = axl_path_join(&A, d2, "tokenizer.json");
+        char *d1 = axl_path_join(&A, argv[1], "bge-m3"),
+             *d2 = axl_path_join(&A, argv[1], "bge-reranker-v2-m3");
+        char *t1 = axl_path_join(&A, d1, "tokenizer.json"),
+             *t2 = axl_path_join(&A, d2, "tokenizer.json");
         test_tokenizer_json(t1, 1);
         test_tokenizer_json(t2, 2);
         test_same_vocab(t1, t2);

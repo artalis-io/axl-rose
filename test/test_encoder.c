@@ -21,7 +21,7 @@
 #include "kernels_vec.h"
 
 static int failures;
-static const char *kernels; /* --kernels NAME; NULL = best available */
+static const char *kernels;  /* --kernels NAME; NULL = best available */
 static const char *dump_dir; /* --dump DIR: write NAME.hidden.f32 and NAME.sparse.f32 */
 #define CHECK(c, ...)                                                                              \
     do {                                                                                           \
@@ -41,19 +41,20 @@ typedef struct {
     size_t b, e;
 } slice;
 
-static void *slice_main(void *p)
-{
+static void *slice_main(void *p) {
     slice *s = p;
-    if (s->b < s->e) s->fn(s->arg, s->b, s->e);
+    if (s->b < s->e)
+        s->fn(s->arg, s->b, s->e);
     return NULL;
 }
 
-static void threads_for(void *context, size_t n, axl_task_fn fn, void *arg)
-{
+static void threads_for(void *context, size_t n, axl_task_fn fn, void *arg) {
     size_t t = *(size_t *)context;
-    if (t > 64) t = 64;
+    if (t > 64)
+        t = 64;
     if (t <= 1 || n < 2) {
-        if (n) fn(arg, 0, n);
+        if (n)
+            fn(arg, 0, n);
         return;
     }
     pthread_t th[64];
@@ -62,7 +63,8 @@ static void threads_for(void *context, size_t n, axl_task_fn fn, void *arg)
         sl[i] = (slice){fn, arg, n * i / t, n * (i + 1) / t};
         pthread_create(&th[i], NULL, slice_main, &sl[i]);
     }
-    for (size_t i = 0; i < t; i++) pthread_join(th[i], NULL);
+    for (size_t i = 0; i < t; i++)
+        pthread_join(th[i], NULL);
 }
 
 /* Threads need room for the 32 KiB attention score buffer: use a larger
@@ -71,23 +73,26 @@ static void threads_for(void *context, size_t n, axl_task_fn fn, void *arg)
 
 /* ---- kernel accuracy vs libm ------------------------------------------------- */
 
-static double ulps(float a, float b)
-{
-    if (a == b) return 0;
-    if (isnan(a) || isnan(b)) return INFINITY;
+static double ulps(float a, float b) {
+    if (a == b)
+        return 0;
+    if (isnan(a) || isnan(b))
+        return INFINITY;
     float ab = fabsf(b);
     double ulp = (double)nextafterf(ab, INFINITY) - (double)ab;
     return fabs((double)a - (double)b) / ulp;
 }
 
-static void test_kernels(void)
-{
+static void test_kernels(void) {
     double e_exp = 0, e_erf = 0, e_tanh = 0;
     for (float x = -30.0f; x <= 30.0f; x += 0.00731f) {
         double u;
-        if ((u = ulps(axl_expf(x), expf(x))) > e_exp) e_exp = u;
-        if ((u = ulps(axl_erff(x), erff(x))) > e_erf) e_erf = u;
-        if ((u = ulps(axl_tanhf(x), tanhf(x))) > e_tanh) e_tanh = u;
+        if ((u = ulps(axl_expf(x), expf(x))) > e_exp)
+            e_exp = u;
+        if ((u = ulps(axl_erff(x), erff(x))) > e_erf)
+            e_erf = u;
+        if ((u = ulps(axl_tanhf(x), tanhf(x))) > e_tanh)
+            e_tanh = u;
     }
     printf("kernels: max ulp vs libm: expf %.1f, erff %.1f, tanhf %.1f\n", e_exp, e_erf, e_tanh);
 
@@ -113,8 +118,9 @@ static void test_kernels(void)
 #endif
         checked += 8;
     }
-    printf("kernels: vector expf/erff/gelu vs scalar over %zu bit patterns: %zu/%zu/%zu mismatches\n", checked,
-           bad_exp, bad_erf, bad_gelu);
+    printf(
+        "kernels: vector expf/erff/gelu vs scalar over %zu bit patterns: %zu/%zu/%zu mismatches\n",
+        checked, bad_exp, bad_erf, bad_gelu);
     CHECK(!bad_exp && !bad_erf && !bad_gelu, "vector math differs from scalar");
     CHECK(e_exp <= 2 && e_erf <= 2 && e_tanh <= 2, "kernel accuracy");
     CHECK(axl_erff(0) == 0 && axl_erff(INFINITY) == 1 && axl_erff(-INFINITY) == -1, "erf limits");
@@ -122,37 +128,44 @@ static void test_kernels(void)
 
 /* ---- every available kernel tier is bit-identical to the scalar reference ---------- */
 
-static void test_linear_backends(void)
-{
+static void test_linear_backends(void) {
     const char *names[] = {"scalar", "neon", "avx2"};
     axl_linear_tile_fn ref = axl_linear_select("scalar", NULL);
     size_t sizes[][3] = {{1, 64, 64}, {3, 1024, 128}, {17, 1024, 192}, {33, 4096, 64}, {5, 8, 2}};
     unsigned seed = 12345;
     for (size_t s = 0; s < sizeof sizes / sizeof sizes[0]; s++) {
         size_t n = sizes[s][0], in = sizes[s][1], out = sizes[s][2];
-        float *x = malloc(n * in * sizeof *x), *w = malloc(out * in * sizeof *w), *b = malloc(out * sizeof *b);
+        float *x = malloc(n * in * sizeof *x), *w = malloc(out * in * sizeof *w),
+              *b = malloc(out * sizeof *b);
         float *y0 = malloc(n * out * sizeof *y0), *y1 = malloc(n * out * sizeof *y1);
-        for (size_t i = 0; i < n * in; i++) seed = seed * 1103515245u + 12345u, x[i] = (float)((int)(seed >> 8) % 2001 - 1000) / 317.0f;
-        for (size_t i = 0; i < out * in; i++) seed = seed * 1103515245u + 12345u, w[i] = (float)((int)(seed >> 8) % 2001 - 1000) / 911.0f;
-        for (size_t i = 0; i < out; i++) b[i] = (float)i / 7.0f - 3.0f;
+        for (size_t i = 0; i < n * in; i++)
+            seed = seed * 1103515245u + 12345u,
+            x[i] = (float)((int)(seed >> 8) % 2001 - 1000) / 317.0f;
+        for (size_t i = 0; i < out * in; i++)
+            seed = seed * 1103515245u + 12345u,
+            w[i] = (float)((int)(seed >> 8) % 2001 - 1000) / 911.0f;
+        for (size_t i = 0; i < out; i++)
+            b[i] = (float)i / 7.0f - 3.0f;
         for (int gelu = 0; gelu < 2; gelu++) {
             ref(x, in, w, b, y0, out, 0, n, 0, out, gelu);
             for (size_t k = 1; k < 3; k++) {
                 const char *chosen = NULL;
                 axl_linear_tile_fn f = axl_linear_select(names[k], &chosen);
-                if (!f) continue;
+                if (!f)
+                    continue;
                 memset(y1, 0, n * out * sizeof *y1);
                 f(x, in, w, b, y1, out, 0, n, 0, out, gelu);
-                CHECK(!memcmp(y0, y1, n * out * sizeof *y0), "%s differs from scalar (n=%zu in=%zu out=%zu gelu=%d)",
-                      chosen, n, in, out, gelu);
+                CHECK(!memcmp(y0, y1, n * out * sizeof *y0),
+                      "%s differs from scalar (n=%zu in=%zu out=%zu gelu=%d)", chosen, n, in, out,
+                      gelu);
             }
         }
         free(x), free(w), free(b), free(y0), free(y1);
     }
     const char *best = NULL;
     axl_linear_select(NULL, &best);
-    printf("kernels: best tier \"%s\"; canonical tiers bit-identical to scalar on %zu shapes\n", best,
-           sizeof sizes / sizeof sizes[0]);
+    printf("kernels: best tier \"%s\"; canonical tiers bit-identical to scalar on %zu shapes\n",
+           best, sizeof sizes / sizeof sizes[0]);
 }
 
 /* ---- golden cases --------------------------------------------------------------- */
@@ -163,31 +176,34 @@ typedef struct {
     double worst_layer_max;
 } golden;
 
-static void hook(void *context, int layer, const float *hidden, size_t n)
-{
+static void hook(void *context, int layer, const float *hidden, size_t n) {
     golden *g = context;
     char key[32];
     snprintf(key, sizeof key, "hidden.%d", layer);
     const axl_tensor *t = axl_safetensors_find(&g->st, key);
-    if (!t) return;
+    if (!t)
+        return;
     const float *ref = t->data;
     double mx = 0, cmin = 1;
     for (size_t r = 0; r < n; r++) {
         double dot = 0, na = 0, nb = 0;
         for (size_t i = 0; i < AXL_HIDDEN; i++) {
             double a = hidden[r * AXL_HIDDEN + i], b = ref[r * AXL_HIDDEN + i];
-            if (fabs(a - b) > mx) mx = fabs(a - b);
+            if (fabs(a - b) > mx)
+                mx = fabs(a - b);
             dot += a * b, na += a * a, nb += b * b;
         }
         double c = dot / sqrt(na * nb);
-        if (c < cmin) cmin = c;
+        if (c < cmin)
+            cmin = c;
     }
-    if (mx > g->worst_layer_max) g->worst_layer_max = mx;
+    if (mx > g->worst_layer_max)
+        g->worst_layer_max = mx;
     printf("  %-12s layer %2d: max|d| %.3e  min row cos %.9f\n", g->name, layer, mx, cmin);
 }
 
-static int run_case(const axl_encoder_weights *w, const char *golden_dir, const char *name, size_t threads)
-{
+static int run_case(const axl_encoder_weights *w, const char *golden_dir, const char *name,
+                    size_t threads) {
     axl_alloc A;
     axl_alloc_init(&A, NULL);
     char path[1024];
@@ -220,7 +236,9 @@ static int run_case(const axl_encoder_weights *w, const char *golden_dir, const 
     axl_head_dense(ws.x, dense);
     const float *gd = axl_safetensors_find(&g.st, "dense")->data;
     double dot = 0, na = 0, nb = 0;
-    for (size_t i = 0; i < AXL_HIDDEN; i++) dot += (double)dense[i] * gd[i], na += (double)dense[i] * dense[i], nb += (double)gd[i] * gd[i];
+    for (size_t i = 0; i < AXL_HIDDEN; i++)
+        dot += (double)dense[i] * gd[i], na += (double)dense[i] * dense[i],
+            nb += (double)gd[i] * gd[i];
     double cos = dot / sqrt(na * nb);
 
     /* sparse per token and pooled */
@@ -229,13 +247,16 @@ static int run_case(const axl_encoder_weights *w, const char *golden_dir, const 
     const float *gs = axl_safetensors_find(&g.st, "sparse_token")->data;
     double smax = 0;
     for (size_t i = 0; i < n; i++)
-        if (fabs((double)sw[i] - gs[i]) > smax) smax = fabs((double)sw[i] - gs[i]);
+        if (fabs((double)sw[i] - gs[i]) > smax)
+            smax = fabs((double)sw[i] - gs[i]);
     int presence_mismatch = 0;
     for (size_t i = 0; i < n; i++)
-        if ((sw[i] > 0) != (gs[i] > 0) && fmax(sw[i], gs[i]) > 1e-4) presence_mismatch++;
+        if ((sw[i] > 0) != (gs[i] > 0) && fmax(sw[i], gs[i]) > 1e-4)
+            presence_mismatch++;
 
-    printf("%-12s %5zu tokens %2zu thr %8.2fs  dense cos %.9f  sparse max|d| %.2e  presence mismatches %d\n", name,
-           n, threads, secs, cos, smax, presence_mismatch);
+    printf("%-12s %5zu tokens %2zu thr %8.2fs  dense cos %.9f  sparse max|d| %.2e  presence "
+           "mismatches %d\n",
+           name, n, threads, secs, cos, smax, presence_mismatch);
     CHECK(cos >= 0.99999, "%s dense cosine %.9f", name, cos);
     CHECK(smax <= 1e-4, "%s sparse max diff %.3e", name, smax);
     CHECK(presence_mismatch == 0, "%s sparse id presence", name);
@@ -247,18 +268,20 @@ static int run_case(const axl_encoder_weights *w, const char *golden_dir, const 
         axl_exec serial = axl_exec_serial;
         serial.linear = ex.linear; /* same tile tier, one thread */
         CHECK(axl_encoder_forward(w, &serial, &ws, ids, n, NULL, NULL) == AXL_OK, "serial rerun");
-        CHECK(!memcmp(first, ws.x, n * AXL_HIDDEN * sizeof(float)), "%s: 1-thread and %zu-thread results differ",
-              name, threads);
+        CHECK(!memcmp(first, ws.x, n * AXL_HIDDEN * sizeof(float)),
+              "%s: 1-thread and %zu-thread results differ", name, threads);
         free(first);
     }
     if (dump_dir) {
         char out[1024];
         snprintf(out, sizeof out, "%s/%s.hidden.f32", dump_dir, name);
         FILE *f = fopen(out, "wb");
-        if (f) fwrite(ws.x, sizeof(float), n * AXL_HIDDEN, f), fclose(f);
+        if (f)
+            fwrite(ws.x, sizeof(float), n * AXL_HIDDEN, f), fclose(f);
         snprintf(out, sizeof out, "%s/%s.sparse.f32", dump_dir, name);
         f = fopen(out, "wb");
-        if (f) fwrite(sw, sizeof(float), n, f), fclose(f);
+        if (f)
+            fwrite(sw, sizeof(float), n, f), fclose(f);
     }
     free(sw);
     free(ids);
@@ -268,21 +291,27 @@ static int run_case(const axl_encoder_weights *w, const char *golden_dir, const 
     return 0;
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     if (argc < 3) {
-        fprintf(stderr, "usage: test_encoder ARTEFACT_DIR GOLDEN_DIR [--threads N] [--long] [--case NAME]\n");
+        fprintf(
+            stderr,
+            "usage: test_encoder ARTEFACT_DIR GOLDEN_DIR [--threads N] [--long] [--case NAME]\n");
         return 2;
     }
     size_t threads = 8;
     int want_long = 0;
     const char *only = NULL;
     for (int i = 3; i < argc; i++) {
-        if (!strcmp(argv[i], "--threads") && i + 1 < argc) threads = (size_t)atoi(argv[++i]);
-        else if (!strcmp(argv[i], "--long")) want_long = 1;
-        else if (!strcmp(argv[i], "--case") && i + 1 < argc) only = argv[++i];
-        else if (!strcmp(argv[i], "--dump") && i + 1 < argc) dump_dir = argv[++i];
-        else if (!strcmp(argv[i], "--kernels") && i + 1 < argc) kernels = argv[++i];
+        if (!strcmp(argv[i], "--threads") && i + 1 < argc)
+            threads = (size_t)atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--long"))
+            want_long = 1;
+        else if (!strcmp(argv[i], "--case") && i + 1 < argc)
+            only = argv[++i];
+        else if (!strcmp(argv[i], "--dump") && i + 1 < argc)
+            dump_dir = argv[++i];
+        else if (!strcmp(argv[i], "--kernels") && i + 1 < argc)
+            kernels = argv[++i];
     }
     test_kernels();
     test_linear_backends();
@@ -303,10 +332,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s\n", axl_last_error());
         return 1;
     }
-    const char *cases[] = {"empty", "en_short", "hu_short", "multilingual", "hu_512", "mixed_2048", "long_8192"};
+    const char *cases[] = {"empty",  "en_short",   "hu_short", "multilingual",
+                           "hu_512", "mixed_2048", "long_8192"};
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
-        if (only && strcmp(only, cases[i])) continue;
-        if (!only && !want_long && (!strcmp(cases[i], "mixed_2048") || !strcmp(cases[i], "long_8192"))) continue;
+        if (only && strcmp(only, cases[i]))
+            continue;
+        if (!only && !want_long &&
+            (!strcmp(cases[i], "mixed_2048") || !strcmp(cases[i], "long_8192")))
+            continue;
         run_case(&w, argv[2], cases[i], threads);
     }
     axl_arena_free(&ar);

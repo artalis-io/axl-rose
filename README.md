@@ -51,6 +51,10 @@ the [architecture](docs/design/architecture.md).
 | M4 | CUDA backend for bulk ingestion and reranking | **Done** ([receipt](docs/validation/m4-cuda-2026-12-07.md)); qualified on GB10 |
 | M5 | Hull integration (in Hull) | Planned |
 
+Engineering work toward the Inkleberry Finn standard (CI, audits, release
+engineering, formal verification, Windows, GPU evidence) is tracked in the
+[roadmap](docs/roadmap.md).
+
 The model choice, storage format and scope rest on the Phase 0 qualification
 in [`artalis-io/docintel-qualification`](https://github.com/artalis-io/docintel-qualification).
 
@@ -120,8 +124,8 @@ A C11 compiler, `libm` and POSIX threads are enough. The build uses
 tests take two directories:
 
 ```sh
-make check AXL_ARTEFACTS=/models/axl AXL_GOLDEN=/models/axl-golden/bge-m3
-make check-long AXL_ARTEFACTS=/models/axl AXL_GOLDEN=/models/axl-golden/bge-m3   # 2,048 and 8,192 tokens
+make check AXL_ARTEFACTS=/models/axl AXL_GOLDEN=/models/axl-golden
+make check-long AXL_ARTEFACTS=/models/axl AXL_GOLDEN=/models/axl-golden   # 2,048 and 8,192 tokens
 ```
 
 The CUDA backend is optional. It needs the CUDA toolkit (12.x or 13.x) and
@@ -136,9 +140,19 @@ build/axl-embed /models/axl/bge-m3 in.jsonl out --kernels cuda    # or cuda:N fo
 A session selects the GPU with `axl_session_options.kernels = "cuda"`. Builds
 without CUDA reject that name with `AXL_ERROR_INVALID_ARGUMENT`.
 
+Development gates (CI runs them on every push; see `.github/workflows/ci.yml`):
+
+```sh
+make lint             # clang-format 18 (CLANG_FORMAT=...) and source boundary checks
+make format           # apply clang-format 18
+make sanitize         # Linux: AddressSanitizer + UndefinedBehaviorSanitizer
+make thread-sanitize  # Linux; on aarch64 run under setarch $(uname -m) -R
+make fuzz-smoke       # Linux clang: libFuzzer, FUZZ_SECONDS per target
+```
+
 AddressSanitizer does not run with Apple's toolchain on the development Mac.
-Run `make sanitize` on Linux. ThreadSanitizer on aarch64 Linux needs
-`setarch $(uname -m) -R`.
+Contributors and coding agents follow [AGENTS.md](AGENTS.md). Open engineering
+work is on the [roadmap](docs/roadmap.md).
 
 ## Model artefacts
 

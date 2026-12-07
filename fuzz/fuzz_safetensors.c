@@ -5,17 +5,16 @@
 
 #include "internal.h"
 
-int axl_fuzz_setup(int argc, char **argv)
-{
+int axl_fuzz_setup(int argc, char **argv) {
     (void)argc, (void)argv;
     return 1;
 }
 
-int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
-{
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     char path[] = "/tmp/axl-fuzz-st-XXXXXX";
     int fd = mkstemp(path);
-    if (fd < 0) return 0;
+    if (fd < 0)
+        return 0;
     if (write(fd, data, size) != (ssize_t)size) {
         close(fd);
         unlink(path);
@@ -32,7 +31,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (axl_safetensors_parse(&ar, &m, &st) == AXL_OK)
             for (size_t i = 0; i < st.count; i++) { /* touch every validated range */
                 volatile uint8_t x = 0;
-                if (st.tensors[i].size) x ^= ((const uint8_t *)st.tensors[i].data)[st.tensors[i].size - 1];
+                if (st.tensors[i].size)
+                    x ^= ((const uint8_t *)st.tensors[i].data)[st.tensors[i].size - 1];
                 (void)x;
             }
         axl_arena_free(&ar);

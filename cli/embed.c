@@ -4,10 +4,9 @@
  *   axl-embed MODEL_DIR IN.jsonl OUT_PREFIX [--threads N] [--max-tokens N]
  *
  * Texts are embedded in batches of 64 (packed into one forward pass up to the
- * session's 8192-token budget). Writes OUT_PREFIX.dense.f32 (n x 1024 little-endian float32, input order)
- * and OUT_PREFIX.sparse.jsonl ({"id", "tokens", "truncated", "sparse": {id: w}}).
- * Text is embedded as given; callers apply their own canonicalisation
- * (Hull strips trailing whitespace).
+ * session's 8192-token budget). Writes OUT_PREFIX.dense.f32 (n x 1024 little-endian float32, input
+ * order) and OUT_PREFIX.sparse.jsonl ({"id", "tokens", "truncated", "sparse": {id: w}}). Text is
+ * embedded as given; callers apply their own canonicalisation (Hull strips trailing whitespace).
  * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
  */
 #define _POSIX_C_SOURCE 200809L
@@ -19,28 +18,32 @@
 #include "axl.h"
 #include "internal.h"
 
-static void json_escape(FILE *f, const char *s, size_t n)
-{
+static void json_escape(FILE *f, const char *s, size_t n) {
     fputc('"', f);
     for (size_t i = 0; i < n; i++) {
         unsigned char c = (unsigned char)s[i];
-        if (c == '"' || c == '\\') fprintf(f, "\\%c", c);
-        else if (c < 0x20) fprintf(f, "\\u%04x", c);
-        else fputc(c, f);
+        if (c == '"' || c == '\\')
+            fprintf(f, "\\%c", c);
+        else if (c < 0x20)
+            fprintf(f, "\\u%04x", c);
+        else
+            fputc(c, f);
     }
     fputc('"', f);
 }
 
-int main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: axl-embed MODEL_DIR IN.jsonl OUT_PREFIX [--threads N] [--max-tokens N] [--kernels NAME]\n");
+        fprintf(stderr, "usage: axl-embed MODEL_DIR IN.jsonl OUT_PREFIX [--threads N] "
+                        "[--max-tokens N] [--kernels NAME]\n");
         return 2;
     }
     unsigned threads = 8, max_tokens = 0;
     for (int i = 4; i + 1 < argc; i += 2) {
-        if (!strcmp(argv[i], "--threads")) threads = (unsigned)atoi(argv[i + 1]);
-        else if (!strcmp(argv[i], "--max-tokens")) max_tokens = (unsigned)atoi(argv[i + 1]);
+        if (!strcmp(argv[i], "--threads"))
+            threads = (unsigned)atoi(argv[i + 1]);
+        else if (!strcmp(argv[i], "--max-tokens"))
+            max_tokens = (unsigned)atoi(argv[i + 1]);
     }
     axl_model_options mo = AXL_MODEL_OPTIONS_INIT;
     axl_model *m = NULL;
@@ -52,7 +55,8 @@ int main(int argc, char **argv)
     so.mode = threads > 1 ? AXL_EXEC_POOL : AXL_EXEC_SERIAL;
     so.threads = threads;
     for (int i = 4; i + 1 < argc; i += 2)
-        if (!strcmp(argv[i], "--kernels")) so.kernels = argv[i + 1];
+        if (!strcmp(argv[i], "--kernels"))
+            so.kernels = argv[i + 1];
     axl_session *s = NULL;
     if (axl_session_create(m, &so, &s)) {
         fprintf(stderr, "session: %s\n", axl_last_error());
@@ -80,7 +84,9 @@ int main(int argc, char **argv)
     size_t count = 0, tokens = 0;
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
+
     enum { BATCH = 64 };
+
     axl_arena ar;
     axl_string texts[BATCH];
     const axl_json *ids[BATCH];
@@ -115,22 +121,27 @@ int main(int argc, char **argv)
             fwrite(e[i].dense, sizeof(float), 1024, fd);
             fputs("{\"id\":", fs);
             json_escape(fs, ids[i]->u.string.data, ids[i]->u.string.length);
-            fprintf(fs, ",\"tokens\":%u,\"truncated\":%u,\"sparse\":{", e[i].tokens, e[i].truncated);
+            fprintf(fs, ",\"tokens\":%u,\"truncated\":%u,\"sparse\":{", e[i].tokens,
+                    e[i].truncated);
             for (size_t j = 0; j < e[i].sparse_count; j++)
-                fprintf(fs, "%s\"%u\":%.9g", j ? "," : "", e[i].sparse[j].token_id, (double)e[i].sparse[j].weight);
+                fprintf(fs, "%s\"%u\":%.9g", j ? "," : "", e[i].sparse[j].token_id,
+                        (double)e[i].sparse[j].weight);
             fputs("}}\n", fs);
             tokens += e[i].tokens;
         }
-        if (k) axl_embeddings_free(s, e, k);
+        if (k)
+            axl_embeddings_free(s, e, k);
         axl_arena_free(&ar);
         count += k;
         clock_gettime(CLOCK_MONOTONIC, &t1);
         double sec = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
-        fprintf(stderr, "%zu texts, %zu tokens, %.0f tokens/s\n", count, tokens, (double)tokens / sec);
+        fprintf(stderr, "%zu texts, %zu tokens, %.0f tokens/s\n", count, tokens,
+                (double)tokens / sec);
     }
     clock_gettime(CLOCK_MONOTONIC, &t1);
     double sec = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
-    fprintf(stderr, "done: %zu texts, %zu tokens in %.1f s (%.0f tokens/s)\n", count, tokens, sec, (double)tokens / sec);
+    fprintf(stderr, "done: %zu texts, %zu tokens in %.1f s (%.0f tokens/s)\n", count, tokens, sec,
+            (double)tokens / sec);
     fclose(fd);
     fclose(fs);
     axl_unmap(&in);

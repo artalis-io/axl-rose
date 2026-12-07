@@ -32,8 +32,7 @@
 
 static AXL_THREAD_LOCAL char last_error[512];
 
-axl_status axl_fail(axl_status status, const char *fmt, ...)
-{
+axl_status axl_fail(axl_status status, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(last_error, sizeof last_error, fmt, ap);
@@ -41,80 +40,97 @@ axl_status axl_fail(axl_status status, const char *fmt, ...)
     return status;
 }
 
-void axl_clear_error(void) { last_error[0] = '\0'; }
+void axl_clear_error(void) {
+    last_error[0] = '\0';
+}
 
-const char *axl_last_error(void) { return last_error; }
+const char *axl_last_error(void) {
+    return last_error;
+}
 
-const char *axl_status_string(axl_status status)
-{
+const char *axl_status_string(axl_status status) {
     switch (status) {
-    case AXL_OK: return "ok";
-    case AXL_ERROR_INVALID_ARGUMENT: return "invalid argument";
-    case AXL_ERROR_IO: return "i/o error";
-    case AXL_ERROR_MODEL: return "invalid model";
-    case AXL_ERROR_REQUEST: return "invalid request";
-    case AXL_ERROR_OUT_OF_MEMORY: return "out of memory";
-    case AXL_ERROR_INTERNAL: return "internal error";
-    default: return "unknown status";
+    case AXL_OK:
+        return "ok";
+    case AXL_ERROR_INVALID_ARGUMENT:
+        return "invalid argument";
+    case AXL_ERROR_IO:
+        return "i/o error";
+    case AXL_ERROR_MODEL:
+        return "invalid model";
+    case AXL_ERROR_REQUEST:
+        return "invalid request";
+    case AXL_ERROR_OUT_OF_MEMORY:
+        return "out of memory";
+    case AXL_ERROR_INTERNAL:
+        return "internal error";
+    default:
+        return "unknown status";
     }
 }
 
 /* ---- allocation ------------------------------------------------------------ */
 
-static void *std_allocate(void *c, size_t n)
-{
+static void *std_allocate(void *c, size_t n) {
     (void)c;
     return malloc(n ? n : 1);
 }
-static void *std_reallocate(void *c, void *p, size_t n)
-{
+
+static void *std_reallocate(void *c, void *p, size_t n) {
     (void)c;
     return realloc(p, n ? n : 1);
 }
-static void std_release(void *c, void *p)
-{
+
+static void std_release(void *c, void *p) {
     (void)c;
     free(p);
 }
 
-axl_status axl_alloc_init(axl_alloc *out, const axl_allocator *in)
-{
+axl_status axl_alloc_init(axl_alloc *out, const axl_allocator *in) {
     *out = (axl_alloc){NULL, std_allocate, std_reallocate, std_release};
-    if (!in) return AXL_OK;
+    if (!in)
+        return AXL_OK;
     if (in->struct_size < sizeof(axl_allocator))
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_allocator.struct_size is too small");
     int set = (in->allocate != NULL) + (in->reallocate != NULL) + (in->release != NULL);
-    if (set == 0) return AXL_OK;
+    if (set == 0)
+        return AXL_OK;
     if (set != 3)
-        return axl_fail(AXL_ERROR_INVALID_ARGUMENT,
-                        "axl_allocator: allocate, reallocate and release must all be set or all NULL");
+        return axl_fail(
+            AXL_ERROR_INVALID_ARGUMENT,
+            "axl_allocator: allocate, reallocate and release must all be set or all NULL");
     *out = (axl_alloc){in->context, in->allocate, in->reallocate, in->release};
     return AXL_OK;
 }
 
-bool axl_mul_overflow(size_t count, size_t size, size_t *out)
-{
-    if (size && count > SIZE_MAX / size) return true;
+bool axl_mul_overflow(size_t count, size_t size, size_t *out) {
+    if (size && count > SIZE_MAX / size)
+        return true;
     *out = count * size;
     return false;
 }
 
-void *axl_malloc(const axl_alloc *a, size_t size) { return a->allocate(a->context, size); }
+void *axl_malloc(const axl_alloc *a, size_t size) {
+    return a->allocate(a->context, size);
+}
 
-void *axl_calloc(const axl_alloc *a, size_t count, size_t size)
-{
+void *axl_calloc(const axl_alloc *a, size_t count, size_t size) {
     size_t n;
-    if (axl_mul_overflow(count, size, &n)) return NULL;
+    if (axl_mul_overflow(count, size, &n))
+        return NULL;
     void *p = a->allocate(a->context, n);
-    if (p) memset(p, 0, n);
+    if (p)
+        memset(p, 0, n);
     return p;
 }
 
-void *axl_realloc(const axl_alloc *a, void *p, size_t size) { return a->reallocate(a->context, p, size); }
+void *axl_realloc(const axl_alloc *a, void *p, size_t size) {
+    return a->reallocate(a->context, p, size);
+}
 
-void axl_free(const axl_alloc *a, void *p)
-{
-    if (p) a->release(a->context, p);
+void axl_free(const axl_alloc *a, void *p) {
+    if (p)
+        a->release(a->context, p);
 }
 
 /* ---- arena ----------------------------------------------------------------- */
@@ -125,14 +141,13 @@ struct axl_arena_chunk {
     _Alignas(16) unsigned char data[];
 };
 
-void axl_arena_init(axl_arena *arena, const axl_alloc *alloc, size_t chunk_size)
-{
+void axl_arena_init(axl_arena *arena, const axl_alloc *alloc, size_t chunk_size) {
     *arena = (axl_arena){alloc, NULL, chunk_size ? chunk_size : 1u << 20, 0};
 }
 
-void *axl_arena_alloc(axl_arena *arena, size_t size, size_t align)
-{
-    if (align == 0 || (align & (align - 1)) || align > 16) return NULL;
+void *axl_arena_alloc(axl_arena *arena, size_t size, size_t align) {
+    if (align == 0 || (align & (align - 1)) || align > 16)
+        return NULL;
     axl_arena_chunk *c = arena->head;
     if (c) {
         size_t off = (c->used + align - 1) & ~(align - 1);
@@ -143,9 +158,11 @@ void *axl_arena_alloc(axl_arena *arena, size_t size, size_t align)
         }
     }
     size_t cap = size > arena->chunk_size ? size : arena->chunk_size;
-    if (cap > SIZE_MAX - sizeof(axl_arena_chunk)) return NULL;
+    if (cap > SIZE_MAX - sizeof(axl_arena_chunk))
+        return NULL;
     c = axl_malloc(arena->alloc, sizeof(axl_arena_chunk) + cap);
-    if (!c) return NULL;
+    if (!c)
+        return NULL;
     c->next = arena->head;
     c->size = cap;
     c->used = size;
@@ -154,8 +171,7 @@ void *axl_arena_alloc(axl_arena *arena, size_t size, size_t align)
     return c->data;
 }
 
-void axl_arena_free(axl_arena *arena)
-{
+void axl_arena_free(axl_arena *arena) {
     axl_arena_chunk *c = arena->head;
     while (c) {
         axl_arena_chunk *n = c->next;
@@ -168,11 +184,11 @@ void axl_arena_free(axl_arena *arena)
 
 /* ---- files ----------------------------------------------------------------- */
 
-char *axl_path_join(const axl_alloc *a, const char *dir, const char *name)
-{
+char *axl_path_join(const axl_alloc *a, const char *dir, const char *name) {
     size_t d = strlen(dir), n = strlen(name);
     char *p = axl_malloc(a, d + n + 2);
-    if (!p) return NULL;
+    if (!p)
+        return NULL;
     memcpy(p, dir, d);
     size_t k = d;
     if (d && dir[d - 1] != '/'
@@ -186,12 +202,12 @@ char *axl_path_join(const axl_alloc *a, const char *dir, const char *name)
 }
 
 #if defined(_WIN32)
-axl_status axl_map_file(const char *path, axl_mapping *out)
-{
+axl_status axl_map_file(const char *path, axl_mapping *out) {
     *out = (axl_mapping){0};
     HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) return axl_fail(AXL_ERROR_IO, "cannot open %s", path);
+    if (f == INVALID_HANDLE_VALUE)
+        return axl_fail(AXL_ERROR_IO, "cannot open %s", path);
     LARGE_INTEGER sz;
     if (!GetFileSizeEx(f, &sz) || sz.QuadPart <= 0 || (uint64_t)sz.QuadPart > SIZE_MAX) {
         CloseHandle(f);
@@ -199,25 +215,27 @@ axl_status axl_map_file(const char *path, axl_mapping *out)
     }
     HANDLE m = CreateFileMappingA(f, NULL, PAGE_READONLY, 0, 0, NULL);
     CloseHandle(f);
-    if (!m) return axl_fail(AXL_ERROR_IO, "cannot map %s", path);
+    if (!m)
+        return axl_fail(AXL_ERROR_IO, "cannot map %s", path);
     const void *p = MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
     CloseHandle(m);
-    if (!p) return axl_fail(AXL_ERROR_IO, "cannot map %s", path);
+    if (!p)
+        return axl_fail(AXL_ERROR_IO, "cannot map %s", path);
     *out = (axl_mapping){p, (size_t)sz.QuadPart, (void *)p};
     return AXL_OK;
 }
 
-void axl_unmap(axl_mapping *m)
-{
-    if (m->handle) UnmapViewOfFile(m->handle);
+void axl_unmap(axl_mapping *m) {
+    if (m->handle)
+        UnmapViewOfFile(m->handle);
     *m = (axl_mapping){0};
 }
 #else
-axl_status axl_map_file(const char *path, axl_mapping *out)
-{
+axl_status axl_map_file(const char *path, axl_mapping *out) {
     *out = (axl_mapping){0};
     int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return axl_fail(AXL_ERROR_IO, "cannot open %s: %s", path, strerror(errno));
+    if (fd < 0)
+        return axl_fail(AXL_ERROR_IO, "cannot open %s: %s", path, strerror(errno));
     struct stat st;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
         (uint64_t)st.st_size > SIZE_MAX) {
@@ -226,26 +244,27 @@ axl_status axl_map_file(const char *path, axl_mapping *out)
     }
     void *p = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
-    if (p == MAP_FAILED) return axl_fail(AXL_ERROR_IO, "cannot map %s: %s", path, strerror(errno));
+    if (p == MAP_FAILED)
+        return axl_fail(AXL_ERROR_IO, "cannot map %s: %s", path, strerror(errno));
     *out = (axl_mapping){p, (size_t)st.st_size, p};
     return AXL_OK;
 }
 
-void axl_unmap(axl_mapping *m)
-{
-    if (m->handle) munmap(m->handle, m->size);
+void axl_unmap(axl_mapping *m) {
+    if (m->handle)
+        munmap(m->handle, m->size);
     *m = (axl_mapping){0};
 }
 #endif
 
 axl_status axl_read_file(const axl_alloc *a, const char *path, size_t max_size, uint8_t **out,
-                         size_t *size)
-{
+                         size_t *size) {
     *out = NULL;
     *size = 0;
     axl_mapping m;
     axl_status s = axl_map_file(path, &m);
-    if (s) return s;
+    if (s)
+        return s;
     if (m.size > max_size) {
         axl_unmap(&m);
         return axl_fail(AXL_ERROR_MODEL, "%s exceeds the %zu-byte limit", path, max_size);
@@ -277,12 +296,11 @@ static const uint32_t K256[64] = {
 
 #define ROR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
 
-static void sha256_block(uint32_t h[8], const uint8_t *p)
-{
+static void sha256_block(uint32_t h[8], const uint8_t *p) {
     uint32_t w[64];
     for (int i = 0; i < 16; i++)
-        w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 |
-               p[4 * i + 3];
+        w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 |
+               (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
     for (int i = 16; i < 64; i++) {
         uint32_t s0 = ROR(w[i - 15], 7) ^ ROR(w[i - 15], 18) ^ (w[i - 15] >> 3);
         uint32_t s1 = ROR(w[i - 2], 17) ^ ROR(w[i - 2], 19) ^ (w[i - 2] >> 10);
@@ -290,7 +308,8 @@ static void sha256_block(uint32_t h[8], const uint8_t *p)
     }
     uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
     for (int i = 0; i < 64; i++) {
-        uint32_t t1 = k + (ROR(e, 6) ^ ROR(e, 11) ^ ROR(e, 25)) + ((e & f) ^ (~e & g)) + K256[i] + w[i];
+        uint32_t t1 =
+            k + (ROR(e, 6) ^ ROR(e, 11) ^ ROR(e, 25)) + ((e & f) ^ (~e & g)) + K256[i] + w[i];
         uint32_t t2 = (ROR(a, 2) ^ ROR(a, 13) ^ ROR(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
         k = g;
         g = f;
@@ -311,8 +330,7 @@ static void sha256_block(uint32_t h[8], const uint8_t *p)
     h[7] += k;
 }
 
-void axl_sha256(const void *data, size_t size, uint8_t digest[32])
-{
+void axl_sha256(const void *data, size_t size, uint8_t digest[32]) {
     uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
                      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
     const uint8_t *p = data;
@@ -327,9 +345,11 @@ void axl_sha256(const void *data, size_t size, uint8_t digest[32])
     tail[n] = 0x80;
     size_t tl = n + 1 + 8 <= 64 ? 64 : 128;
     uint64_t bits = (uint64_t)size * 8u;
-    for (int i = 0; i < 8; i++) tail[tl - 1 - i] = (uint8_t)(bits >> (8 * i));
+    for (int i = 0; i < 8; i++)
+        tail[tl - 1 - i] = (uint8_t)(bits >> (8 * i));
     sha256_block(h, tail);
-    if (tl == 128) sha256_block(h, tail + 64);
+    if (tl == 128)
+        sha256_block(h, tail + 64);
     for (int i = 0; i < 8; i++) {
         digest[4 * i] = (uint8_t)(h[i] >> 24);
         digest[4 * i + 1] = (uint8_t)(h[i] >> 16);
@@ -338,8 +358,7 @@ void axl_sha256(const void *data, size_t size, uint8_t digest[32])
     }
 }
 
-void axl_hex(const uint8_t *bytes, size_t n, char *out)
-{
+void axl_hex(const uint8_t *bytes, size_t n, char *out) {
     static const char hx[] = "0123456789abcdef";
     for (size_t i = 0; i < n; i++) {
         out[2 * i] = hx[bytes[i] >> 4];
@@ -350,9 +369,9 @@ void axl_hex(const uint8_t *bytes, size_t n, char *out)
 
 /* ---- logging --------------------------------------------------------------- */
 
-void axl_log(const axl_logger *logger, axl_log_level level, const char *fmt, ...)
-{
-    if (!logger || !logger->fn) return;
+void axl_log(const axl_logger *logger, axl_log_level level, const char *fmt, ...) {
+    if (!logger || !logger->fn)
+        return;
     char msg[512];
     va_list ap;
     va_start(ap, fmt);

@@ -2,14 +2,12 @@
 #include "fuzz_driver.h"
 #include "internal.h"
 
-int axl_fuzz_setup(int argc, char **argv)
-{
+int axl_fuzz_setup(int argc, char **argv) {
     (void)argc, (void)argv;
     return 1;
 }
 
-int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
-{
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     axl_alloc a;
     axl_alloc_init(&a, NULL);
     axl_arena ar;
