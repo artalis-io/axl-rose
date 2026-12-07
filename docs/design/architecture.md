@@ -157,8 +157,9 @@ eps 1e-5, 8,194 absolute positions, one token type, vocabulary 250,002.
 | Backend | Contract |
 |---|---|
 | Scalar | Canonical. Fixed reduction order, no FMA contraction (`-ffp-contract=off`). |
-| NEON | Target: bit-exact with scalar, using the same reduction order. Where that is impossible, a documented tolerance. |
-| AVX2/FMA | Deterministic; tolerance-qualified against scalar. Jev Bush's AVX2 is likewise not bit-exact. |
+| NEON | **Bit-identical** to scalar: same lanes, separate multiply and add, the canonical combine (M3, qualified). |
+| AVX2 | **Bit-identical** to scalar by the same construction (implemented; qualification on x86 pending). |
+| NEON-FMA, AVX2-FMA | Opt-in only: fused multiply-add, last-bit differences, tolerance-qualified like Jev Bush's fast-math. |
 | CUDA | Tolerance-qualified. Used for bulk ingestion and reranking throughput. |
 
 Tolerance gates, against the scalar backend and against the reference

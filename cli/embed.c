@@ -3,7 +3,8 @@
  *
  *   axl-embed MODEL_DIR IN.jsonl OUT_PREFIX [--threads N] [--max-tokens N]
  *
- * Writes OUT_PREFIX.dense.f32 (n x 1024 little-endian float32, input order)
+ * Texts are embedded in batches of 64 (packed into one forward pass up to the
+ * session's 8192-token budget). Writes OUT_PREFIX.dense.f32 (n x 1024 little-endian float32, input order)
  * and OUT_PREFIX.sparse.jsonl ({"id", "tokens", "truncated", "sparse": {id: w}}).
  * Text is embedded as given; callers apply their own canonicalisation
  * (Hull strips trailing whitespace).
@@ -33,7 +34,7 @@ static void json_escape(FILE *f, const char *s, size_t n)
 int main(int argc, char **argv)
 {
     if (argc < 4) {
-        fprintf(stderr, "usage: axl-embed MODEL_DIR IN.jsonl OUT_PREFIX [--threads N] [--max-tokens N]\n");
+        fprintf(stderr, "usage: axl-embed MODEL_DIR IN.jsonl OUT_PREFIX [--threads N] [--max-tokens N] [--kernels NAME]\n");
         return 2;
     }
     unsigned threads = 8, max_tokens = 0;
@@ -50,6 +51,8 @@ int main(int argc, char **argv)
     axl_session_options so = AXL_SESSION_OPTIONS_INIT;
     so.mode = threads > 1 ? AXL_EXEC_POOL : AXL_EXEC_SERIAL;
     so.threads = threads;
+    for (int i = 4; i + 1 < argc; i += 2)
+        if (!strcmp(argv[i], "--kernels")) so.kernels = argv[i + 1];
     axl_session *s = NULL;
     if (axl_session_create(m, &so, &s)) {
         fprintf(stderr, "session: %s\n", axl_last_error());
@@ -77,46 +80,53 @@ int main(int argc, char **argv)
     size_t count = 0, tokens = 0;
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
+    enum { BATCH = 64 };
+    axl_arena ar;
+    axl_string texts[BATCH];
+    const axl_json *ids[BATCH];
     while (p < end) {
-        const char *nl = memchr(p, '\n', (size_t)(end - p));
-        size_t len = nl ? (size_t)(nl - p) : (size_t)(end - p);
-        if (len) {
-            axl_arena ar;
-            axl_arena_init(&ar, &A, 1 << 16);
-            axl_json *r;
-            if (axl_json_parse(&ar, p, len, "input", &r)) {
-                fprintf(stderr, "line %zu: %s\n", count + 1, axl_last_error());
-                return 1;
+        size_t k = 0;
+        axl_arena_init(&ar, &A, 1 << 20);
+        while (p < end && k < BATCH) {
+            const char *nl = memchr(p, '\n', (size_t)(end - p));
+            size_t len = nl ? (size_t)(nl - p) : (size_t)(end - p);
+            if (len) {
+                axl_json *r;
+                if (axl_json_parse(&ar, p, len, "input", &r)) {
+                    fprintf(stderr, "line %zu: %s\n", count + k + 1, axl_last_error());
+                    return 1;
+                }
+                const axl_json *id = axl_json_get(r, "id"), *text = axl_json_get(r, "text");
+                if (!id || id->kind != AXL_JSON_STRING || !text || text->kind != AXL_JSON_STRING) {
+                    fprintf(stderr, "line %zu: need string id and text\n", count + k + 1);
+                    return 1;
+                }
+                ids[k] = id;
+                texts[k++] = (axl_string){text->u.string.data, text->u.string.length};
             }
-            const axl_json *id = axl_json_get(r, "id"), *text = axl_json_get(r, "text");
-            if (!id || id->kind != AXL_JSON_STRING || !text || text->kind != AXL_JSON_STRING) {
-                fprintf(stderr, "line %zu: need string id and text\n", count + 1);
-                return 1;
-            }
-            axl_string str = {text->u.string.data, text->u.string.length};
-            axl_embedding *e = NULL;
-            if (axl_embed(s, &str, 1, &eo, &e)) {
-                fprintf(stderr, "line %zu: %s\n", count + 1, axl_last_error());
-                return 1;
-            }
-            fwrite(e->dense, sizeof(float), 1024, fd);
-            fputs("{\"id\":", fs);
-            json_escape(fs, id->u.string.data, id->u.string.length);
-            fprintf(fs, ",\"tokens\":%u,\"truncated\":%u,\"sparse\":{", e->tokens, e->truncated);
-            for (size_t i = 0; i < e->sparse_count; i++)
-                fprintf(fs, "%s\"%u\":%.9g", i ? "," : "", e->sparse[i].token_id, (double)e->sparse[i].weight);
-            fputs("}}\n", fs);
-            tokens += e->tokens;
-            axl_embeddings_free(s, e, 1);
-            axl_arena_free(&ar);
-            count++;
-            if (count % 100 == 0) {
-                clock_gettime(CLOCK_MONOTONIC, &t1);
-                double sec = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
-                fprintf(stderr, "%zu texts, %zu tokens, %.0f tokens/s\n", count, tokens, (double)tokens / sec);
-            }
+            p += len + 1;
         }
-        p += len + 1;
+        axl_embedding *e = NULL;
+        if (k && axl_embed(s, texts, k, &eo, &e)) {
+            fprintf(stderr, "batch at line %zu: %s\n", count + 1, axl_last_error());
+            return 1;
+        }
+        for (size_t i = 0; i < k; i++) {
+            fwrite(e[i].dense, sizeof(float), 1024, fd);
+            fputs("{\"id\":", fs);
+            json_escape(fs, ids[i]->u.string.data, ids[i]->u.string.length);
+            fprintf(fs, ",\"tokens\":%u,\"truncated\":%u,\"sparse\":{", e[i].tokens, e[i].truncated);
+            for (size_t j = 0; j < e[i].sparse_count; j++)
+                fprintf(fs, "%s\"%u\":%.9g", j ? "," : "", e[i].sparse[j].token_id, (double)e[i].sparse[j].weight);
+            fputs("}}\n", fs);
+            tokens += e[i].tokens;
+        }
+        if (k) axl_embeddings_free(s, e, k);
+        axl_arena_free(&ar);
+        count += k;
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        double sec = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
+        fprintf(stderr, "%zu texts, %zu tokens, %.0f tokens/s\n", count, tokens, (double)tokens / sec);
     }
     clock_gettime(CLOCK_MONOTONIC, &t1);
     double sec = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;

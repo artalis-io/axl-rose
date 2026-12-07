@@ -166,14 +166,21 @@ typedef struct {
     /* AXL_EXEC_CALLER. Worker threads that run fn need at least 256 KiB of stack. */
     void *executor_context;
     axl_parallel_for_fn parallel_for;
+    /* CPU kernel tier: NULL selects the best canonical tier ("neon" on arm64,
+     * "avx2" on x86-64 CPUs that have it, else "scalar"); canonical tiers are
+     * bit-identical to "scalar", the reference. "neon-fma" and "avx2-fma" are
+     * opt-in, faster, and differ in the last bits (tolerance-qualified). */
+    const char *kernels;
 } axl_session_options;
 
 #define AXL_SESSION_OPTIONS_INIT                                                                   \
-    {sizeof(axl_session_options), AXL_API_VERSION, AXL_EXEC_SERIAL, 0u, 0u, NULL, NULL}
+    {sizeof(axl_session_options), AXL_API_VERSION, AXL_EXEC_SERIAL, 0u, 0u, NULL, NULL, NULL}
 
 AXL_API axl_status axl_session_create(const axl_model *model, const axl_session_options *options,
                                       axl_session **out);
 AXL_API void axl_session_free(axl_session *session);
+/* Name of the CPU kernel tier the session uses (static string). */
+AXL_API const char *axl_session_kernels(const axl_session *session);
 
 /* ---- BGE-M3 embeddings (M1) ------------------------------------------------- */
 

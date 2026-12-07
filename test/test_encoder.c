@@ -20,6 +20,7 @@
 #include "kernels.h"
 
 static int failures;
+static const char *kernels; /* --kernels NAME; NULL = best available */
 static const char *dump_dir; /* --dump DIR: write NAME.hidden.f32 and NAME.sparse.f32 */
 #define CHECK(c, ...)                                                                              \
     do {                                                                                           \
@@ -92,6 +93,41 @@ static void test_kernels(void)
     CHECK(axl_erff(0) == 0 && axl_erff(INFINITY) == 1 && axl_erff(-INFINITY) == -1, "erf limits");
 }
 
+/* ---- every available kernel tier is bit-identical to the scalar reference ---------- */
+
+static void test_linear_backends(void)
+{
+    const char *names[] = {"scalar", "neon", "avx2"};
+    axl_linear_tile_fn ref = axl_linear_select("scalar", NULL);
+    size_t sizes[][3] = {{1, 64, 64}, {3, 1024, 128}, {17, 1024, 192}, {33, 4096, 64}, {5, 8, 2}};
+    unsigned seed = 12345;
+    for (size_t s = 0; s < sizeof sizes / sizeof sizes[0]; s++) {
+        size_t n = sizes[s][0], in = sizes[s][1], out = sizes[s][2];
+        float *x = malloc(n * in * sizeof *x), *w = malloc(out * in * sizeof *w), *b = malloc(out * sizeof *b);
+        float *y0 = malloc(n * out * sizeof *y0), *y1 = malloc(n * out * sizeof *y1);
+        for (size_t i = 0; i < n * in; i++) seed = seed * 1103515245u + 12345u, x[i] = (float)((int)(seed >> 8) % 2001 - 1000) / 317.0f;
+        for (size_t i = 0; i < out * in; i++) seed = seed * 1103515245u + 12345u, w[i] = (float)((int)(seed >> 8) % 2001 - 1000) / 911.0f;
+        for (size_t i = 0; i < out; i++) b[i] = (float)i / 7.0f - 3.0f;
+        for (int gelu = 0; gelu < 2; gelu++) {
+            ref(x, in, w, b, y0, out, 0, n, 0, out, gelu);
+            for (size_t k = 1; k < 3; k++) {
+                const char *chosen = NULL;
+                axl_linear_tile_fn f = axl_linear_select(names[k], &chosen);
+                if (!f) continue;
+                memset(y1, 0, n * out * sizeof *y1);
+                f(x, in, w, b, y1, out, 0, n, 0, out, gelu);
+                CHECK(!memcmp(y0, y1, n * out * sizeof *y0), "%s differs from scalar (n=%zu in=%zu out=%zu gelu=%d)",
+                      chosen, n, in, out, gelu);
+            }
+        }
+        free(x), free(w), free(b), free(y0), free(y1);
+    }
+    const char *best = NULL;
+    axl_linear_select(NULL, &best);
+    printf("kernels: best tier \"%s\"; canonical tiers bit-identical to scalar on %zu shapes\n", best,
+           sizeof sizes / sizeof sizes[0]);
+}
+
 /* ---- golden cases --------------------------------------------------------------- */
 
 typedef struct {
@@ -145,7 +181,7 @@ static int run_case(const axl_encoder_weights *w, const char *golden_dir, const 
 
     axl_workspace ws;
     CHECK(axl_workspace_init(&ws, &A, n < 2 ? 2 : n, threads) == AXL_OK, "workspace");
-    axl_exec ex = {&threads, threads_for, threads};
+    axl_exec ex = {&threads, threads_for, threads, axl_linear_select(kernels, NULL)};
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     CHECK(axl_encoder_forward(w, &ex, &ws, ids, n, hook, &g) == AXL_OK, "forward %s", name);
@@ -181,7 +217,9 @@ static int run_case(const axl_encoder_weights *w, const char *golden_dir, const 
     if (threads > 1 && n <= 128 && !dump_dir) {
         float *first = malloc(n * AXL_HIDDEN * sizeof(float));
         memcpy(first, ws.x, n * AXL_HIDDEN * sizeof(float));
-        CHECK(axl_encoder_forward(w, &axl_exec_serial, &ws, ids, n, NULL, NULL) == AXL_OK, "serial rerun");
+        axl_exec serial = axl_exec_serial;
+        serial.linear = ex.linear; /* same tile tier, one thread */
+        CHECK(axl_encoder_forward(w, &serial, &ws, ids, n, NULL, NULL) == AXL_OK, "serial rerun");
         CHECK(!memcmp(first, ws.x, n * AXL_HIDDEN * sizeof(float)), "%s: 1-thread and %zu-thread results differ",
               name, threads);
         free(first);
@@ -217,8 +255,10 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--long")) want_long = 1;
         else if (!strcmp(argv[i], "--case") && i + 1 < argc) only = argv[++i];
         else if (!strcmp(argv[i], "--dump") && i + 1 < argc) dump_dir = argv[++i];
+        else if (!strcmp(argv[i], "--kernels") && i + 1 < argc) kernels = argv[++i];
     }
     test_kernels();
+    test_linear_backends();
     axl_alloc A;
     axl_alloc_init(&A, NULL);
     char path[1024];

@@ -38,6 +38,16 @@ typedef struct {
  * the expected heads; any missing or extra tensor is an AXL_ERROR_MODEL. */
 axl_status axl_encoder_bind(const axl_safetensors *st, axl_model_kind kind, axl_encoder_weights *w);
 
+/* Linear tile: y[r, o] = act(x[r] . w[o] + b[o]) for r in [r0, r1), o in [o0, o1);
+ * x is [*, in], y is [*, out] row-major; in is a multiple of 8. Every backend is
+ * bit-identical to axl_dot8 (src/engine/kernels_linear.c). */
+typedef void (*axl_linear_tile_fn)(const float *x, size_t in, const float *w, const float *b, float *y, size_t out,
+                                   size_t r0, size_t r1, size_t o0, size_t o1, int gelu);
+
+/* Best available backend ("neon", "avx2", "scalar"), or the named one if
+ * available; NULL if a named backend is unavailable. *chosen gets its name. */
+axl_linear_tile_fn axl_linear_select(const char *name, const char **chosen);
+
 /* Parallel execution. parallel_for must call fn(arg, b, e) for disjoint
  * [b, e) ranges covering [0, n) and return when all have finished. Results
  * never depend on how the range is split. */
@@ -45,6 +55,7 @@ typedef struct {
     void *context;
     void (*parallel_for)(void *context, size_t n, axl_task_fn fn, void *arg);
     size_t workers; /* upper bound on concurrent fn calls (>= 1) */
+    axl_linear_tile_fn linear; /* NULL: scalar reference tiles */
 } axl_exec;
 
 /* The single-threaded reference executor. */
@@ -55,6 +66,7 @@ typedef struct {
     size_t max_tokens, workers;
     float *x, *q, *k, *v, *ctx, *tmp, *ffn; /* activations */
     float *scores;                           /* workers * max_tokens */
+    uint32_t *row_pos, *row_kb, *row_ke;     /* per packed row: position, key range */
 } axl_workspace;
 
 axl_status axl_workspace_init(axl_workspace *ws, const axl_alloc *a, size_t max_tokens, size_t workers);
@@ -66,6 +78,14 @@ void axl_workspace_free(axl_workspace *ws, const axl_alloc *a);
 typedef void (*axl_layer_hook)(void *context, int layer, const float *hidden, size_t n);
 axl_status axl_encoder_forward(const axl_encoder_weights *w, const axl_exec *ex, axl_workspace *ws,
                                const uint32_t *ids, size_t n, axl_layer_hook hook, void *hook_context);
+
+/* Several sequences packed row-wise: sequence q occupies rows
+ * [offsets[q], offsets[q+1]); offsets[nseq] <= ws->max_tokens. Each row's
+ * result is bit-identical to running its sequence alone (attention never
+ * crosses sequence boundaries; every other operation is per row). */
+axl_status axl_encoder_forward_batch(const axl_encoder_weights *w, const axl_exec *ex, axl_workspace *ws,
+                                     const uint32_t *ids, const size_t *offsets, size_t nseq, axl_layer_hook hook,
+                                     void *hook_context);
 
 /* Heads on final hidden states h ([n, H]). */
 void axl_head_dense(const float *h, float out[AXL_HIDDEN]);             /* L2-normalised CLS */

@@ -199,6 +199,29 @@ int main(int argc, char **argv)
     }
     CHECK(caller_calls > 0, "caller executor was never used");
 
+    /* packed batch == one text at a time, bit for bit (including a forced small budget) */
+    {
+        axl_string all[3] = {{EN, strlen(EN)}, {HU, strlen(HU)}, {MIX, strlen(MIX)}};
+        axl_embedding *batch = NULL;
+        CHECK(axl_embed(pooled, all, 3, NULL, &batch) == AXL_OK, "packed batch");
+        axl_session *tight = NULL;
+        axl_session_options to = AXL_SESSION_OPTIONS_INIT;
+        to.mode = AXL_EXEC_POOL;
+        to.threads = 3;
+        to.max_tokens = 80; /* forces one sequence per batch for HU (72 tokens) */
+        CHECK(axl_session_create(m, &to, &tight) == AXL_OK, "tight session");
+        axl_embedding *tb = NULL;
+        CHECK(axl_embed(tight, all, 3, NULL, &tb) == AXL_OK, "tight batch");
+        for (int i = 0; batch && tb && i < 3; i++) {
+            axl_embedding *one = embed(serial, all[i].data);
+            CHECK(one && same(&batch[i], one) && same(&tb[i], one), "text %d: packed batch differs from single", i);
+            axl_embeddings_free(serial, one, 1);
+        }
+        axl_embeddings_free(pooled, batch, 3);
+        axl_embeddings_free(tight, tb, 3);
+        axl_session_free(tight);
+    }
+
     /* batch of texts, dense only, truncation */
     axl_string texts[3] = {{EN, strlen(EN)}, {HU, strlen(HU)}, {"", 0}};
     axl_embed_options eo = AXL_EMBED_OPTIONS_INIT;

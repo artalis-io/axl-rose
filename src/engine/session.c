@@ -151,7 +151,10 @@ struct axl_session {
     axl_workspace ws;
     size_t max_tokens;
     float *token_weights; /* max_tokens */
+    const char *kernels;  /* selected CPU tier */
 };
+
+const char *axl_session_kernels(const axl_session *s) { return s ? s->kernels : NULL; }
 
 axl_status axl_session_create(const axl_model *model, const axl_session_options *opt, axl_session **out)
 {
@@ -184,16 +187,25 @@ axl_status axl_session_create(const axl_model *model, const axl_session_options 
             break;
         }
         st = pool_create(a, o.threads - 1, &s->pool);
-        if (!st) s->exec = (axl_exec){s->pool, pool_for, o.threads};
+        if (!st) s->exec = (axl_exec){s->pool, pool_for, o.threads, NULL};
         break;
     case AXL_EXEC_CALLER:
         if (!o.parallel_for) {
             st = axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_session_options.parallel_for is required");
             break;
         }
-        s->exec = (axl_exec){o.executor_context, o.parallel_for, 1};
+        s->exec = (axl_exec){o.executor_context, o.parallel_for, 1, NULL};
         break;
     default: st = axl_fail(AXL_ERROR_INVALID_ARGUMENT, "unknown execution mode %u", (unsigned)o.mode);
+    }
+    if (!st) {
+        const char *chosen = NULL;
+        s->exec.linear = axl_linear_select(o.kernels, &chosen);
+        if (!s->exec.linear)
+            st = axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_session_options.kernels: \"%s\" is not available here",
+                          o.kernels);
+        else
+            s->kernels = chosen;
     }
     if (!st) st = axl_workspace_init(&s->ws, a, max_tokens, 1);
     if (!st && !(s->token_weights = axl_calloc(a, max_tokens, sizeof(float))))
@@ -239,63 +251,89 @@ void axl_embeddings_free(axl_session *s, axl_embedding *e, size_t n)
     axl_free(s->alloc, e);
 }
 
-static axl_status embed_one(axl_session *s, axl_string text, uint32_t outputs, uint32_t max_tokens, axl_embedding *e)
+/* Heads for one sequence whose final hidden states start at h. */
+static axl_status embed_heads(axl_session *s, const axl_token_list *tl, const float *h, uint32_t outputs,
+                              axl_embedding *e)
 {
-    axl_token_list tl = {0};
-    axl_status st = axl_tokenizer_encode(axl_model_tokenizer(s->model), s->alloc, text.data, text.length, true,
-                                         max_tokens, &tl);
-    if (st) return st;
-    size_t n = tl.count;
-    uint32_t *ids = axl_calloc(s->alloc, n, sizeof *ids);
-    occ *o = NULL;
-    if (!ids) goto oom;
-    for (size_t i = 0; i < n; i++) ids[i] = tl.tokens[i].id;
+    size_t n = tl->count;
     const axl_encoder_weights *w = axl_model_weights(s->model);
-    st = axl_encoder_forward(w, &s->exec, &s->ws, ids, n, NULL, NULL);
-    if (st) goto done;
     e->tokens = (uint32_t)n;
-    e->truncated = tl.truncated;
+    e->truncated = tl->truncated;
     if (outputs & AXL_EMBED_DENSE) {
         float *d = axl_malloc(s->alloc, AXL_HIDDEN * sizeof(float));
-        if (!d) goto oom;
-        axl_head_dense(s->ws.x, d);
+        if (!d) return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_embed: out of memory");
+        axl_head_dense(h, d);
         e->dense = d;
         e->dense_dim = AXL_HIDDEN;
     }
     if (outputs & AXL_EMBED_SPARSE) {
-        axl_head_sparse_tokens(w, s->ws.x, n, s->token_weights);
-        o = axl_calloc(s->alloc, n, sizeof *o);
-        if (!o) goto oom;
+        axl_head_sparse_tokens(w, h, n, s->token_weights);
+        occ *o = axl_calloc(s->alloc, n, sizeof *o);
+        if (!o) return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_embed: out of memory");
         size_t m = 0;
         for (size_t i = 0; i < n; i++) {
-            uint32_t id = ids[i];
+            uint32_t id = tl->tokens[i].id;
             if (id == AXL_TOKEN_BOS || id == AXL_TOKEN_PAD || id == AXL_TOKEN_EOS || id == AXL_TOKEN_UNK) continue;
             if (!(s->token_weights[i] > 0)) continue;
             o[m++] = (occ){id, (uint32_t)i, s->token_weights[i]};
         }
         qsort(o, m, sizeof *o, occ_cmp);
         axl_sparse_term *terms = axl_calloc(s->alloc, m ? m : 1, sizeof *terms);
-        if (!terms) goto oom;
+        if (!terms) {
+            axl_free(s->alloc, o);
+            return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_embed: out of memory");
+        }
         size_t k = 0;
         for (size_t i = 0; i < m; i++) {
             if (k && terms[k - 1].token_id == o[i].id) {
                 if (o[i].w > terms[k - 1].weight) terms[k - 1].weight = o[i].w;
                 continue;
             }
-            const axl_token *t = &tl.tokens[o[i].pos]; /* first occurrence: sorted by position within id */
+            const axl_token *t = &tl->tokens[o[i].pos]; /* first occurrence: sorted by position within id */
             terms[k++] = (axl_sparse_term){o[i].id, o[i].w, t->begin, t->end};
         }
+        axl_free(s->alloc, o);
         e->sparse = terms;
         e->sparse_count = k;
     }
-    st = AXL_OK;
-    goto done;
-oom:
-    st = axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_embed: out of memory");
+    return AXL_OK;
+}
+
+/* Tokenizes all texts, then runs them in packed batches of up to the session's
+ * token budget. Results are bit-identical to embedding each text alone. */
+static axl_status embed_all(axl_session *s, const axl_string *texts, size_t n, uint32_t outputs, uint32_t max_tokens,
+                            axl_embedding *e)
+{
+    const axl_tokenizer *tok = axl_model_tokenizer(s->model);
+    axl_token_list *tl = axl_calloc(s->alloc, n, sizeof *tl);
+    uint32_t *ids = axl_calloc(s->alloc, s->max_tokens, sizeof *ids);
+    size_t *offsets = axl_calloc(s->alloc, s->max_tokens + 1, sizeof *offsets);
+    axl_status st = AXL_OK;
+    if (!tl || !ids || !offsets) {
+        st = axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_embed: out of memory");
+        goto done;
+    }
+    for (size_t i = 0; i < n && !st; i++)
+        st = axl_tokenizer_encode(tok, s->alloc, texts[i].data, texts[i].length, true, max_tokens, &tl[i]);
+    for (size_t i = 0; i < n && !st;) {
+        size_t first = i, rows = 0, nseq = 0;
+        offsets[0] = 0;
+        while (i < n && (nseq == 0 || rows + tl[i].count <= s->max_tokens)) {
+            for (size_t k = 0; k < tl[i].count; k++) ids[rows + k] = tl[i].tokens[k].id;
+            rows += tl[i].count;
+            offsets[++nseq] = rows;
+            i++;
+        }
+        st = axl_encoder_forward_batch(axl_model_weights(s->model), &s->exec, &s->ws, ids, offsets, nseq, NULL, NULL);
+        for (size_t q = 0; q < nseq && !st; q++)
+            st = embed_heads(s, &tl[first + q], s->ws.x + offsets[q] * AXL_HIDDEN, outputs, &e[first + q]);
+    }
 done:
-    axl_free(s->alloc, o);
+    if (tl)
+        for (size_t i = 0; i < n; i++) axl_free(s->alloc, tl[i].tokens);
+    axl_free(s->alloc, tl);
     axl_free(s->alloc, ids);
-    axl_free(s->alloc, tl.tokens);
+    axl_free(s->alloc, offsets);
     return st;
 }
 
@@ -318,14 +356,14 @@ axl_status axl_embed(axl_session *s, const axl_string *texts, size_t n, const ax
     uint32_t max = o.max_tokens ? o.max_tokens : (uint32_t)s->max_tokens;
     if (max < 2 || max > s->max_tokens)
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_embed_options.max_tokens must be 2..%zu", s->max_tokens);
+    for (size_t i = 0; i < n; i++)
+        if (!texts[i].data && texts[i].length) return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_embed: text %zu is NULL", i);
     axl_embedding *e = axl_calloc(s->alloc, n ? n : 1, sizeof *e);
     if (!e) return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_embed: out of memory");
-    for (size_t i = 0; i < n; i++) {
-        axl_status st = embed_one(s, texts[i], o.outputs, max, &e[i]);
-        if (st) {
-            axl_embeddings_free(s, e, n);
-            return st;
-        }
+    axl_status st = n ? embed_all(s, texts, n, o.outputs, max, e) : AXL_OK;
+    if (st) {
+        axl_embeddings_free(s, e, n);
+        return st;
     }
     *out = e;
     return AXL_OK;
@@ -333,23 +371,22 @@ axl_status axl_embed(axl_session *s, const axl_string *texts, size_t n, const ax
 
 /* ---- reranking ------------------------------------------------------------------------ */
 
-/* query: raw text (used by longest-first, which re-encodes the pair);
- * q: the query's tokens without specials (used by the passage policy). */
-static axl_status rerank_one(axl_session *s, axl_string query, const axl_token_list *q, axl_string passage,
-                             const axl_rerank_options *o, float *score, uint32_t *truncated)
+/* Token ids of one pair under the chosen policy. query: raw text (longest-first
+ * re-encodes the pair); q: the query's tokens without specials (passage policy). */
+static axl_status pair_ids(axl_session *s, axl_string query, const axl_token_list *q, axl_string passage,
+                           const axl_rerank_options *o, uint32_t **ids_out, size_t *n_out, uint32_t *trunc_out)
 {
     const axl_tokenizer *tok = axl_model_tokenizer(s->model);
     axl_token_list tl = {0};
     uint32_t *ids = NULL;
     size_t n = 0;
-    uint32_t trunc = 0;
     axl_status st;
     if (o->truncation == AXL_TRUNCATE_LONGEST_FIRST) {
         st = axl_tokenizer_encode_pair(tok, s->alloc, query.data, query.length, passage.data, passage.length,
                                        o->max_tokens, &tl);
         if (st) return st;
         n = tl.count;
-        trunc = tl.truncated;
+        *trunc_out = tl.truncated;
         if (!(ids = axl_calloc(s->alloc, n, sizeof *ids))) goto oom;
         for (size_t i = 0; i < n; i++) ids[i] = tl.tokens[i].id;
     } else {
@@ -357,7 +394,7 @@ static axl_status rerank_one(axl_session *s, axl_string query, const axl_token_l
         if (st) return st;
         size_t qn = q->count < o->max_query_tokens ? q->count : o->max_query_tokens;
         size_t room = o->max_tokens - 4 - qn, pn = tl.count < room ? tl.count : room;
-        trunc = qn < q->count || pn < tl.count;
+        *trunc_out = qn < q->count || pn < tl.count;
         n = qn + pn + 4;
         if (!(ids = axl_calloc(s->alloc, n, sizeof *ids))) goto oom;
         size_t k = 0;
@@ -368,21 +405,61 @@ static axl_status rerank_one(axl_session *s, axl_string query, const axl_token_l
         for (size_t i = 0; i < pn; i++) ids[k++] = tl.tokens[i].id;
         ids[k++] = AXL_TOKEN_EOS;
     }
+    axl_free(s->alloc, tl.tokens);
     if (n > s->max_tokens) {
-        st = axl_fail(AXL_ERROR_REQUEST, "axl_rerank: pair of %zu tokens exceeds the session maximum %zu", n,
-                      s->max_tokens);
+        axl_free(s->alloc, ids);
+        return axl_fail(AXL_ERROR_REQUEST, "axl_rerank: pair of %zu tokens exceeds the session maximum %zu", n,
+                        s->max_tokens);
+    }
+    *ids_out = ids;
+    *n_out = n;
+    return AXL_OK;
+oom:
+    axl_free(s->alloc, tl.tokens);
+    return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_rerank: out of memory");
+}
+
+/* Scores all pairs in packed batches of up to the session's token budget;
+ * bit-identical to scoring each pair alone. */
+static axl_status rerank_all(axl_session *s, axl_string query, const axl_token_list *q, const axl_string *passages,
+                             size_t n, const axl_rerank_options *o, float *scores, uint32_t *truncated)
+{
+    uint32_t **ids = axl_calloc(s->alloc, n, sizeof *ids);
+    size_t *len = axl_calloc(s->alloc, n, sizeof *len), *offsets = axl_calloc(s->alloc, s->max_tokens + 1, sizeof *offsets);
+    uint32_t *packed = axl_calloc(s->alloc, s->max_tokens, sizeof *packed);
+    axl_status st = AXL_OK;
+    if (!ids || !len || !offsets || !packed) {
+        st = axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_rerank: out of memory");
         goto done;
     }
-    st = axl_encoder_forward(axl_model_weights(s->model), &s->exec, &s->ws, ids, n, NULL, NULL);
-    if (st) goto done;
-    *score = axl_head_rerank(axl_model_weights(s->model), s->ws.x);
-    if (truncated) *truncated = trunc;
-    goto done;
-oom:
-    st = axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_rerank: out of memory");
+    for (size_t i = 0; i < n && !st; i++) {
+        uint32_t tr = 0;
+        if (!passages[i].data && passages[i].length)
+            st = axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_rerank: passage %zu is NULL", i);
+        else
+            st = pair_ids(s, query, q, passages[i], o, &ids[i], &len[i], &tr);
+        if (!st && truncated) truncated[i] = tr;
+    }
+    for (size_t i = 0; i < n && !st;) {
+        size_t first = i, rows = 0, nseq = 0;
+        offsets[0] = 0;
+        while (i < n && (nseq == 0 || rows + len[i] <= s->max_tokens)) {
+            memcpy(packed + rows, ids[i], len[i] * sizeof *packed);
+            rows += len[i];
+            offsets[++nseq] = rows;
+            i++;
+        }
+        st = axl_encoder_forward_batch(axl_model_weights(s->model), &s->exec, &s->ws, packed, offsets, nseq, NULL, NULL);
+        for (size_t k = 0; k < nseq && !st; k++)
+            scores[first + k] = axl_head_rerank(axl_model_weights(s->model), s->ws.x + offsets[k] * AXL_HIDDEN);
+    }
 done:
+    if (ids)
+        for (size_t i = 0; i < n; i++) axl_free(s->alloc, ids[i]);
     axl_free(s->alloc, ids);
-    axl_free(s->alloc, tl.tokens);
+    axl_free(s->alloc, len);
+    axl_free(s->alloc, offsets);
+    axl_free(s->alloc, packed);
     return st;
 }
 
@@ -418,13 +495,7 @@ axl_status axl_rerank(axl_session *s, axl_string query, const axl_string *passag
         st = axl_tokenizer_encode(axl_model_tokenizer(s->model), s->alloc, query.data, query.length, false, 0, &q);
         if (st) return st;
     }
-    for (size_t i = 0; i < n && !st; i++) {
-        if (!passages[i].data && passages[i].length) {
-            st = axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_rerank: passage %zu is NULL", i);
-            break;
-        }
-        st = rerank_one(s, query, &q, passages[i], &o, &scores[i], truncated ? &truncated[i] : NULL);
-    }
+    if (n) st = rerank_all(s, query, &q, passages, n, &o, scores, truncated);
     axl_free(s->alloc, q.tokens);
     if (st)
         for (size_t i = 0; i < n; i++) {

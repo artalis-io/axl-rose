@@ -91,7 +91,7 @@ static void serial_for(void *context, size_t n, axl_task_fn fn, void *arg)
     if (n) fn(arg, 0, n);
 }
 
-const axl_exec axl_exec_serial = {NULL, serial_for, 1};
+const axl_exec axl_exec_serial = {NULL, serial_for, 1, NULL}; /* scalar reference tiles */
 
 axl_status axl_workspace_init(axl_workspace *ws, const axl_alloc *a, size_t max_tokens, size_t workers)
 {
@@ -105,6 +105,9 @@ axl_status axl_workspace_init(axl_workspace *ws, const axl_alloc *a, size_t max_
         if (!(*bufs[i] = axl_calloc(a, max_tokens * H, sizeof(float)))) goto oom;
     if (!(ws->ffn = axl_calloc(a, max_tokens * AXL_FFN, sizeof(float)))) goto oom;
     if (!(ws->scores = axl_calloc(a, workers * max_tokens, sizeof(float)))) goto oom;
+    if (!(ws->row_pos = axl_calloc(a, max_tokens, sizeof(uint32_t))) || !(ws->row_kb = axl_calloc(a, max_tokens, sizeof(uint32_t))) ||
+        !(ws->row_ke = axl_calloc(a, max_tokens, sizeof(uint32_t))))
+        goto oom;
     return AXL_OK;
 oom:
     axl_workspace_free(ws, a);
@@ -121,40 +124,43 @@ void axl_workspace_free(axl_workspace *ws, const axl_alloc *a)
     axl_free(a, ws->tmp);
     axl_free(a, ws->ffn);
     axl_free(a, ws->scores);
+    axl_free(a, ws->row_pos);
+    axl_free(a, ws->row_kb);
+    axl_free(a, ws->row_ke);
     memset(ws, 0, sizeof *ws);
 }
 
 /* ---- kernels ------------------------------------------------------------------ */
 
-/* y = x W^T + b for n rows, split into (row, 64-output block) tasks. */
+/* y = x W^T + b for n rows, as (16-row block, 64-output block) tasks of tiles. */
 typedef struct {
     const float *x, *w, *b;
     float *y;
-    size_t in, out, gelu;
+    size_t n, in, out, gelu;
+    axl_linear_tile_fn tile;
 } linear_task;
 
-enum { OUT_BLOCK = 64, KEY_BLOCK = 64 };
+enum { OUT_BLOCK = 64, ROW_BLOCK = 16, KEY_BLOCK = 64 };
 
 static void linear_run(void *arg, size_t begin, size_t end)
 {
     const linear_task *t = arg;
-    size_t blocks = t->out / OUT_BLOCK;
+    size_t rblocks = (t->n + ROW_BLOCK - 1) / ROW_BLOCK;
     for (size_t k = begin; k < end; k++) {
-        size_t row = k / blocks, o0 = (k % blocks) * OUT_BLOCK;
-        const float *xr = t->x + row * t->in;
-        float *yr = t->y + row * t->out;
-        for (size_t o = o0; o < o0 + OUT_BLOCK; o++) {
-            float v = axl_dot8(xr, t->w + o * t->in, t->in) + t->b[o];
-            yr[o] = t->gelu ? axl_gelu(v) : v;
-        }
+        /* Output block outer, row block inner: consecutive tasks reuse one
+         * weight block (64 rows of W) from cache while the activations stream. */
+        size_t r0 = (k % rblocks) * ROW_BLOCK, o0 = (k / rblocks) * OUT_BLOCK;
+        size_t r1 = r0 + ROW_BLOCK < t->n ? r0 + ROW_BLOCK : t->n;
+        t->tile(t->x, t->in, t->w, t->b, t->y, t->out, r0, r1, o0, o0 + OUT_BLOCK, (int)t->gelu);
     }
 }
 
 static void linear(const axl_exec *ex, const float *x, size_t n, const float *w, const float *b, float *y,
                    size_t in, size_t out, int gelu)
 {
-    linear_task t = {x, w, b, y, in, out, (size_t)gelu};
-    ex->parallel_for(ex->context, n * (out / OUT_BLOCK), linear_run, &t);
+    linear_task t = {x, w, b, y, n, in, out, (size_t)gelu, ex->linear ? ex->linear : axl_linear_select("scalar", NULL)};
+    size_t rblocks = (n + ROW_BLOCK - 1) / ROW_BLOCK;
+    ex->parallel_for(ex->context, rblocks * (out / OUT_BLOCK), linear_run, &t);
 }
 
 /* x = LayerNorm(a + x) row-wise (a == NULL: x = LayerNorm(x)). */
@@ -185,7 +191,7 @@ static void ln_run(void *arg, size_t begin, size_t end)
 }
 
 typedef struct {
-    const uint32_t *ids;
+    const uint32_t *ids, *pos; /* pos: position of each row within its own sequence */
     const axl_encoder_weights *w;
     float *x;
 } emb_task;
@@ -194,19 +200,21 @@ static void emb_run(void *arg, size_t begin, size_t end)
 {
     const emb_task *t = arg;
     for (size_t r = begin; r < end; r++) {
-        const float *we = t->w->word + (size_t)t->ids[r] * H, *pe = t->w->pos + (r + 2) * H;
+        const float *we = t->w->word + (size_t)t->ids[r] * H, *pe = t->w->pos + ((size_t)t->pos[r] + 2) * H;
         float *row = t->x + r * H;
         for (size_t i = 0; i < H; i++) row[i] = (we[i] + t->w->type[i]) + pe[i];
         layernorm_row(row, t->w->ln_w, t->w->ln_b);
     }
 }
 
-/* Attention for (head, query) tasks. Scores for one query live in a stack
- * buffer of AXL_MAX_TOKENS floats (32 KiB), so memory is O(n) per task. */
+/* Attention for (head, row) tasks over packed sequences: row r attends to the
+ * keys [kb[r], ke[r]) of its own sequence. Scores for one query live in a
+ * stack buffer of AXL_MAX_TOKENS floats (32 KiB), so memory is O(n) per task. */
 typedef struct {
     const float *q, *k, *v;
     float *ctx;
-    size_t n;
+    size_t n;                  /* total rows */
+    const uint32_t *kb, *ke;   /* per-row key range */
 } attn_task;
 
 static void attn_run(void *arg, size_t begin, size_t end)
@@ -215,23 +223,24 @@ static void attn_run(void *arg, size_t begin, size_t end)
     float s[AXL_MAX_TOKENS];
     for (size_t task = begin; task < end; task++) {
         size_t h = task / t->n, i = task % t->n, off = h * AXL_HEAD_DIM;
-        const float *qi = t->q + i * H + off;
+        size_t kb = t->kb[i], len = t->ke[i] - kb;
+        const float *qi = t->q + i * H + off, *kbase = t->k + kb * H + off, *vbase = t->v + kb * H + off;
         float m = -INFINITY;
-        for (size_t j = 0; j < t->n; j++) {
-            s[j] = axl_dot8(qi, t->k + j * H + off, AXL_HEAD_DIM) * 0.125f;
+        for (size_t j = 0; j < len; j++) {
+            s[j] = axl_dot8(qi, kbase + j * H, AXL_HEAD_DIM) * 0.125f;
             if (s[j] > m) m = s[j];
         }
         /* Keys are accumulated in blocks of KEY_BLOCK (sequential inside a
          * block, blocks then added in order). Plain sequential accumulation
          * over 8k keys lost ~1e-3 relative accuracy against the reference. */
         float l = 0, acc[AXL_HEAD_DIM] = {0};
-        for (size_t j0 = 0; j0 < t->n; j0 += KEY_BLOCK) {
-            size_t j1 = j0 + KEY_BLOCK < t->n ? j0 + KEY_BLOCK : t->n;
+        for (size_t j0 = 0; j0 < len; j0 += KEY_BLOCK) {
+            size_t j1 = j0 + KEY_BLOCK < len ? j0 + KEY_BLOCK : len;
             float bl = 0, bacc[AXL_HEAD_DIM] = {0};
             for (size_t j = j0; j < j1; j++) {
                 float p = axl_expf(s[j] - m);
                 bl = bl + p;
-                const float *vj = t->v + j * H + off;
+                const float *vj = vbase + j * H;
                 for (size_t d = 0; d < AXL_HEAD_DIM; d++) bacc[d] = bacc[d] + p * vj[d];
             }
             l = l + bl;
@@ -242,16 +251,28 @@ static void attn_run(void *arg, size_t begin, size_t end)
     }
 }
 
-axl_status axl_encoder_forward(const axl_encoder_weights *w, const axl_exec *ex, axl_workspace *ws,
-                               const uint32_t *ids, size_t n, axl_layer_hook hook, void *hook_context)
+axl_status axl_encoder_forward_batch(const axl_encoder_weights *w, const axl_exec *ex, axl_workspace *ws,
+                                     const uint32_t *ids, const size_t *offsets, size_t nseq, axl_layer_hook hook,
+                                     void *hook_context)
 {
+    if (nseq < 1 || offsets[0] != 0) return axl_fail(AXL_ERROR_INTERNAL, "forward: bad sequence offsets");
+    size_t n = offsets[nseq];
     if (n < 1 || n > ws->max_tokens)
-        return axl_fail(AXL_ERROR_REQUEST, "sequence of %zu tokens exceeds the workspace (%zu)", n, ws->max_tokens);
+        return axl_fail(AXL_ERROR_REQUEST, "batch of %zu tokens exceeds the workspace (%zu)", n, ws->max_tokens);
+    for (size_t q = 0; q < nseq; q++) {
+        if (offsets[q + 1] <= offsets[q] || offsets[q + 1] - offsets[q] > AXL_MAX_TOKENS)
+            return axl_fail(AXL_ERROR_REQUEST, "sequence %zu has an invalid length", q);
+        for (size_t r = offsets[q]; r < offsets[q + 1]; r++) {
+            ws->row_pos[r] = (uint32_t)(r - offsets[q]);
+            ws->row_kb[r] = (uint32_t)offsets[q];
+            ws->row_ke[r] = (uint32_t)offsets[q + 1];
+        }
+    }
     for (size_t i = 0; i < n; i++)
         if (ids[i] >= AXL_VOCAB) return axl_fail(AXL_ERROR_REQUEST, "token id %u out of range", ids[i]);
     if (!ex) ex = &axl_exec_serial;
 
-    emb_task et = {ids, w, ws->x};
+    emb_task et = {ids, ws->row_pos, w, ws->x};
     ex->parallel_for(ex->context, n, emb_run, &et);
     if (hook) hook(hook_context, 0, ws->x, n);
 
@@ -260,7 +281,7 @@ axl_status axl_encoder_forward(const axl_encoder_weights *w, const axl_exec *ex,
         linear(ex, ws->x, n, L->wq, L->bq, ws->q, H, H, 0);
         linear(ex, ws->x, n, L->wk, L->bk, ws->k, H, H, 0);
         linear(ex, ws->x, n, L->wv, L->bv, ws->v, H, H, 0);
-        attn_task at = {ws->q, ws->k, ws->v, ws->ctx, n};
+        attn_task at = {ws->q, ws->k, ws->v, ws->ctx, n, ws->row_kb, ws->row_ke};
         ex->parallel_for(ex->context, AXL_HEADS * n, attn_run, &at);
         linear(ex, ws->ctx, n, L->wo, L->bo, ws->tmp, H, H, 0);
         ln_task l1 = {ws->tmp, L->ln1_w, L->ln1_b, ws->x};
@@ -272,6 +293,15 @@ axl_status axl_encoder_forward(const axl_encoder_weights *w, const axl_exec *ex,
         if (hook) hook(hook_context, li + 1, ws->x, n);
     }
     return AXL_OK;
+}
+
+axl_status axl_encoder_forward(const axl_encoder_weights *w, const axl_exec *ex, axl_workspace *ws,
+                               const uint32_t *ids, size_t n, axl_layer_hook hook, void *hook_context)
+{
+    size_t offsets[2] = {0, n};
+    if (n < 1 || n > ws->max_tokens)
+        return axl_fail(AXL_ERROR_REQUEST, "sequence of %zu tokens exceeds the workspace (%zu)", n, ws->max_tokens);
+    return axl_encoder_forward_batch(w, ex, ws, ids, offsets, 1, hook, hook_context);
 }
 
 /* ---- heads -------------------------------------------------------------------- */

@@ -11,8 +11,9 @@ scores** for two models:
 - **bge-reranker-v2-m3** (`BAAI/bge-reranker-v2-m3`, Apache-2.0): cross-encoder
   relevance scores.
 
-It runs CPU-first, with a canonical scalar reference and, planned, NEON,
-AVX2/FMA and CUDA tiers. It has explicit ownership, recoverable errors and a
+It runs CPU-first. The tiers are a canonical scalar reference, a bit-identical
+NEON tier, an AVX2 tier (implemented; qualification pending) and opt-in FMA
+tiers. CUDA is planned. It has explicit ownership, recoverable errors and a
 versioned C interface, and needs no Python or framework at runtime.
 
 Axl Rose is the retrieval engine of the Artalis stack:
@@ -35,7 +36,7 @@ the [architecture](docs/design/architecture.md).
 | M0 | Offline converter, validated artefact loading, exact tokenizer | **Done** ([receipt](docs/validation/m0-tokenizer-2026-12-06.md)) |
 | M1 | Scalar encoder, dense and sparse heads, sessions and execution modes, `axl_embed` | **Done** ([receipt](docs/validation/m1-encoder-2026-12-07.md)) |
 | M2 | Reranker head, pair truncation policy, `axl_rerank` | **Done** ([receipt](docs/validation/m2-reranker-2026-12-07.md)) |
-| M3 | NEON and AVX2/FMA tiers, batching, CPU throughput targets | Next |
+| M3 | NEON and AVX2/FMA tiers, batching, CPU throughput targets | **In progress**: NEON + batching done ([receipt](docs/validation/m3a-cpu-tiers-2026-12-07.md)); AVX2 qualification pending |
 | M4 | CUDA backend for bulk ingestion and reranking | Planned |
 | M5 | Hull integration (in Hull) | Planned |
 
@@ -74,8 +75,13 @@ On the practitioner sets (HU legal, HU medical, HU→EN medical; 1,080 pairs),
 every candidate list ranks exactly as the Phase 0 reference does: identical
 order on 108/108 questions, so the reranking gains reproduce.
 
-The scalar reference runs at about 80 tokens/s on 8 threads of an Apple M1
-Max. It defines the numbers; throughput is M3's job.
+**CPU tiers (M3, in progress):**
+
+| Measure | Result |
+| --- | --- |
+| Throughput, M1 Max (8 threads) | 76–80 tokens/s scalar → ~260 tokens/s canonical NEON with batching (351 with opt-in NEON FMA) |
+| Throughput, GB10 (20 threads) | 983 tokens/s canonical NEON |
+| Reproducibility | byte-identical across scalar/NEON tiers, thread counts, batch packing, arm64 and x86-64, clang and GCC |
 
 ## Build
 
@@ -171,6 +177,9 @@ Score long documents per passage and pool the scores in the application. See
 file of `{"id", "query", "passage"}` pairs.
 
 **Contracts:**
+- **Kernel tiers.** `so.kernels = NULL` picks the best canonical tier, which
+  is bit-identical to scalar. `"neon-fma"`/`"avx2-fma"` are faster opt-ins
+  qualified by tolerance.
 - **Input text is literal.** Strings such as `<s>` or `<mask>` in user text
   never become control tokens; only the engine inserts them.
 - **Results never depend on the execution mode or thread count.**
@@ -188,7 +197,7 @@ axl-rose/
 │   ├── core/            Errors, allocator, arena, mapping, SHA-256, strict JSON
 │   ├── model/           Artefact loading, safetensors validation, Unicode
 │   │                    graphemes, exact XLM-R tokenizer, public model API
-│   └── engine/          Canonical scalar kernels, encoder, heads, sessions/executors
+│   └── engine/          Canonical kernels and SIMD tiles, encoder, heads, sessions/executors
 ├── cli/                 Thin command-line clients (axl-embed, axl-rerank)
 ├── examples/            Public-API consumers
 ├── test/                Unit, conformance, golden and API tests (+ test/data)
