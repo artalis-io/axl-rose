@@ -334,6 +334,18 @@ static axl_status init(axl_cuda *c, const axl_encoder_weights *w) {
     return AXL_OK;
 }
 
+/* The library never leaves the caller's thread on another device: every entry point that
+ * selects c->device restores the previously current device before returning. */
+static int current_device(void) {
+    int d = -1;
+    return cudaGetDevice(&d) == cudaSuccess ? d : -1;
+}
+
+static void restore_device(int prev) {
+    if (prev >= 0)
+        cudaSetDevice(prev);
+}
+
 extern "C" axl_status axl_cuda_create(const axl_alloc *a, const axl_encoder_weights *w, int device,
                                       size_t max_tokens, axl_cuda **out) {
     *out = nullptr;
@@ -346,18 +358,20 @@ extern "C" axl_status axl_cuda_create(const axl_alloc *a, const axl_encoder_weig
     c->alloc = a;
     c->device = device;
     c->max_tokens = max_tokens;
+    int prev = current_device();
     axl_status st = init(c, w);
-    if (st) {
+    if (st)
         axl_cuda_free(c);
-        return st;
-    }
-    *out = c;
-    return AXL_OK;
+    else
+        *out = c;
+    restore_device(prev);
+    return st;
 }
 
 extern "C" void axl_cuda_free(axl_cuda *c) {
     if (!c)
         return;
+    int prev = current_device();
     if (c->stream) { /* only after a valid cudaSetDevice in init */
         cudaSetDevice(c->device);
         cudaStreamSynchronize(c->stream);
@@ -376,6 +390,7 @@ extern "C" void axl_cuda_free(axl_cuda *c) {
     if (c->stream)
         cudaStreamDestroy(c->stream);
     axl_free(c->alloc, c);
+    restore_device(prev);
 }
 
 extern "C" const char *axl_cuda_device_name(const axl_cuda *c) {
@@ -402,30 +417,14 @@ static void bias_act(axl_cuda *c, float *y, const float *b, size_t n, size_t out
     bias_act_kernel<<<(unsigned)blocks, 256, 0, c->stream>>>(y, b, total, (int)out, gelu);
 }
 
-extern "C" axl_status axl_cuda_forward(axl_cuda *c, const uint32_t *ids, const size_t *offsets,
-                                       size_t nseq, int cls_only, float *hidden) {
-    if (nseq < 1 || offsets[0] != 0)
-        return axl_fail(AXL_ERROR_INTERNAL, "forward: bad sequence offsets");
-    size_t n = offsets[nseq];
-    if (n < 1 || n > c->max_tokens)
-        return axl_fail(AXL_ERROR_REQUEST, "batch of %zu tokens exceeds the workspace (%zu)", n,
-                        c->max_tokens);
-    for (size_t q = 0; q < nseq; q++) {
-        if (offsets[q + 1] <= offsets[q] || offsets[q + 1] - offsets[q] > AXL_MAX_TOKENS)
-            return axl_fail(AXL_ERROR_REQUEST, "sequence %zu has an invalid length", q);
-        for (size_t r = offsets[q]; r < offsets[q + 1]; r++) {
-            c->h_pos[r] = (int)(r - offsets[q]);
-            c->h_kb[r] = (int)offsets[q];
-            c->h_ke[r] = (int)offsets[q + 1];
-        }
-    }
-    for (size_t i = 0; i < n; i++) {
-        if (ids[i] >= AXL_VOCAB)
-            return axl_fail(AXL_ERROR_REQUEST, "token id %u out of range", ids[i]);
-        c->h_ids[i] = ids[i];
-    }
+/* One launch-error check per kernel, so a failure is reported where it happened. */
+#define LAUNCHED(what) CU(cudaGetLastError(), what)
+
+/* Runs on c->device with validated offsets and staged rows (axl_cuda_forward). */
+static axl_status forward(axl_cuda *c, const size_t *offsets, size_t nseq, size_t n, int cls_only,
+                          float *hidden) {
     CU(cudaSetDevice(c->device), "set device");
-    (void)cudaGetLastError(); /* clear an earlier, unrelated error on this thread */
+    (void)cudaGetLastError(); /* see axl_cuda_forward in axl_cuda.h */
     cudaStream_t s = c->stream;
     CU(cudaMemcpyAsync(c->d_ids, c->h_ids, n * sizeof(uint32_t), cudaMemcpyHostToDevice, s),
        "upload ids");
@@ -438,6 +437,7 @@ extern "C" axl_status axl_cuda_forward(axl_cuda *c, const uint32_t *ids, const s
 
     embed_kernel<<<(unsigned)n, LN_THREADS, 0, s>>>(c->d_ids, c->d_pos, c->word, c->pos, c->type,
                                                     c->ln_w, c->ln_b, c->x);
+    LAUNCHED("embedding kernel");
     const dim3 att_grid((unsigned)((n + ATT_ROWS - 1) / ATT_ROWS), AXL_HEADS);
     axl_status st;
     for (int li = 0; li < AXL_LAYERS; li++) {
@@ -445,21 +445,25 @@ extern "C" axl_status axl_cuda_forward(axl_cuda *c, const uint32_t *ids, const s
         if ((st = gemm(c, c->x, n, L->wqkv, c->qkv, H, QKV)))
             return st;
         bias_act(c, c->qkv, L->bqkv, n, QKV, 0);
+        LAUNCHED("bias kernel");
         attention_kernel<<<att_grid, ATT_ROWS * 32, 0, s>>>(c->qkv, c->ctx, c->d_kb, c->d_ke,
                                                             (int)n);
+        LAUNCHED("attention kernel");
         if ((st = gemm(c, c->ctx, n, L->wo, c->tmp, H, H)))
             return st;
         residual_ln_kernel<<<(unsigned)n, LN_THREADS, 0, s>>>(c->tmp, L->bo, L->ln1_w, L->ln1_b,
                                                               c->x);
+        LAUNCHED("LayerNorm kernel");
         if ((st = gemm(c, c->x, n, L->wi, c->ffn, H, FFN)))
             return st;
         bias_act(c, c->ffn, L->bi, n, FFN, 1);
+        LAUNCHED("GELU kernel");
         if ((st = gemm(c, c->ffn, n, L->wo2, c->tmp, FFN, H)))
             return st;
         residual_ln_kernel<<<(unsigned)n, LN_THREADS, 0, s>>>(c->tmp, L->bo2, L->ln2_w, L->ln2_b,
                                                               c->x);
+        LAUNCHED("LayerNorm kernel");
     }
-    CU(cudaGetLastError(), "kernel launch");
     if (cls_only) {
         for (size_t q = 0; q < nseq; q++)
             CU(cudaMemcpyAsync(hidden + offsets[q] * H, c->x + offsets[q] * H, H * sizeof(float),
@@ -470,4 +474,37 @@ extern "C" axl_status axl_cuda_forward(axl_cuda *c, const uint32_t *ids, const s
            "download");
     CU(cudaStreamSynchronize(s), "forward");
     return AXL_OK;
+}
+
+extern "C" axl_status axl_cuda_forward(axl_cuda *c, const uint32_t *ids, const size_t *offsets,
+                                       size_t nseq, int cls_only, float *hidden) {
+    if (nseq < 1 || offsets[0] != 0)
+        return axl_fail(AXL_ERROR_INTERNAL, "forward: bad sequence offsets");
+    size_t n = offsets[nseq];
+    if (n < 1 || n > c->max_tokens)
+        return axl_fail(AXL_ERROR_REQUEST, "batch of %zu tokens exceeds the workspace (%zu)", n,
+                        c->max_tokens);
+    /* Validate every offset before writing any staging row. */
+    for (size_t q = 0; q < nseq; q++)
+        if (offsets[q + 1] <= offsets[q] || offsets[q + 1] > n ||
+            offsets[q + 1] - offsets[q] > AXL_MAX_TOKENS)
+            return axl_fail(AXL_ERROR_REQUEST, "sequence %zu has an invalid length", q);
+    for (size_t q = 0; q < nseq; q++) {
+        for (size_t r = offsets[q]; r < offsets[q + 1]; r++) {
+            c->h_pos[r] = (int)(r - offsets[q]);
+            c->h_kb[r] = (int)offsets[q];
+            c->h_ke[r] = (int)offsets[q + 1];
+        }
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (ids[i] >= AXL_VOCAB)
+            return axl_fail(AXL_ERROR_REQUEST, "token id %u out of range", ids[i]);
+        c->h_ids[i] = ids[i];
+    }
+    int prev = current_device();
+    axl_status st = forward(c, offsets, nseq, n, cls_only, hidden);
+    if (st && c->stream)
+        cudaStreamSynchronize(c->stream); /* no copy may still read the staging buffers */
+    restore_device(prev);
+    return st;
 }

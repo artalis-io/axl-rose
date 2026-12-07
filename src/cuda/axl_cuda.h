@@ -26,7 +26,11 @@ void axl_cuda_free(axl_cuda *c);
 /* Runs the encoder on packed sequences (as axl_encoder_forward_batch) and
  * copies final hidden states into hidden ([n, H] host rows). With cls_only,
  * only each sequence's first row (offsets[q]) is copied; other rows are
- * left untouched. */
+ * left untouched. Clears this thread's pending CUDA launch error first.
+ *
+ * Create, forward and free select c->device and restore the calling thread's
+ * previously current device before returning. One axl_cuda is used by one
+ * thread at a time (the session's rule). */
 axl_status axl_cuda_forward(axl_cuda *c, const uint32_t *ids, const size_t *offsets, size_t nseq,
                             int cls_only, float *hidden);
 

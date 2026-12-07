@@ -290,9 +290,12 @@ axl_status axl_encoder_forward_batch(const axl_encoder_weights *w, const axl_exe
     if (n < 1 || n > ws->max_tokens)
         return axl_fail(AXL_ERROR_REQUEST, "batch of %zu tokens exceeds the workspace (%zu)", n,
                         ws->max_tokens);
-    for (size_t q = 0; q < nseq; q++) {
-        if (offsets[q + 1] <= offsets[q] || offsets[q + 1] - offsets[q] > AXL_MAX_TOKENS)
+    /* Validate every offset before writing any row. */
+    for (size_t q = 0; q < nseq; q++)
+        if (offsets[q + 1] <= offsets[q] || offsets[q + 1] > n ||
+            offsets[q + 1] - offsets[q] > AXL_MAX_TOKENS)
             return axl_fail(AXL_ERROR_REQUEST, "sequence %zu has an invalid length", q);
+    for (size_t q = 0; q < nseq; q++) {
         for (size_t r = offsets[q]; r < offsets[q + 1]; r++) {
             ws->row_pos[r] = (uint32_t)(r - offsets[q]);
             ws->row_kb[r] = (uint32_t)offsets[q];

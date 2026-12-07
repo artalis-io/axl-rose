@@ -286,6 +286,76 @@ static void test_encode_oom(const axl_tokenizer *t) {
     CHECK(successes == 1);
 }
 
+/* ---- text size limit and transient memory ------------------------------------------- */
+
+static size_t peak_cur, peak_max;
+
+static void *p_alloc(void *ctx, size_t n) {
+    (void)ctx;
+    size_t *p = malloc(n + 16);
+    if (!p)
+        return NULL;
+    p[0] = n;
+    peak_cur += n;
+    if (peak_cur > peak_max)
+        peak_max = peak_cur;
+    return (char *)p + 16;
+}
+
+static void *p_realloc(void *ctx, void *q, size_t n) {
+    if (!q)
+        return p_alloc(ctx, n);
+    size_t *p = (size_t *)((char *)q - 16), old = p[0];
+    p = realloc(p, n + 16);
+    if (!p)
+        return NULL;
+    p[0] = n;
+    peak_cur = peak_cur - old + n;
+    if (peak_cur > peak_max)
+        peak_max = peak_cur;
+    return (char *)p + 16;
+}
+
+static void p_free(void *ctx, void *q) {
+    (void)ctx;
+    if (!q)
+        return;
+    size_t *p = (size_t *)((char *)q - 16);
+    peak_cur -= p[0];
+    free(p);
+}
+
+/* Texts over AXL_MAX_TEXT_BYTES are rejected before any work, and the
+ * worst NFKC expansion (U+FDFA, 3 bytes -> 13 normalized "words") stays
+ * under 450x the input in transient memory (it was ~535x before the first
+ * normalization buffer was released early). */
+static void test_text_limits(const axl_tokenizer *t) {
+    size_t over = (size_t)AXL_MAX_TEXT_BYTES + 1;
+    char *big = malloc(over);
+    CHECK(big != NULL);
+    if (!big)
+        return;
+    memset(big, 'a', over);
+    axl_token_list l;
+    CHECK(axl_tokenizer_encode(t, &A, big, over, true, 8192, &l) == AXL_ERROR_REQUEST &&
+          l.tokens == NULL);
+    CHECK(axl_tokenizer_encode_pair(t, &A, "q", 1, big, over, 512, &l) == AXL_ERROR_REQUEST &&
+          l.tokens == NULL);
+    size_t n = 0;
+    for (; n + 3 <= (1u << 20); n += 3)
+        memcpy(big + n, "\xef\xb7\xba", 3); /* U+FDFA */
+    axl_alloc pa = {NULL, p_alloc, p_realloc, p_free};
+    peak_cur = peak_max = 0;
+    axl_status st = axl_tokenizer_encode(t, &pa, big, n, true, 8192, &l);
+    CHECK(st == AXL_OK && l.count == 8192 && l.untruncated_count > 1000000);
+    if (st == AXL_OK)
+        axl_free(&pa, l.tokens);
+    CHECK(peak_max < 450 * n);
+    printf("text limits: %u-byte cap enforced; U+FDFA peak %.0fx input\n",
+           (unsigned)AXL_MAX_TEXT_BYTES, (double)peak_max / (double)n);
+    free(big);
+}
+
 /* ---- malformed tokenizer.json ------------------------------------------------------ */
 
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -584,6 +654,7 @@ static void test_tokenizer_json(const char *path, int model) {
     test_truncation(L.tok);
     test_literal(L.tok);
     test_encode_oom(L.tok);
+    test_text_limits(L.tok);
     perf_long(L.tok, model == 1 ? "bge-m3" : "bge-reranker-v2-m3");
     test_malformed(&L, model);
     test_build_oom(&L);

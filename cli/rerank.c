@@ -15,6 +15,7 @@
 #include <time.h>
 
 #include "axl.h"
+#include "cli_util.h"
 #include "internal.h"
 
 int main(int argc, char **argv) {
@@ -103,9 +104,11 @@ int main(int argc, char **argv) {
             fprintf(stderr, "pairs from line %zu: %s\n", count + 1, axl_last_error());
             return 1;
         }
-        for (size_t i = 0; i < k; i++)
-            fprintf(out, "{\"id\":\"%.*s\",\"score\":%.9g,\"truncated\":%u}\n",
-                    (int)ids[i]->u.string.length, ids[i]->u.string.data, (double)scores[i], tr[i]);
+        for (size_t i = 0; i < k; i++) {
+            fputs("{\"id\":", out);
+            json_escape(out, ids[i]->u.string.data, ids[i]->u.string.length);
+            fprintf(out, ",\"score\":%.9g,\"truncated\":%u}\n", (double)scores[i], tr[i]);
+        }
         axl_arena_free(&ar);
         count += k;
         clock_gettime(CLOCK_MONOTONIC, &t1);
@@ -115,9 +118,9 @@ int main(int argc, char **argv) {
     clock_gettime(CLOCK_MONOTONIC, &t1);
     fprintf(stderr, "done: %zu pairs in %.1f s\n", count,
             (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9);
-    fclose(out);
+    int bad = close_output(out, "output");
     axl_unmap(&in);
     axl_session_free(s);
     axl_model_free(m);
-    return 0;
+    return bad;
 }

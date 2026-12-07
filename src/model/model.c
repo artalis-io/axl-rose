@@ -317,7 +317,9 @@ axl_status axl_model_load(const char *dir, const axl_model_options *opt, axl_mod
             goto fail;
         }
     }
-    s = axl_safetensors_parse(&m->arena, &m->weights, &m->tensors);
+    /* The header tree is needed only to validate and bind: parse it into the
+     * temporary arena, so it does not live as long as the model. */
+    s = axl_safetensors_parse(&tmp, &m->weights, &m->tensors);
     if (s)
         goto fail;
     if (!axl_json_is_string(axl_json_get(m->tensors.metadata, "format"), FORMAT) ||
@@ -336,6 +338,7 @@ axl_status axl_model_load(const char *dir, const axl_model_options *opt, axl_mod
     s = axl_encoder_bind(&m->tensors, m->kind, &m->weights_bound);
     if (s)
         goto fail;
+    m->tensors = (axl_safetensors){0}; /* points into tmp, released below */
 
     axl_free(&m->alloc, path);
     axl_free(&m->alloc, buf);

@@ -4,8 +4,17 @@
  *
  * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
  *
- * Milestone M0 surface: model loading (validated safetensors + tokenizer) and
- * tokenization. Encoder entry points (axl_embed, axl_rerank) arrive in M1/M2.
+ * Contract:
+ * - Ownership: a model must outlive every session created from it, and a
+ *   session every result it returned (axl_embeddings_free and
+ *   axl_session_free use the model's allocator).
+ * - Threads: a model is immutable after load and may be shared. A session is
+ *   used by one thread at a time. Errors are per thread (axl_last_error).
+ * - Floating point: canonical results assume the C default environment on
+ *   every thread that runs library work, including caller-executor threads:
+ *   round-to-nearest, no flush-to-zero or denormals-are-zero. The library does
+ *   not change the environment; other modes change the bits.
+ * - Stack: the calling thread and every executor thread need 256 KiB.
  */
 #ifndef AXL_ROSE_H
 #define AXL_ROSE_H
@@ -169,7 +178,8 @@ typedef struct {
     axl_exec_mode mode;
     uint32_t threads;    /* AXL_EXEC_POOL: worker threads (1..256) */
     uint32_t max_tokens; /* longest sequence the session accepts (2..8192); 0 = 8192 */
-    /* AXL_EXEC_CALLER. Worker threads that run fn need at least 256 KiB of stack. */
+    /* AXL_EXEC_CALLER. Threads that run fn need at least 256 KiB of stack and the
+     * default floating-point environment (see the contract at the top). */
     void *executor_context;
     axl_parallel_for_fn parallel_for;
     /* CPU kernel tier: NULL selects the best canonical tier ("neon" on arm64,
@@ -177,7 +187,9 @@ typedef struct {
      * bit-identical to "scalar", the reference. "neon-fma" and "avx2-fma" are
      * opt-in, faster, and differ in the last bits (tolerance-qualified).
      * "cuda" or "cuda:N" runs the encoder on GPU N (builds with CUDA=1 only):
-     * tolerance-qualified, and results may depend on batch composition. */
+     * tolerance-qualified, and results may depend on batch composition. The
+     * calling thread's current CUDA device is restored after every call;
+     * a pending, unchecked CUDA launch error on that thread is cleared. */
     const char *kernels;
 } axl_session_options;
 
@@ -246,12 +258,14 @@ enum { AXL_TRUNCATE_PASSAGE = 0, AXL_TRUNCATE_LONGEST_FIRST = 1 };
 
 typedef struct {
     size_t struct_size;
-    uint32_t max_tokens;       /* per pair including the four specials (6..8192); 0 = 1024 */
-    uint32_t max_query_tokens; /* AXL_TRUNCATE_PASSAGE only; 0 = 256; at most max_tokens - 5 */
+    uint32_t max_tokens;       /* per pair including the four specials (6..session maximum);
+                                  0 = 1024, or the session maximum if smaller */
+    uint32_t max_query_tokens; /* AXL_TRUNCATE_PASSAGE only; at most max_tokens - 5;
+                                  0 = 256, or max_tokens - 5 if smaller */
     axl_truncation truncation;
 } axl_rerank_options;
 
-#define AXL_RERANK_OPTIONS_INIT {sizeof(axl_rerank_options), 1024u, 256u, AXL_TRUNCATE_PASSAGE}
+#define AXL_RERANK_OPTIONS_INIT {sizeof(axl_rerank_options), 0u, 0u, AXL_TRUNCATE_PASSAGE}
 
 /* Requires a bge-reranker-v2-m3 model. Writes n raw logits to scores (higher
  * is more relevant; apply a sigmoid for a 0..1 value). If truncated is not
@@ -272,6 +286,16 @@ AXL_API axl_status axl_model_load(const char *directory, const axl_model_options
                                   axl_model **out);
 AXL_API void axl_model_free(axl_model *model);
 AXL_API axl_status axl_model_get_info(const axl_model *model, axl_model_info *info);
+
+/* Largest accepted text, in bytes, for one tokenize, embed or rerank input
+ * (each query and passage separately). Longer texts fail with
+ * AXL_ERROR_REQUEST. Tokenization normalizes and segments the whole text
+ * before truncation, so its transient memory is proportional to the text:
+ * about 35-50x the input for ordinary text and up to about 430x for inputs
+ * that expand under NFKC (for example U+FDFA). Applications taking untrusted
+ * text should cut it to what they intend to embed; 8,192 tokens is roughly
+ * 30-100 KB. */
+#define AXL_MAX_TEXT_BYTES (16u << 20)
 
 /* Thread-safe for a shared model. *out is owned by the caller: axl_tokens_free. */
 AXL_API axl_status axl_tokenize(const axl_model *model, axl_string text,

@@ -16,21 +16,8 @@
 #include <time.h>
 
 #include "axl.h"
+#include "cli_util.h"
 #include "internal.h"
-
-static void json_escape(FILE *f, const char *s, size_t n) {
-    fputc('"', f);
-    for (size_t i = 0; i < n; i++) {
-        unsigned char c = (unsigned char)s[i];
-        if (c == '"' || c == '\\')
-            fprintf(f, "\\%c", c);
-        else if (c < 0x20)
-            fprintf(f, "\\u%04x", c);
-        else
-            fputc(c, f);
-    }
-    fputc('"', f);
-}
 
 int main(int argc, char **argv) {
     if (argc < 4) {
@@ -142,10 +129,10 @@ int main(int argc, char **argv) {
     double sec = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
     fprintf(stderr, "done: %zu texts, %zu tokens in %.1f s (%.0f tokens/s)\n", count, tokens, sec,
             (double)tokens / sec);
-    fclose(fd);
-    fclose(fs);
+    int bad = close_output(fd, "dense output");
+    bad |= close_output(fs, "sparse output");
     axl_unmap(&in);
     axl_session_free(s);
     axl_model_free(m);
-    return 0;
+    return bad;
 }

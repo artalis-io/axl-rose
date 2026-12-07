@@ -7,7 +7,7 @@
 
 #include "internal.h"
 
-#define MAX_HEADER (64u << 20)
+#define MAX_HEADER (4u << 20) /* real headers are ~40 KB; JSON costs ~20x in memory */
 
 static int dtype_of(const axl_json *v, axl_dtype *d, uint64_t *elem) {
     if (axl_json_is_string(v, "F32"))
@@ -24,7 +24,11 @@ static int dtype_of(const axl_json *v, axl_dtype *d, uint64_t *elem) {
 static int by_begin(const void *a, const void *b) {
     const axl_tensor *x = a, *y = b;
     const uint8_t *p = x->data, *q = y->data;
-    return (p > q) - (p < q);
+    if (p != q)
+        return (p > q) - (p < q);
+    /* Zero-size tensors share a begin with their successor: order them first,
+     * so the tiling check does not depend on the header's member order. */
+    return (x->size > y->size) - (x->size < y->size);
 }
 
 axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_safetensors *out) {

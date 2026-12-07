@@ -143,6 +143,25 @@ static void test_safetensors_synthetic(void) {
           AXL_OK);
     CHECK(st_case("{\"a\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,40]}}", 4) !=
           AXL_OK); /* OOB */
+    /* A zero-size tensor sharing its begin with the next tensor: accepted in
+     * either member order (the order once decided the tiling check). */
+    CHECK(st_case("{\"z\":{\"dtype\":\"F32\",\"shape\":[0],\"data_offsets\":[0,0]},"
+                  "\"b\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]}}",
+                  4) == AXL_OK);
+    CHECK(st_case("{\"b\":{\"dtype\":\"F32\",\"shape\":[1],\"data_offsets\":[0,4]},"
+                  "\"z\":{\"dtype\":\"F32\",\"shape\":[0],\"data_offsets\":[0,0]}}",
+                  4) == AXL_OK);
+    /* Headers over 4 MiB are rejected before parsing. */
+    size_t big = (4u << 20) + 8;
+    char *h = malloc(big + 3);
+    if (h) {
+        memset(h, ' ', big + 2);
+        h[0] = '{';
+        h[big + 1] = '}';
+        h[big + 2] = 0;
+        CHECK(st_case(h, 0) == AXL_ERROR_MODEL);
+        free(h);
+    }
 }
 
 static void test_artefact(const char *dir, const char *model, size_t tensors) {

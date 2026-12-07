@@ -586,11 +586,13 @@ axl_status axl_rerank(axl_session *s, axl_string query, const axl_string *passag
         if (opt->struct_size < sizeof o)
             return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_rerank_options.struct_size");
         o = *opt;
-        if (!o.max_tokens)
-            o.max_tokens = 1024;
-        if (!o.max_query_tokens)
-            o.max_query_tokens = 256;
     }
+    /* Defaults fit the session: 1024 or the session maximum if smaller, and a
+     * query budget of 256 or what the pair budget leaves. */
+    if (!o.max_tokens)
+        o.max_tokens = s->max_tokens < 1024 ? (uint32_t)s->max_tokens : 1024u;
+    if (!o.max_query_tokens && o.max_tokens >= 6)
+        o.max_query_tokens = o.max_tokens - 5 < 256 ? o.max_tokens - 5 : 256u;
     if (o.truncation != AXL_TRUNCATE_PASSAGE && o.truncation != AXL_TRUNCATE_LONGEST_FIRST)
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_rerank_options.truncation is unknown");
     if (o.max_tokens < 6 || o.max_tokens > s->max_tokens)

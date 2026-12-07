@@ -37,7 +37,6 @@
 #define VOCAB_SIZE 250002u
 #define MASK_ID 250001u
 #define UNK_PENALTY 10.0
-#define MAX_TEXT_BYTES (1u << 28) /* 256 MiB per text */
 
 struct axl_tokenizer {
     /* Precompiled charsmap: darts-clone double array + NUL-separated strings. */
@@ -723,13 +722,18 @@ typedef struct {
     uint32_t *oe; /* origin end per byte */
     size_t n, cap;
     bool oom;
+    bool too_long; /* would exceed NB_MAX (the lattice's int32 positions) */
 } nbuf;
+
+#define NB_MAX ((size_t)INT32_MAX - 1)
 
 static bool nb_reserve(nbuf *x, size_t extra) {
     if (x->oom)
         return false;
     if (extra <= x->cap - x->n)
         return true;
+    if (extra > NB_MAX - x->n) /* stop growing at the limit, before allocating for it */
+        return x->too_long = x->oom = true, false;
     size_t need = x->n + extra, cap = x->cap ? x->cap : 64;
     while (cap < need) {
         if (cap > SIZE_MAX / 2 / sizeof(uint32_t))
@@ -969,24 +973,27 @@ static axl_status encode_content(const axl_tokenizer *t, const axl_alloc *alloc,
     out->alloc = alloc;
     if (length && !text)
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "tokenize: NULL text");
-    if (length > MAX_TEXT_BYTES)
+    if (length > AXL_MAX_TEXT_BYTES)
         return axl_fail(AXL_ERROR_REQUEST, "tokenize: text too long");
     const uint8_t *s = (const uint8_t *)text;
     if (!utf8_valid(s, length))
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "tokenize: text is not valid UTF-8");
-    nbuf a = {alloc, NULL, NULL, NULL, 0, 0, false}, b = a;
+    nbuf a = {alloc, NULL, NULL, NULL, 0, 0, false, false}, b = a;
     lattice L = {NULL, NULL, NULL};
     axl_status st = AXL_OK;
     normalize_precompiled(t, s, length, &a);
     if (t->strip_right)
         strip_right(&a);
     metaspace(&a, &b);
-    if (a.oom || b.oom)
-        goto oom;
-    if (b.n >= INT32_MAX) {
+    bool too_long = a.too_long || b.too_long, oom = a.oom || b.oom;
+    nb_free(&a); /* consumed: release before the lattice is allocated */
+    a = (nbuf){alloc, NULL, NULL, NULL, 0, 0, false, false};
+    if (too_long || b.n >= INT32_MAX) {
         st = axl_fail(AXL_ERROR_REQUEST, "tokenize: normalized text too long");
         goto done;
     }
+    if (oom)
+        goto oom;
     if (b.n) {
         L.score = axl_malloc(alloc, (b.n + 1) * sizeof *L.score);
         L.start = axl_malloc(alloc, (b.n + 1) * sizeof *L.start);

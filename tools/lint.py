@@ -11,8 +11,8 @@ Checks, on C/CUDA code with comments and string literals removed:
 - canonical numerics: no fma/fmaf calls outside the opt-in FMA tiers;
 - include/axl.h: self-contained, no private headers;
 - examples/: public header and the C library only;
-- cli/: public header plus src/core utilities (internal.h); no engine or model
-  internals;
+- cli/: public header, cli_util.h and src/core utilities (internal.h); no
+  engine or model internals;
 - generated files carry their GENERATED banner.
 Exit status 1 with one line per violation.
 """
@@ -69,7 +69,7 @@ def main():
             errors.append(f"include/axl.h: public header includes {m.group(1)}")
 
     std = re.compile(r"[a-z0-9_]+\.h$")
-    for d, allowed in (("examples", {"axl.h"}), ("cli", {"axl.h", "internal.h"})):
+    for d, allowed in (("examples", {"axl.h"}), ("cli", {"axl.h", "internal.h", "cli_util.h"})):
         for p in sorted((root / d).glob("*.c")):
             for m in re.finditer(r'#\s*include\s*([<"])([^>"]+)[>"]', p.read_text()):
                 name = m.group(2)

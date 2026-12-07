@@ -17,6 +17,8 @@
 #include <string.h>
 #include <time.h>
 
+#include <cuda_runtime_api.h>
+
 #include "axl.h"
 
 static int failures;
@@ -300,6 +302,44 @@ static void test_rerank(const char *artefacts, const char *device) {
     axl_model_free(m);
 }
 
+/* The library restores the calling thread's current device (needs two GPUs). */
+static void test_device_restore(const char *artefacts) {
+    int count = 0;
+    if (cudaGetDeviceCount(&count) != cudaSuccess || count < 2) {
+        printf("device restore: skipped (%d device(s); needs 2)\n", count);
+        return;
+    }
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%s/bge-m3", artefacts);
+    axl_model_options mo = AXL_MODEL_OPTIONS_INIT;
+    mo.flags = AXL_LOAD_SKIP_WEIGHT_HASH;
+    axl_model *m = NULL;
+    CHECK(axl_model_load(dir, &mo, &m) == AXL_OK, "load");
+    if (!m)
+        return;
+    int cur = -1;
+    CHECK(cudaSetDevice(1) == cudaSuccess, "select device 1");
+    axl_session_options so = AXL_SESSION_OPTIONS_INIT;
+    so.kernels = "cuda:0";
+    axl_session *s = NULL;
+    CHECK(axl_session_create(m, &so, &s) == AXL_OK, "cuda:0 session");
+    CHECK(cudaGetDevice(&cur) == cudaSuccess && cur == 1, "create left device %d current", cur);
+    axl_string t = {EN, strlen(EN)};
+    axl_embedding *e = NULL;
+    CHECK(s && axl_embed(s, &t, 1, NULL, &e) == AXL_OK, "embed");
+    CHECK(cudaGetDevice(&cur) == cudaSuccess && cur == 1, "embed left device %d current", cur);
+    if (e)
+        axl_embeddings_free(s, e, 1);
+    axl_session_free(s);
+    CHECK(cudaGetDevice(&cur) == cudaSuccess && cur == 1, "free left device %d current", cur);
+    so.kernels = "cuda:99";
+    CHECK(axl_session_create(m, &so, &s) != AXL_OK, "cuda:99 rejected");
+    CHECK(cudaGetDevice(&cur) == cudaSuccess && cur == 1, "failed create left device %d current",
+          cur);
+    axl_model_free(m);
+    printf("device restore: ok\n");
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: test_cuda ARTEFACTS_DIR [DEVICE]\n");
@@ -310,6 +350,7 @@ int main(int argc, char **argv) {
         snprintf(device, sizeof device, "cuda:%s", argv[2]);
     test_embed(argv[1], device);
     test_rerank(argv[1], device);
+    test_device_restore(argv[1]);
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

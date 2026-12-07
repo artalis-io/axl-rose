@@ -206,6 +206,29 @@ int main(int argc, char **argv) {
         axl_embedding *e = (axl_embedding *)1;
         CHECK(axl_embed(pool, &q, 1, NULL, &e) == AXL_ERROR_INVALID_ARGUMENT && !e,
               "embed on reranker rejected");
+        /* Defaults fit a small session: 64 tokens, query budget 59. */
+        axl_session_options small_opts = AXL_SESSION_OPTIONS_INIT;
+        small_opts.max_tokens = 64;
+        axl_session *small = NULL;
+        CHECK(axl_session_create(m, &small_opts, &small) == AXL_OK, "64-token session");
+        if (small) {
+            axl_string lq = {"Mikor kell a felmondási időt számolni?", 0},
+                       lp = {"A felmondási idő a felmondás közlését követő napon kezdődik, "
+                             "és legalább harminc nap.",
+                             0};
+            lq.length = strlen(lq.data);
+            lp.length = strlen(lp.data);
+            float d = 0, x = 1;
+            uint32_t td = 9, tx = 9;
+            CHECK(axl_rerank(small, lq, &lp, 1, NULL, &d, &td) == AXL_OK,
+                  "NULL options on a 64-token session");
+            ro = (axl_rerank_options)AXL_RERANK_OPTIONS_INIT;
+            ro.max_tokens = 64;
+            ro.max_query_tokens = 59;
+            CHECK(axl_rerank(small, lq, &lp, 1, &ro, &x, &tx) == AXL_OK && d == x && td == tx,
+                  "defaults equal max_tokens 64, max_query_tokens 59");
+            axl_session_free(small);
+        }
     }
     printf("worst |d| vs FP32 reference %.2e, vs float64 %.2e\n", worst32, worst64);
     free(ids);

@@ -18,7 +18,7 @@ CUDA_ROOT ?= /usr/local/cuda
 CUDA_ARCH ?= 121
 NVCC = $(CUDA_ROOT)/bin/nvcc
 CUDAFLAGS = -O3 -std=c++17 -gencode arch=compute_$(CUDA_ARCH),code=sm_$(CUDA_ARCH) -Xcompiler -Wall,-Wextra
-CPPFLAGS += -DAXL_HAVE_CUDA -Isrc/cuda
+CPPFLAGS += -DAXL_HAVE_CUDA -Isrc/cuda -I$(CUDA_ROOT)/include
 LIB_OBJ += $(BUILD)/cuda_encoder.o
 HEADERS += $(AXL_CUDA_HEADERS)
 LDLIBS += -L$(CUDA_ROOT)/lib64 -lcublas -lcudart -lstdc++
@@ -35,10 +35,10 @@ $(BUILD)/libaxl.a: $(LIB_OBJ)
 	ar rcs $@ $^
 
 # Command-line client and public-API example
-$(BUILD)/axl-embed: cli/embed.c $(BUILD)/libaxl.a
+$(BUILD)/axl-embed: cli/embed.c cli/cli_util.h $(BUILD)/libaxl.a
 	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
 
-$(BUILD)/axl-rerank: cli/rerank.c $(BUILD)/libaxl.a
+$(BUILD)/axl-rerank: cli/rerank.c cli/cli_util.h $(BUILD)/libaxl.a
 	$(CC) $(CPPFLAGS) $(WARN) $(CFLAGS) $< $(BUILD)/libaxl.a $(LDLIBS) -o $@
 
 $(BUILD)/example_%: examples/%.c $(BUILD)/libaxl.a
