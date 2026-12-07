@@ -51,8 +51,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - run: sudo apt-get update && sudo apt-get install -y clang-format-18
-      - run: make lint
+      - run: pipx install clang-format==18.1.8
+      - run: make lint CLANG_FORMAT=clang-format
 
   windows-cross:
     # MinGW-w64 build of the library and examples; compile and link only.
