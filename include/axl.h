@@ -10,10 +10,11 @@
  *   axl_session_free use the model's allocator).
  * - Threads: a model is immutable after load and may be shared. A session is
  *   used by one thread at a time. Errors are per thread (axl_last_error).
- * - Floating point: canonical results assume the C default environment on
- *   every thread that runs library work, including caller-executor threads:
- *   round-to-nearest, no flush-to-zero or denormals-are-zero. The library does
- *   not change the environment; other modes change the bits.
+ * - Floating point: results do not depend on the caller's floating-point
+ *   environment. Library work runs in the C default one (round-to-nearest, no
+ *   flush-to-zero or denormals-are-zero), on the calling thread, pool workers
+ *   and caller-executor tasks alike, and each thread's own environment is
+ *   restored before control returns to the caller.
  * - Stack: the calling thread and every executor thread need 256 KiB.
  */
 #ifndef AXL_ROSE_H
@@ -180,8 +181,9 @@ typedef struct {
     axl_exec_mode mode;
     uint32_t threads;    /* AXL_EXEC_POOL: worker threads (1..256) */
     uint32_t max_tokens; /* longest sequence the session accepts (2..8192); 0 = 8192 */
-    /* AXL_EXEC_CALLER. Threads that run fn need at least 256 KiB of stack and the
-     * default floating-point environment (see the contract at the top). */
+    /* AXL_EXEC_CALLER. Threads that run fn need at least 256 KiB of stack. Each
+     * task sets the default floating-point environment and restores the
+     * thread's own afterwards. */
     void *executor_context;
     axl_parallel_for_fn parallel_for;
     /* CPU kernel tier: NULL selects the best canonical tier ("neon" on arm64,
@@ -291,12 +293,11 @@ AXL_API axl_status axl_model_get_info(const axl_model *model, axl_model_info *in
 
 /* Largest accepted text, in bytes, for one tokenize, embed or rerank input
  * (each query and passage separately). Longer texts fail with
- * AXL_ERROR_REQUEST. Tokenization normalizes and segments the whole text
- * before truncation, so its transient memory is proportional to the text:
- * about 35-50x the input for ordinary text and up to about 430x for inputs
- * that expand under NFKC (for example U+FDFA). Applications taking untrusted
- * text should cut it to what they intend to embed; 8,192 tokens is roughly
- * 30-100 KB. */
+ * AXL_ERROR_REQUEST. Tokenization streams over the text: its memory does not
+ * grow with the text (a few MiB at most, for adversarial input).
+ * axl_embed and axl_rerank stop reading once the token budget is full;
+ * axl_tokenize reads to the end to report untruncated_count, so its time is
+ * proportional to the text. */
 #define AXL_MAX_TEXT_BYTES (16u << 20)
 
 /* Thread-safe for a shared model. *out is owned by the caller: axl_tokens_free. */

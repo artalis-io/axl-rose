@@ -9,7 +9,7 @@ evidence. Numerics and qualification evidence already meet that standard.
 | # | Item | State |
 | --- | --- | --- |
 | E1 | CI and lint | **Done** |
-| E2 | Dated C and axis audits, with fixes | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)) |
+| E2 | Dated C and axis audits, with fixes and follow-ups | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)); multi-GPU test pending |
 | E3 | Release engineering | **Done** ([release.md](release.md)) |
 | E4 | Formal verification (TLA+, Lean, CRust) | Planned |
 | E5 | Windows | Started (cross-build in CI) |
@@ -45,15 +45,15 @@ on every push.
 
 Both audits ran on 2026-12-07 and their findings are fixed with regressions
 (see [docs/audits](audits/README.md)). Repeat after each major change, as
-Inkleberry does. Open items they raised:
-- Tokenizer: stop at `max_tokens` instead of normalizing and segmenting the
-  whole text first. That removes the remaining memory proportional to input
-  size (up to ~430x). It touches the exact-tokenizer gate, so rerun the M0
-  references.
-- Floating-point environment: keep it a documented requirement, or set
-  round-to-nearest without FTZ/DAZ around library tasks.
-- Run `test_device_restore` (`check-cuda`) on a multi-GPU host.
-- Test the caller executor on the rerank path.
+Inkleberry does. Follow-ups they raised:
+- **Done:** streaming tokenizer. Memory no longer grows with the text, and
+  `axl_embed` and `axl_rerank` stop once the token budget is full. The M0 gate
+  is unchanged ([receipt](validation/e2-tokenizer-stream-2026-12-07.md)).
+- **Done:** floating-point environment. Library work runs in the default
+  environment whatever the caller's, and the caller's is restored. This was
+  a documented requirement before.
+- **Done:** caller executor on the rerank path, tested in `test_rerank`.
+- **Open:** run `test_device_restore` (`check-cuda`) on a multi-GPU host.
 
 ## E3. Release engineering
 

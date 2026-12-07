@@ -51,7 +51,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     static const uint32_t limits[] = {0, 2, 3, 16};
     for (size_t k = 0; k < 4; k++) {
         axl_token_list tl = {0};
-        if (axl_tokenizer_encode(T, &A, (const char *)data, size, true, limits[k], &tl) != AXL_OK)
+        if (axl_tokenizer_encode(T, &A, (const char *)data, size, true, limits[k], true, &tl) !=
+            AXL_OK)
             continue;
         for (size_t i = 0; i < tl.count; i++)
             if (tl.tokens[i].id >= axl_tokenizer_vocab_size(T) ||
@@ -59,6 +60,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                 abort();
         if (limits[k] && tl.count > limits[k])
             abort();
+        /* Stopping one token past the budget must not change the result. */
+        axl_token_list early = {0};
+        if (axl_tokenizer_encode(T, &A, (const char *)data, size, true, limits[k], false, &early) !=
+                AXL_OK ||
+            early.count != tl.count || early.truncated != tl.truncated ||
+            early.untruncated_count > tl.untruncated_count ||
+            memcmp(early.tokens, tl.tokens, tl.count * sizeof *tl.tokens))
+            abort();
+        axl_free(&A, early.tokens);
         axl_free(&A, tl.tokens);
     }
     return 0;

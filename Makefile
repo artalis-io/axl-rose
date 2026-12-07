@@ -83,6 +83,21 @@ $(BUILD)/example_%: examples/%.c $(BUILD)/libaxl.a
 $(BUILD)/test_%: test/test_%.c $(BUILD)/libaxl.a
 	$(PROGRAM) $(FPFLAGS) $< $(LINK) -o $@
 
+# Streaming tokenizer test: tokenizer.c rebuilt without settling or checkpoints
+# (the reference) and with tiny limits; see test/test_tokenizer_stream.c.
+tokenizer_variant = $(CC) $(CPPFLAGS) $(WARN) $(FPFLAGS) $(LIB_CFLAGS) $(HARDEN_CFLAGS) $(CFLAGS) \
+    -Daxl_tokenizer_build=$(1)_tokenizer_build -Daxl_tokenizer_vocab_size=$(1)_tokenizer_vocab_size \
+    -Daxl_tokenizer_encode=$(1)_tokenizer_encode -Daxl_tokenizer_encode_pair=$(1)_tokenizer_encode_pair \
+    -c src/model/tokenizer.c -o $@
+$(BUILD)/tokenizer_ref.o: src/model/tokenizer.c $(HEADERS) | $(BUILD)
+	$(call tokenizer_variant,ref) -DAXL_TOKENIZER_SETTLE='((size_t)-1 / 4)' \
+	    -DAXL_TOKENIZER_WORD_LIMIT='((size_t)-1 / 4)'
+$(BUILD)/tokenizer_small.o: src/model/tokenizer.c $(HEADERS) | $(BUILD)
+	$(call tokenizer_variant,small) -DAXL_TOKENIZER_SETTLE=16 -DAXL_TOKENIZER_WORD_LIMIT=512 \
+	    -DAXL_TOKENIZER_SEGMENT=100
+$(BUILD)/test_tokenizer_stream: test/test_tokenizer_stream.c $(BUILD)/tokenizer_ref.o $(BUILD)/tokenizer_small.o $(BUILD)/libaxl.a
+	$(PROGRAM) $(FPFLAGS) $< $(BUILD)/tokenizer_ref.o $(BUILD)/tokenizer_small.o $(LINK) -o $@
+
 # Fuzz targets: standalone drivers by default; FUZZ=libfuzzer builds libFuzzer entry points.
 ifeq ($(FUZZ),libfuzzer)
 FUZZ_FLAGS = -DAXL_LIBFUZZER -fsanitize=fuzzer,address,undefined
@@ -100,6 +115,7 @@ check: $(addprefix $(BUILD)/,$(AXL_TESTS) $(AXL_FUZZ))
 	$(BUILD)/test_foundation $(AXL_ARTEFACTS)
 	$(BUILD)/test_grapheme test/data/GraphemeBreakTest.txt
 	$(BUILD)/test_tokenizer $(AXL_ARTEFACTS)
+	$(BUILD)/test_tokenizer_stream $(AXL_ARTEFACTS)
 	$(BUILD)/fuzz_json fuzz/corpus/json
 	$(BUILD)/fuzz_safetensors fuzz/corpus/safetensors
 	@if [ -n "$(AXL_ARTEFACTS)" ]; then $(BUILD)/fuzz_tokenizer $(AXL_ARTEFACTS)/bge-m3/tokenizer.json; fi

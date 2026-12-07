@@ -5,6 +5,7 @@
 #ifndef AXL_INTERNAL_H
 #define AXL_INTERNAL_H
 
+#include <fenv.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -62,6 +63,19 @@ typedef struct {
 void axl_arena_init(axl_arena *arena, const axl_alloc *alloc, size_t chunk_size);
 void *axl_arena_alloc(axl_arena *arena, size_t size, size_t align); /* NULL on OOM */
 void axl_arena_free(axl_arena *arena);
+
+/* ---- floating-point environment (foundation.c) --------------------------
+ * Library numerics (tokenizer scores, encoder, heads) run in the C default
+ * environment: round-to-nearest, no flush-to-zero or denormals-are-zero,
+ * whatever the calling thread's. Canonical bits depend on it. Entry points
+ * save the caller's environment and restore it before returning; pool
+ * workers start in the default one; caller-executor tasks are wrapped. */
+typedef struct {
+    fenv_t saved;
+} axl_fpenv;
+
+void axl_fpenv_enter(axl_fpenv *e);
+void axl_fpenv_leave(const axl_fpenv *e);
 
 /* ---- files (foundation.c) ------------------------------------------------ */
 
@@ -177,13 +191,18 @@ typedef struct {
 
 /* Single sequence. max_tokens (0 = unlimited) includes specials when
  * add_special; with specials it must be 0 or >= 2. Text must be valid UTF-8
- * (AXL_ERROR_INVALID_ARGUMENT otherwise). Offsets are byte spans of `text`. */
+ * (AXL_ERROR_INVALID_ARGUMENT otherwise). Offsets are byte spans of `text`.
+ * Memory does not grow with the text's length. Without count_all, encoding
+ * stops one token past max_tokens: `truncated` is exact and
+ * untruncated_count is then only a lower bound. With count_all the whole
+ * text is segmented and untruncated_count is exact. */
 axl_status axl_tokenizer_encode(const axl_tokenizer *t, const axl_alloc *alloc, const char *text,
                                 size_t length, bool add_special, uint32_t max_tokens,
-                                axl_token_list *out);
+                                bool count_all, axl_token_list *out);
 
 /* Pair <s> A </s></s> B </s>. max_tokens (0 = unlimited) includes the four
- * specials; over the limit, contents are cut with HF's longest_first rule. */
+ * specials; over the limit, contents are cut with HF's longest_first rule.
+ * Both texts are segmented to the end (the rule compares full lengths). */
 axl_status axl_tokenizer_encode_pair(const axl_tokenizer *t, const axl_alloc *alloc, const char *a,
                                      size_t a_length, const char *b, size_t b_length,
                                      uint32_t max_tokens, axl_token_list *out);

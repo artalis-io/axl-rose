@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "axl.h"
+#include "test_exec.h"
 #include "internal.h"
 
 static int failures;
@@ -38,39 +39,6 @@ static const char *HU =
 static const char *MIX =
     "Привет мир! Γειά σου κόσμε. مرحبا بالعالم. שלום עולם. नमस्ते दुनिया। こんにちは世界。"
     " 안녕하세요 세계. 你好，世界。 🇭🇺👩‍👩‍👧 ﬁnance ™ ①";
-
-/* caller executor: static split over fresh pthreads */
-typedef struct {
-    axl_task_fn fn;
-    void *arg;
-    size_t b, e;
-} slice;
-
-static void *slice_main(void *p) {
-    slice *s = p;
-    if (s->b < s->e)
-        s->fn(s->arg, s->b, s->e);
-    return NULL;
-}
-
-static int caller_calls;
-
-static void caller_for(void *context, size_t n, axl_task_fn fn, void *arg) {
-    size_t t = (size_t)(uintptr_t)context;
-    caller_calls++;
-    pthread_t th[16];
-    slice sl[16];
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, 1u << 20);
-    for (size_t i = 0; i < t; i++) {
-        sl[i] = (slice){fn, arg, n * i / t, n * (i + 1) / t};
-        pthread_create(&th[i], &attr, slice_main, &sl[i]);
-    }
-    for (size_t i = 0; i < t; i++)
-        pthread_join(th[i], NULL);
-    pthread_attr_destroy(&attr);
-}
 
 static axl_embedding *embed(axl_session *s, const char *text) {
     axl_string str = {text, strlen(text)};
@@ -225,6 +193,35 @@ int main(int argc, char **argv) {
         axl_embeddings_free(caller, c, 1);
     }
     CHECK(caller_calls > 0, "caller executor was never used");
+
+    /* Results do not depend on the caller's floating-point environment:
+     * rounding upward with flush-to-zero on the calling thread (and so on the
+     * caller executor's threads) gives the same bits, and the environment is
+     * restored. Pool workers start in the default environment. */
+    perturb_fpenv(); /* workers created now inherit the environment */
+    axl_session *pooled2 = NULL;
+    axl_session_options po = AXL_SESSION_OPTIONS_INIT;
+    po.mode = AXL_EXEC_POOL;
+    po.threads = 4;
+    CHECK(axl_session_create(m, &po, &pooled2) == AXL_OK, "pool session (perturbed creator)");
+    reset_fpenv();
+    for (size_t i = 0; i < 3 && pooled2; i++) {
+        axl_embedding *ref = embed(serial, cases[i].text);
+        perturb_fpenv();
+        axl_embedding *a = embed(serial, cases[i].text), *b = embed(pooled2, cases[i].text),
+                      *c = embed(caller, cases[i].text);
+        CHECK(fpenv_perturbed() && test_worker_restored,
+              "%s: caller's floating-point environment not restored", cases[i].name);
+        reset_fpenv();
+        if (ref && a && b && c)
+            CHECK(same(ref, a) && same(ref, b) && same(ref, c),
+                  "%s: results depend on the caller's floating-point environment", cases[i].name);
+        axl_embeddings_free(serial, ref, 1);
+        axl_embeddings_free(serial, a, 1);
+        axl_embeddings_free(pooled2, b, 1);
+        axl_embeddings_free(caller, c, 1);
+    }
+    axl_session_free(pooled2);
 
     /* packed batch == one text at a time, bit for bit (including a forced small budget) */
     {

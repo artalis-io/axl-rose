@@ -90,7 +90,10 @@ Changes to kernels, the encoder, heads, tokenizer or CUDA also need
 model-backed checks: `make check` with artefacts and goldens, `make check-long`
 for long-sequence changes, and `make CUDA=1 check-cuda` on a GPU for CUDA
 changes. Formatting-only or refactoring changes must leave `axl-embed` and
-`axl-rerank` outputs byte-identical; compare with `cmp`.
+`axl-rerank` outputs byte-identical; compare with `cmp`. Tokenizer changes
+also rerun the M0 gate against the Hugging Face references
+(`tools/tokenizer_gate.sh`). `test_tokenizer_stream` keeps the streaming,
+settling and checkpoint paths equal to a whole-word reference build.
 
 Tests exercise behaviour and failure boundaries: allocation faults, malformed
 inputs, ownership, executors, truncation and packed batching. Add a focused

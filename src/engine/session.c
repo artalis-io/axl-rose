@@ -68,6 +68,7 @@ static void pool_work(pool *p) {
 static void *pool_main(void *arg) {
     pool *p = arg;
     unsigned long seen = 0;
+    fesetenv(FE_DFL_ENV); /* library-owned thread: canonical numerics */
     pthread_mutex_lock(&p->mu);
     for (;;) {
         while (!p->stop && p->generation == seen)
@@ -179,6 +180,9 @@ struct axl_session {
     const axl_model *model;
     const axl_alloc *alloc;
     axl_exec exec;
+    /* AXL_EXEC_CALLER: the caller's executor, reached through caller_for. */
+    void *caller_context;
+    axl_parallel_for_fn caller_parallel_for;
     pool *pool;
     axl_workspace ws;
     size_t max_tokens;
@@ -189,6 +193,27 @@ struct axl_session {
     float *hidden;  /* max_tokens * H host rows downloaded from the GPU */
 #endif
 };
+
+/* Caller-executor tasks run on threads the library does not own: each one
+ * runs in the default floating-point environment and restores the thread's. */
+typedef struct {
+    axl_task_fn fn;
+    void *arg;
+} guarded_task;
+
+static void run_guarded(void *arg, size_t begin, size_t end) {
+    const guarded_task *g = arg;
+    axl_fpenv env;
+    axl_fpenv_enter(&env);
+    g->fn(g->arg, begin, end);
+    axl_fpenv_leave(&env);
+}
+
+static void caller_for(void *context, size_t n, axl_task_fn fn, void *arg) {
+    const axl_session *s = context;
+    guarded_task g = {fn, arg};
+    s->caller_parallel_for(s->caller_context, n, run_guarded, &g);
+}
 
 const char *axl_session_kernels(const axl_session *s) {
     return s ? s->kernels : NULL;
@@ -262,7 +287,9 @@ axl_status axl_session_create(const axl_model *model, const axl_session_options 
                           "axl_session_options.parallel_for is required");
             break;
         }
-        s->exec = (axl_exec){o.executor_context, o.parallel_for, 1, NULL};
+        s->caller_context = o.executor_context;
+        s->caller_parallel_for = o.parallel_for;
+        s->exec = (axl_exec){s, caller_for, 1, NULL};
         break;
     default:
         st = axl_fail(AXL_ERROR_INVALID_ARGUMENT, "unknown execution mode %u", (unsigned)o.mode);
@@ -425,7 +452,7 @@ static axl_status embed_all(axl_session *s, const axl_string *texts, size_t n, u
     }
     for (size_t i = 0; i < n && !st; i++)
         st = axl_tokenizer_encode(tok, s->alloc, texts[i].data, texts[i].length, true, max_tokens,
-                                  &tl[i]);
+                                  false, &tl[i]);
     for (size_t i = 0; i < n && !st;) {
         size_t first = i, rows = 0, nseq = 0;
         offsets[0] = 0;
@@ -482,7 +509,10 @@ axl_status axl_embed(axl_session *s, const axl_string *texts, size_t n,
     axl_embedding *e = axl_calloc(s->alloc, n ? n : 1, sizeof *e);
     if (!e)
         return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_embed: out of memory");
+    axl_fpenv env;
+    axl_fpenv_enter(&env);
     axl_status st = n ? embed_all(s, texts, n, o.outputs, max, e) : AXL_OK;
+    axl_fpenv_leave(&env);
     if (st) {
         axl_embeddings_free(s, e, n);
         return st;
@@ -494,7 +524,8 @@ axl_status axl_embed(axl_session *s, const axl_string *texts, size_t n,
 /* ---- reranking ------------------------------------------------------------------------ */
 
 /* Token ids of one pair under the chosen policy. query: raw text (longest-first
- * re-encodes the pair); q: the query's tokens without specials (passage policy). */
+ * re-encodes the pair); q: the query's tokens without specials, cut to max_query_tokens
+ * (passage policy). */
 static axl_status pair_ids(axl_session *s, axl_string query, const axl_token_list *q,
                            axl_string passage, const axl_rerank_options *o, uint32_t **ids_out,
                            size_t *n_out, uint32_t *trunc_out) {
@@ -515,12 +546,15 @@ static axl_status pair_ids(axl_session *s, axl_string query, const axl_token_lis
         for (size_t i = 0; i < n; i++)
             ids[i] = tl.tokens[i].id;
     } else {
-        st = axl_tokenizer_encode(tok, s->alloc, passage.data, passage.length, false, 0, &tl);
+        /* The query was tokenized to at most max_query_tokens; the passage
+         * takes the rest, and tokenization stops once it is full. */
+        size_t qn = q->count, room = o->max_tokens - 4 - qn;
+        st = axl_tokenizer_encode(tok, s->alloc, passage.data, passage.length, false,
+                                  (uint32_t)room, false, &tl);
         if (st)
             return st;
-        size_t qn = q->count < o->max_query_tokens ? q->count : o->max_query_tokens;
-        size_t room = o->max_tokens - 4 - qn, pn = tl.count < room ? tl.count : room;
-        *trunc_out = qn < q->count || pn < tl.count;
+        size_t pn = tl.count;
+        *trunc_out = q->truncated || tl.truncated;
         n = qn + pn + 4;
         if (!(ids = axl_calloc(s->alloc, n, sizeof *ids)))
             goto oom;
@@ -634,14 +668,14 @@ axl_status axl_rerank(axl_session *s, axl_string query, const axl_string *passag
     /* The passage policy tokenizes the query once; longest-first re-encodes each pair. */
     axl_token_list q = {0};
     axl_status st = AXL_OK;
-    if (o.truncation == AXL_TRUNCATE_PASSAGE) {
+    axl_fpenv env;
+    axl_fpenv_enter(&env);
+    if (o.truncation == AXL_TRUNCATE_PASSAGE)
         st = axl_tokenizer_encode(axl_model_tokenizer(s->model), s->alloc, query.data, query.length,
-                                  false, 0, &q);
-        if (st)
-            return st;
-    }
-    if (n)
+                                  false, o.max_query_tokens, false, &q);
+    if (n && !st)
         st = rerank_all(s, query, &q, passages, n, &o, scores, truncated);
+    axl_fpenv_leave(&env);
     axl_free(s->alloc, q.tokens);
     if (st)
         for (size_t i = 0; i < n; i++) {

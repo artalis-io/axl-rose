@@ -296,8 +296,11 @@ axl_status axl_tokenize(const axl_model *m, axl_string text, const axl_tokenize_
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_tokenize: max_tokens %u exceeds %u", max,
                         AXL_MAX_TOKENS);
     axl_token_list list;
+    axl_fpenv env; /* Viterbi compares double scores */
+    axl_fpenv_enter(&env);
     axl_status s = axl_tokenizer_encode(m->tokenizer, &m->alloc, text.data, text.length,
-                                        o.add_special != 0, max, &list);
+                                        o.add_special != 0, max, true, &list);
+    axl_fpenv_leave(&env);
     if (s)
         return s;
     axl_tokens *t = axl_malloc(&m->alloc, sizeof *t);

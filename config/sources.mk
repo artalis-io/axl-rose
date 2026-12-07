@@ -15,6 +15,6 @@ AXL_CUDA_HEADERS = src/cuda/axl_cuda.h
 AXL_PRIVATE_INCLUDE = -Isrc/core -Isrc/model -Isrc/engine
 AXL_PRIVATE_HEADERS = src/core/internal.h src/model/grapheme_tables.h src/engine/encoder.h src/engine/kernels.h
 
-AXL_TESTS = test_foundation test_grapheme test_tokenizer test_encoder test_api test_rerank
+AXL_TESTS = test_foundation test_grapheme test_tokenizer test_tokenizer_stream test_encoder test_api test_rerank
 AXL_CUDA_TESTS = test_cuda
 AXL_FUZZ  = fuzz_json fuzz_safetensors fuzz_tokenizer

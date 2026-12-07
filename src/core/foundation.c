@@ -381,3 +381,14 @@ void axl_log(const axl_logger *logger, axl_log_level level, const char *fmt, ...
     va_end(ap);
     logger->fn(logger->context, level, msg);
 }
+
+/* ---- floating-point environment ----------------------------------------- */
+
+void axl_fpenv_enter(axl_fpenv *e) {
+    fegetenv(&e->saved);
+    fesetenv(FE_DFL_ENV);
+}
+
+void axl_fpenv_leave(const axl_fpenv *e) {
+    fesetenv(&e->saved);
+}

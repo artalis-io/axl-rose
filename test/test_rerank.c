@@ -18,6 +18,7 @@
 #include "axl.h"
 #include "encoder.h" /* axl_model_tokenizer */
 #include "internal.h"
+#include "test_exec.h"
 
 static int failures;
 #define CHECK(c, ...)                                                                              \
@@ -182,6 +183,42 @@ int main(int argc, char **argv) {
                   i);
         }
         CHECK(batch[0] > batch[1], "relevant passage should outscore an unrelated one");
+    }
+
+    /* Caller executor on the rerank path, and independence from the caller's
+     * floating-point environment: serial, pool and caller sessions give the
+     * same bits, also with rounding upward and flush-to-zero on the caller. */
+    {
+        axl_session *caller = NULL;
+        axl_session_options co = AXL_SESSION_OPTIONS_INIT;
+        co.mode = AXL_EXEC_CALLER;
+        co.parallel_for = caller_for;
+        co.executor_context = (void *)(uintptr_t)5;
+        CHECK(axl_session_create(m, &co, &caller) == AXL_OK, "caller session");
+        const char *qtext = "Mikor kezdődhet a felmondási idő?";
+        const char *texts[3] = {"A felmondási idő a felmondás közlését követő napon kezdődik.",
+                                "Az apixabán adagja napi kétszer 5 mg.", "-"};
+        axl_string q = {qtext, strlen(qtext)}, ps[3];
+        for (int i = 0; i < 3; i++)
+            ps[i] = (axl_string){texts[i], strlen(texts[i])};
+        float ref[3], sc[3][3];
+        CHECK(axl_rerank(serial, q, ps, 3, NULL, ref, NULL) == AXL_OK, "serial rerank");
+        caller_calls = 0;
+        CHECK(axl_rerank(caller, q, ps, 3, NULL, sc[0], NULL) == AXL_OK, "caller rerank");
+        CHECK(caller_calls > 0, "caller executor was never used");
+        CHECK(!memcmp(ref, sc[0], sizeof ref), "caller executor scores differ from serial");
+        perturb_fpenv();
+        axl_status s0 = axl_rerank(serial, q, ps, 3, NULL, sc[0], NULL),
+                   s1 = axl_rerank(pool, q, ps, 3, NULL, sc[1], NULL),
+                   s2 = axl_rerank(caller, q, ps, 3, NULL, sc[2], NULL);
+        int restored = fpenv_perturbed() && test_worker_restored;
+        reset_fpenv();
+        CHECK(!s0 && !s1 && !s2, "rerank under a perturbed environment");
+        CHECK(restored, "caller's floating-point environment not restored");
+        for (int k = 0; k < 3; k++)
+            CHECK(!memcmp(ref, sc[k], sizeof ref),
+                  "scores depend on the caller's floating-point environment (session %d)", k);
+        axl_session_free(caller);
     }
 
     /* validation */

@@ -101,7 +101,7 @@ static axl_status build_fresh(loaded *L, axl_arena *arena, axl_tokenizer **out) 
 static int encode_ids(const axl_tokenizer *t, const char *s, size_t n, uint32_t *ids, size_t cap,
                       size_t *count) {
     axl_token_list l;
-    if (axl_tokenizer_encode(t, &A, s, n, true, 0, &l))
+    if (axl_tokenizer_encode(t, &A, s, n, true, 0, true, &l))
         return 0;
     *count = l.count;
     for (size_t i = 0; i < l.count && i < cap; i++)
@@ -175,13 +175,13 @@ static void test_fixtures(const axl_tokenizer *t, int model) {
 static void test_offsets(const axl_tokenizer *t) {
     /* "™ x": ™ expands to "TM"; offsets map to the whole source character. */
     axl_token_list l;
-    CHECK(axl_tokenizer_encode(t, &A, S("\xe2\x84\xa2 x"), true, 0, &l) == AXL_OK);
+    CHECK(axl_tokenizer_encode(t, &A, S("\xe2\x84\xa2 x"), true, 0, true, &l) == AXL_OK);
     CHECK(l.count == 4 && l.tokens[1].begin == 0 && l.tokens[1].end == 3 &&
           l.tokens[2].begin == 3 && l.tokens[2].end == 5);
     CHECK(l.tokens[0].begin == l.tokens[0].end && l.tokens[3].begin == l.tokens[3].end);
     axl_free(&A, l.tokens);
     /* Prepended "▁" alone: empty span at the next character. */
-    CHECK(axl_tokenizer_encode(t, &A, S("\xe4\xbd\xa0\xe5\xa5\xbd"), true, 0, &l) == AXL_OK);
+    CHECK(axl_tokenizer_encode(t, &A, S("\xe4\xbd\xa0\xe5\xa5\xbd"), true, 0, true, &l) == AXL_OK);
     CHECK(l.count == 4 && l.tokens[1].begin == 0 && l.tokens[1].end == 0 &&
           l.tokens[2].begin == 0 && l.tokens[2].end == 6);
     axl_free(&A, l.tokens);
@@ -191,32 +191,35 @@ static void test_truncation(const axl_tokenizer *t) {
     axl_token_list l;
     const char *s = "one two three four five six";
     size_t n = strlen(s);
-    CHECK(axl_tokenizer_encode(t, &A, s, n, true, 0, &l) == AXL_OK);
+    CHECK(axl_tokenizer_encode(t, &A, s, n, true, 0, true, &l) == AXL_OK);
     size_t full = l.count;
     CHECK(!l.truncated && l.untruncated_count == full && full > 5);
     axl_free(&A, l.tokens);
     for (uint32_t m = 2; m < full + 3; m++) {
-        CHECK(axl_tokenizer_encode(t, &A, s, n, true, m, &l) == AXL_OK);
+        CHECK(axl_tokenizer_encode(t, &A, s, n, true, m, true, &l) == AXL_OK);
         size_t want = m < full ? m : full;
         CHECK(l.count == want && l.untruncated_count == full && l.truncated == (m < full));
         CHECK(l.tokens[0].id == AXL_TOKEN_BOS && l.tokens[l.count - 1].id == AXL_TOKEN_EOS);
         axl_free(&A, l.tokens);
     }
-    CHECK(axl_tokenizer_encode(t, &A, s, n, true, 1, &l) == AXL_ERROR_INVALID_ARGUMENT);
-    CHECK(axl_tokenizer_encode(t, &A, s, n, false, 1, &l) == AXL_OK && l.count == 1 && l.truncated);
+    CHECK(axl_tokenizer_encode(t, &A, s, n, true, 1, true, &l) == AXL_ERROR_INVALID_ARGUMENT);
+    CHECK(axl_tokenizer_encode(t, &A, s, n, false, 1, true, &l) == AXL_OK && l.count == 1 &&
+          l.truncated);
     axl_free(&A, l.tokens);
-    CHECK(axl_tokenizer_encode(t, &A, "", 0, false, 0, &l) == AXL_OK && l.count == 0);
+    CHECK(axl_tokenizer_encode(t, &A, "", 0, false, 0, true, &l) == AXL_OK && l.count == 0);
     axl_free(&A, l.tokens);
-    CHECK(axl_tokenizer_encode(t, &A, NULL, 0, true, 0, &l) == AXL_OK && l.count == 2);
+    CHECK(axl_tokenizer_encode(t, &A, NULL, 0, true, 0, true, &l) == AXL_OK && l.count == 2);
     axl_free(&A, l.tokens);
     /* Invalid UTF-8 is rejected. */
-    CHECK(axl_tokenizer_encode(t, &A, "\xff", 1, true, 0, &l) == AXL_ERROR_INVALID_ARGUMENT);
-    CHECK(axl_tokenizer_encode(t, &A, "\xed\xa0\x80", 3, true, 0, &l) ==
+    CHECK(axl_tokenizer_encode(t, &A, "\xff", 1, true, 0, true, &l) == AXL_ERROR_INVALID_ARGUMENT);
+    CHECK(axl_tokenizer_encode(t, &A, "\xed\xa0\x80", 3, true, 0, true, &l) ==
           AXL_ERROR_INVALID_ARGUMENT);
-    CHECK(axl_tokenizer_encode(t, &A, "\xc0\x80", 2, true, 0, &l) == AXL_ERROR_INVALID_ARGUMENT);
-    CHECK(axl_tokenizer_encode(t, &A, "a\xe2\x82", 3, true, 0, &l) == AXL_ERROR_INVALID_ARGUMENT);
+    CHECK(axl_tokenizer_encode(t, &A, "\xc0\x80", 2, true, 0, true, &l) ==
+          AXL_ERROR_INVALID_ARGUMENT);
+    CHECK(axl_tokenizer_encode(t, &A, "a\xe2\x82", 3, true, 0, true, &l) ==
+          AXL_ERROR_INVALID_ARGUMENT);
     /* Embedded NUL is ordinary text. */
-    CHECK(axl_tokenizer_encode(t, &A, "a\0b", 3, true, 0, &l) == AXL_OK);
+    CHECK(axl_tokenizer_encode(t, &A, "a\0b", 3, true, 0, true, &l) == AXL_OK);
     axl_free(&A, l.tokens);
 
     /* Pair: <s> A </s></s> B </s> and longest_first. */
@@ -243,7 +246,7 @@ static void test_literal(const axl_tokenizer *t) {
                            " <unk> "};
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         axl_token_list l;
-        CHECK(axl_tokenizer_encode(t, &A, cases[i], strlen(cases[i]), true, 0, &l) == AXL_OK);
+        CHECK(axl_tokenizer_encode(t, &A, cases[i], strlen(cases[i]), true, 0, true, &l) == AXL_OK);
         for (size_t k = 1; k + 1 < l.count; k++) {
             uint32_t id = l.tokens[k].id;
             CHECK(id != 0 && id != 1 && id != 2 && id != 250001);
@@ -268,7 +271,7 @@ static void test_encode_oom(const axl_tokenizer *t) {
         c.calls = 0;
         c.fail_at = k;
         axl_token_list l;
-        axl_status st = axl_tokenizer_encode(t, &ca, big, n, true, 0, &l);
+        axl_status st = axl_tokenizer_encode(t, &ca, big, n, true, 0, true, &l);
         if (st == AXL_OK) {
             successes++;
             axl_free(&A, l.tokens);
@@ -325,10 +328,10 @@ static void p_free(void *ctx, void *q) {
     free(p);
 }
 
-/* Texts over AXL_MAX_TEXT_BYTES are rejected before any work, and the
- * worst NFKC expansion (U+FDFA, 3 bytes -> 13 normalized "words") stays
- * under 450x the input in transient memory (it was ~535x before the first
- * normalization buffer was released early). */
+/* Texts over AXL_MAX_TEXT_BYTES are rejected before any work. Below it,
+ * tokenization streams: transient memory has a fixed bound whatever the text
+ * (it was ~535x the input for U+FDFA before 2026-12-07), and stopping early
+ * gives the same tokens as counting to the end. */
 static void test_text_limits(const axl_tokenizer *t) {
     size_t over = (size_t)AXL_MAX_TEXT_BYTES + 1;
     char *big = malloc(over);
@@ -337,22 +340,46 @@ static void test_text_limits(const axl_tokenizer *t) {
         return;
     memset(big, 'a', over);
     axl_token_list l;
-    CHECK(axl_tokenizer_encode(t, &A, big, over, true, 8192, &l) == AXL_ERROR_REQUEST &&
+    CHECK(axl_tokenizer_encode(t, &A, big, over, true, 8192, true, &l) == AXL_ERROR_REQUEST &&
           l.tokens == NULL);
     CHECK(axl_tokenizer_encode_pair(t, &A, "q", 1, big, over, 512, &l) == AXL_ERROR_REQUEST &&
           l.tokens == NULL);
-    size_t n = 0;
-    for (; n + 3 <= (1u << 20); n += 3)
-        memcpy(big + n, "\xef\xb7\xba", 3); /* U+FDFA */
+
+    /* Memory does not grow with the text: 1 MiB of each hostile pattern stays
+     * under a fixed bound, counting to the end or stopping early. */
+    static const struct {
+        const char *name, *unit;
+    } pat[] = {
+        {"U+FDFA (NFKC x18)", "\xef\xb7\xba"},
+        {"periodic 'a'", "a"},
+        {"CJK without spaces", "\xe4\xb8\x80\xe6\x96\x87"},
+        {"unknown (U+13000)", "\xf0\x93\x80\x80"},
+    };
+
     axl_alloc pa = {NULL, p_alloc, p_realloc, p_free};
-    peak_cur = peak_max = 0;
-    axl_status st = axl_tokenizer_encode(t, &pa, big, n, true, 8192, &l);
-    CHECK(st == AXL_OK && l.count == 8192 && l.untruncated_count > 1000000);
-    if (st == AXL_OK)
-        axl_free(&pa, l.tokens);
-    CHECK(peak_max < 450 * n);
-    printf("text limits: %u-byte cap enforced; U+FDFA peak %.0fx input\n",
-           (unsigned)AXL_MAX_TEXT_BYTES, (double)peak_max / (double)n);
+    for (size_t k = 0; k < sizeof pat / sizeof *pat; k++) {
+        size_t n = 0, ul = strlen(pat[k].unit);
+        for (; n + ul <= (1u << 20); n += ul)
+            memcpy(big + n, pat[k].unit, ul);
+        size_t peak[2];
+        axl_token_list r[2];
+        for (int early = 0; early < 2; early++) {
+            peak_cur = peak_max = 0;
+            axl_status st = axl_tokenizer_encode(t, &pa, big, n, true, 8192, !early, &r[early]);
+            CHECK(st == AXL_OK);
+            peak[early] = peak_max;
+            if (st)
+                r[early] = (axl_token_list){0};
+        }
+        CHECK(r[0].count == r[1].count && r[0].truncated == r[1].truncated &&
+              !memcmp(r[0].tokens, r[1].tokens, r[0].count * sizeof *r[0].tokens));
+        CHECK(peak[0] < (8u << 20) && peak[1] < (8u << 20));
+        printf("text limits: %s, 1 MiB -> %zu tokens: peak %.2f MiB (early stop %.2f MiB)\n",
+               pat[k].name, r[0].untruncated_count, (double)peak[0] / 1048576.0,
+               (double)peak[1] / 1048576.0);
+        axl_free(&pa, r[0].tokens);
+        axl_free(&pa, r[1].tokens);
+    }
     free(big);
 }
 
@@ -461,7 +488,8 @@ static axl_status with_charsmap(loaded *L, axl_json *cm, const uint8_t *raw, siz
                                "\xef\xbc\xa1\xef\xbc\xa2"};
         for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) {
             axl_token_list l;
-            if (axl_tokenizer_encode(t, &A, texts[i], strlen(texts[i]), true, 0, &l) == AXL_OK)
+            if (axl_tokenizer_encode(t, &A, texts[i], strlen(texts[i]), true, 0, true, &l) ==
+                AXL_OK)
                 axl_free(&A, l.tokens);
         }
     }
@@ -618,14 +646,14 @@ static void perf_long(const axl_tokenizer *t, const char *name) {
     size_t count = 0;
     for (int r = 0; r < 5; r++) {
         double t0 = now();
-        CHECK(axl_tokenizer_encode(t, &A, buf, n, true, 0, &l) == AXL_OK);
+        CHECK(axl_tokenizer_encode(t, &A, buf, n, true, 0, true, &l) == AXL_OK);
         double dt = now() - t0;
         if (dt < best)
             best = dt;
         count = l.count;
         axl_free(&A, l.tokens);
     }
-    CHECK(axl_tokenizer_encode(t, &A, buf, n, true, 8192, &l) == AXL_OK);
+    CHECK(axl_tokenizer_encode(t, &A, buf, n, true, 8192, true, &l) == AXL_OK);
     CHECK(l.count == 8192 && l.truncated && l.untruncated_count == count);
     axl_free(&A, l.tokens);
     printf("  %s: %zu bytes -> %zu tokens in %.2f ms (%.0f tokens/s)\n", name, n, count, best * 1e3,
@@ -869,7 +897,7 @@ static int run_refs(const char *src, const char *refs, const char *diff_path, in
                 /* Internal encoder: references longer than the model maximum are
                  * untruncated HF tokenizations, compared without a limit. */
                 st = axl_tokenizer_encode(L.tok, &A, text->u.string.data, text->u.string.length,
-                                          true, (uint32_t)max, &tl);
+                                          true, (uint32_t)max, true, &tl);
                 tk = tl.tokens, n = tl.count, untrunc = tl.untruncated_count,
                 truncated = tl.truncated;
             }

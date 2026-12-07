@@ -60,6 +60,7 @@ struct axl_tokenizer {
     const uint8_t *label;
     const int32_t *value; /* piece id or -1 */
     uint32_t nodes;
+    uint32_t max_piece; /* longest piece in bytes */
 };
 
 /* ---- small helpers -------------------------------------------------------- */
@@ -419,6 +420,8 @@ static axl_status trie_build(axl_arena *arena, piece_key *keys, size_t nk, axl_t
         }
         if (k->n)
             val[path[k->n]] = (int32_t)k->id; /* empty pieces are never matched */
+        if (k->n > t->max_piece)
+            t->max_piece = k->n;
         prev = k;
     }
     /* Breadth-first renumbering: children become contiguous, sorted by label. */
@@ -712,146 +715,208 @@ uint32_t axl_tokenizer_vocab_size(const axl_tokenizer *t) {
     return t->vocab_size;
 }
 
-/* ---- normalization with origin tracking ------------------------------------ */
+/* ---- streaming encoder -------------------------------------------------------
+ * Tokenization runs as a pipeline over the text with memory that does not grow
+ * with its length:
+ *   charsmap pieces -> Strip(right) -> Replace(" {2,}") + Metaspace -> words
+ *   -> Unigram Viterbi,
+ * and gives the tokens and offsets of running each stage over the whole text.
+ *
+ * Tokens of a word depend only on that word (Metaspace split). Inside a long
+ * word, the prefix of the best path is emitted as soon as every path that can
+ * still become the best one agrees on it ("settling"). A word whose prefix
+ * does not settle within WORD_LIMIT bytes (periodic text such as "aaaa...",
+ * where the first token depends on the word's length) is finished with
+ * checkpoints instead: a forward pass keeps a window of the lattice and a
+ * checkpoint every SEGMENT bytes; the best path is then traced back segment
+ * by segment, regenerating each segment's bytes from the text. */
 
+/* One normalizer output piece: a charsmap replacement or one input code point.
+ * Every byte of it has the origin [ob, oe) in the input. */
 typedef struct {
-    const axl_alloc *alloc;
-    uint8_t *b;   /* bytes */
-    uint32_t *ob; /* origin begin per byte */
-    uint32_t *oe; /* origin end per byte */
-    size_t n, cap;
-    bool oom;
-    bool too_long; /* would exceed NB_MAX (the lattice's int32 positions) */
-} nbuf;
+    const uint8_t *s;
+    size_t n;
+    uint32_t ob, oe;
+} piece;
 
-#define NB_MAX ((size_t)INT32_MAX - 1)
+/* Precompiled::normalize over extended grapheme clusters, as an iterator. A
+ * grapheme is replaced whole when the charsmap has it (clusters under 6 bytes),
+ * otherwise code point by code point. */
+typedef struct {
+    size_t pos; /* next grapheme */
+    size_t g;   /* end of the grapheme being split into code points */
+    size_t cp;  /* next code point inside it */
+    bool inside;
+} norm_it;
 
-static bool nb_reserve(nbuf *x, size_t extra) {
-    if (x->oom)
-        return false;
-    if (extra <= x->cap - x->n)
-        return true;
-    if (extra > NB_MAX - x->n) /* stop growing at the limit, before allocating for it */
-        return x->too_long = x->oom = true, false;
-    size_t need = x->n + extra, cap = x->cap ? x->cap : 64;
-    while (cap < need) {
-        if (cap > SIZE_MAX / 2 / sizeof(uint32_t))
-            return x->oom = true, false;
-        cap *= 2;
-    }
-    uint8_t *b = axl_realloc(x->alloc, x->b, cap);
-    if (!b)
-        return x->oom = true, false;
-    x->b = b;
-    uint32_t *ob = axl_realloc(x->alloc, x->ob, cap * sizeof *ob);
-    if (!ob)
-        return x->oom = true, false;
-    x->ob = ob;
-    uint32_t *oe = axl_realloc(x->alloc, x->oe, cap * sizeof *oe);
-    if (!oe)
-        return x->oom = true, false;
-    x->oe = oe;
-    x->cap = cap;
-    return true;
-}
-
-static void nb_put(nbuf *x, const uint8_t *s, size_t n, uint32_t ob, uint32_t oe) {
-    if (!n || !nb_reserve(x, n))
-        return;
-    memcpy(x->b + x->n, s, n);
-    for (size_t i = 0; i < n; i++)
-        x->ob[x->n + i] = ob, x->oe[x->n + i] = oe;
-    x->n += n;
-}
-
-static void nb_free(nbuf *x) {
-    axl_free(x->alloc, x->b);
-    axl_free(x->alloc, x->ob);
-    axl_free(x->alloc, x->oe);
-}
-
-/* Emits the NUL-terminated replacement string at offset v. */
-static void put_replacement(const axl_tokenizer *t, nbuf *x, size_t v, uint32_t ob, uint32_t oe) {
+static const uint8_t *replacement(const axl_tokenizer *t, size_t v, size_t *n) {
     size_t e = v;
     while (e < t->norm_n && t->norm[e])
         e++;
-    nb_put(x, t->norm + v, e - v, ob, oe);
+    *n = e - v;
+    return t->norm + v;
 }
 
-/* Precompiled::normalize over extended grapheme clusters. */
-static void normalize_precompiled(const axl_tokenizer *t, const uint8_t *text, size_t len,
-                                  nbuf *x) {
-    size_t pos = 0;
-    while (pos < len && !x->oom) {
-        size_t g = axl_grapheme_next(text, len, pos);
+static bool norm_next(const axl_tokenizer *t, const uint8_t *text, size_t len, norm_it *it,
+                      piece *p) {
+    if (!it->inside) {
+        if (it->pos >= len)
+            return false;
+        size_t pos = it->pos, g = axl_grapheme_next(text, len, pos);
         if (g <= pos || g > len)
             g = pos + lead_len(text[pos]); /* defensive: never stall */
         if (g - pos < 6) {
             int64_t v = charsmap_transform(t, text + pos, g - pos);
             if (v >= 0) {
-                put_replacement(t, x, (size_t)v, (uint32_t)pos, (uint32_t)g);
-                pos = g;
-                continue;
+                p->s = replacement(t, (size_t)v, &p->n);
+                p->ob = (uint32_t)pos;
+                p->oe = (uint32_t)g;
+                it->pos = g;
+                return true;
             }
         }
-        while (pos < g) {
-            size_t cl = lead_len(text[pos]);
-            int64_t v = charsmap_transform(t, text + pos, cl);
-            if (v >= 0)
-                put_replacement(t, x, (size_t)v, (uint32_t)pos, (uint32_t)(pos + cl));
-            else
-                nb_put(x, text + pos, cl, (uint32_t)pos, (uint32_t)(pos + cl));
-            pos += cl;
-        }
+        it->g = g;
+        it->cp = pos;
+        it->inside = true;
     }
+    size_t cp = it->cp, cl = lead_len(text[cp]);
+    int64_t v = charsmap_transform(t, text + cp, cl);
+    if (v >= 0) {
+        p->s = replacement(t, (size_t)v, &p->n);
+    } else {
+        p->s = text + cp;
+        p->n = cl;
+    }
+    p->ob = (uint32_t)cp;
+    p->oe = (uint32_t)(cp + cl);
+    it->cp = cp + cl;
+    if (it->cp >= it->g) {
+        it->pos = it->g;
+        it->inside = false;
+    }
+    return true;
 }
 
-/* Strip(right) on the reranker chain: drop trailing White_Space code points. */
-static void strip_right(nbuf *x) {
-    while (x->n) {
-        size_t s = x->n - 1;
-        while (s && (x->b[s] & 0xC0) == 0x80)
-            s--;
-        if (!is_white_space(decode_at(x->b + s)))
-            break;
-        x->n = s;
-    }
-}
+/* One normalized, pre-tokenized code point with its origin. */
+typedef struct {
+    uint8_t b[4];
+    uint8_t n;
+    uint32_t ob, oe;
+} unit;
 
 static const uint8_t META[3] = {0xE2, 0x96, 0x81}; /* U+2581 */
 
-/* Replace(" {2,}") followed by Metaspace: every maximal run of U+0020 becomes
- * one "▁" (either directly, or via " " then Metaspace), then "▁" is prepended
- * unless the string already starts with it. */
-static void metaspace(const nbuf *in, nbuf *x) {
-    if (!in->n)
-        return;
-    if (in->b[0] != ' ' && !(in->n >= 3 && !memcmp(in->b, META, 3)))
-        nb_put(x, META, 3, in->ob[0], in->ob[0]);
-    size_t i = 0;
-    while (i < in->n && !x->oom) {
-        if (in->b[i] == ' ') {
-            size_t j = i;
-            while (j < in->n && in->b[j] == ' ')
-                j++;
-            nb_put(x, META, 3, in->ob[i], in->oe[j - 1]);
-            i = j;
-        } else {
-            size_t j = i + 1;
-            while (j < in->n && in->b[j] != ' ')
-                j++;
-            if (!nb_reserve(x, j - i))
-                return;
-            memcpy(x->b + x->n, in->b + i, j - i);
-            memcpy(x->ob + x->n, in->ob + i, (j - i) * sizeof *x->ob);
-            memcpy(x->oe + x->n, in->oe + i, (j - i) * sizeof *x->oe);
-            x->n += j - i;
-            i = j;
-        }
-    }
+static bool unit_is(const unit *u, const uint8_t *s, size_t n) {
+    return u->n == n && !memcmp(u->b, s, n);
 }
 
-/* ---- Unigram Viterbi (encode_optimized) ------------------------------------ */
+typedef struct {
+    const axl_tokenizer *t;
+    const uint8_t *text;
+    size_t len;
+} source_in;
+
+/* The pipeline up to words, as a pull iterator. Its state is a plain value:
+ * a copy resumes the stream from the same point. */
+typedef struct {
+    norm_it it;
+    piece p;
+    size_t k; /* next byte of p */
+    bool have;
+    size_t idx;  /* code points read */
+    size_t safe; /* Strip(right): code points before this index precede a non-space */
+    bool started, in_space, ended;
+    uint32_t space_ob, space_oe;
+    unit q[2]; /* output queue */
+    uint8_t qn, qi;
+} source;
+
+static bool raw_unit(const source_in *in, norm_it *it, piece *p, size_t *k, bool *have, unit *u) {
+    while (!*have || *k >= p->n) {
+        if (!norm_next(in->t, in->text, in->len, it, p))
+            return false;
+        *have = true;
+        *k = 0;
+    }
+    size_t cl = lead_len(p->s[*k]);
+    memcpy(u->b, p->s + *k, cl);
+    u->n = (uint8_t)cl;
+    u->ob = p->ob;
+    u->oe = p->oe;
+    *k += cl;
+    return true;
+}
+
+static void queue_unit(source *S, const uint8_t *b, size_t n, uint32_t ob, uint32_t oe) {
+    unit *u = &S->q[S->qn++];
+    memcpy(u->b, b, n);
+    u->n = (uint8_t)n;
+    u->ob = ob;
+    u->oe = oe;
+}
+
+/* Next unit after Strip(right), Replace(" {2,}") and Metaspace: every maximal
+ * run of U+0020 becomes one "▁" spanning the run, and "▁" is prepended unless
+ * the text starts with a space or "▁". Every "▁" starts a word. */
+static bool source_next(const source_in *in, source *S, unit *out) {
+    for (;;) {
+        if (S->qi < S->qn) {
+            *out = S->q[S->qi++];
+            return true;
+        }
+        S->qi = S->qn = 0;
+        if (S->ended)
+            return false;
+        unit u;
+        bool got = raw_unit(in, &S->it, &S->p, &S->k, &S->have, &u);
+        if (got && in->t->strip_right && S->idx >= S->safe && is_white_space(decode_at(u.b))) {
+            /* Strip(right): white space is dropped only at the end of the
+             * text, so look ahead for a code point that is not. */
+            norm_it it = S->it;
+            piece p = S->p;
+            size_t k = S->k, run = 0;
+            bool have = S->have, more = false;
+            unit v;
+            while (raw_unit(in, &it, &p, &k, &have, &v)) {
+                if (!is_white_space(decode_at(v.b))) {
+                    more = true;
+                    break;
+                }
+                run++;
+            }
+            if (more)
+                S->safe = S->idx + 1 + run;
+            else
+                got = false;
+        }
+        if (!got) {
+            S->ended = true;
+            if (S->in_space) {
+                S->in_space = false;
+                queue_unit(S, META, 3, S->space_ob, S->space_oe);
+            }
+            continue;
+        }
+        S->idx++;
+        bool space = unit_is(&u, (const uint8_t *)" ", 1), meta = unit_is(&u, META, 3);
+        if (!S->started) {
+            S->started = true;
+            if (!space && !meta)
+                queue_unit(S, META, 3, u.ob, u.ob);
+        }
+        if (space) {
+            if (!S->in_space)
+                S->in_space = true, S->space_ob = u.ob;
+            S->space_oe = u.oe;
+            continue;
+        }
+        if (S->in_space) {
+            S->in_space = false;
+            queue_unit(S, META, 3, S->space_ob, S->space_oe);
+        }
+        queue_unit(S, u.b, u.n, u.ob, u.oe);
+    }
+}
 
 typedef struct {
     const axl_alloc *alloc;
@@ -875,101 +940,587 @@ static bool tk_push(toks *k, uint32_t id, uint32_t b, uint32_t e) {
     return true;
 }
 
+/* Tokens arriving last-first; keeps the `limit` that come first in the text. */
 typedef struct {
-    double *score;
-    int32_t *start;
-    uint32_t *id;
-} lattice;
+    toks v;
+    size_t limit, count;
+} ring;
 
-/* Original span of normalized bytes [a, b). */
-static void span_of(const nbuf *x, size_t a, size_t b, uint32_t *ob, uint32_t *oe) {
-    size_t i = a, j = b;
-    while (i < b && x->ob[i] == x->oe[i])
-        i++;
-    if (i == b) {
-        *ob = *oe = x->ob[a];
-        return;
-    }
-    while (j > i && x->ob[j - 1] == x->oe[j - 1])
-        j--;
-    *ob = x->ob[i];
-    *oe = x->oe[j - 1];
-}
-
-/* Viterbi over one pre-token word x->b[ws, we). Tokens are appended to out
- * in order. */
-static bool viterbi(const axl_tokenizer *t, const nbuf *x, size_t ws, size_t we, lattice *L,
-                    toks *out) {
-    const uint8_t *w = x->b + ws;
-    size_t n = we - ws;
-    for (size_t i = 0; i <= n; i++)
-        L->start[i] = -1;
-    L->score[0] = 0.0;
-    size_t pos = 0;
-    while (pos < n) {
-        double base = L->score[pos];
-        size_t mblen = lead_len(w[pos]);
-        bool single = false;
-        uint32_t node = 0;
-        for (size_t j = pos; j < n; j++) {
-            node = trie_child(t, node, w[j]);
-            if (!node)
-                break;
-            int32_t id = t->value[node];
-            if (id < 0)
-                continue;
-            size_t end = j + 1;
-            double cand = t->score[id] + base;
-            if (L->start[end] < 0 || cand > L->score[end]) {
-                L->score[end] = cand;
-                L->start[end] = (int32_t)pos;
-                L->id[end] = (uint32_t)id;
-            }
-            if (!single && end - pos == mblen)
-                single = true;
-        }
-        if (!single) {
-            size_t end = pos + mblen;
-            double cand = t->unk_score + base;
-            if (L->start[end] < 0 || cand > L->score[end]) {
-                L->score[end] = cand;
-                L->start[end] = (int32_t)pos;
-                L->id[end] = t->unk_id;
-            }
-        }
-        pos += mblen;
-    }
-    /* Backtrack, fusing consecutive unknowns; tokens are collected in reverse. */
-    size_t first = out->n;
-    size_t end = n;
-    while (end > 0) {
-        size_t s = (size_t)L->start[end];
-        uint32_t id = L->id[end];
-        if (id == t->unk_id) {
-            size_t e = end;
-            while (s > 0 && L->id[s] == t->unk_id)
-                s = (size_t)L->start[s];
-            int32_t found = trie_find(t, w + s, e - s);
-            id = found >= 0 ? (uint32_t)found : t->unk_id;
-        }
-        uint32_t ob, oe;
-        span_of(x, ws + s, ws + end, &ob, &oe);
-        if (!tk_push(out, id, ob, oe))
+static bool ring_push(ring *r, axl_token tk) {
+    if (r->count < r->limit) {
+        if (!tk_push(&r->v, tk.id, tk.begin, tk.end))
             return false;
-        end = s;
+    } else if (r->limit) {
+        r->v.v[r->count % r->limit] = tk;
     }
-    for (size_t i = first, j = out->n; i + 1 < j; i++, j--) {
-        axl_token tmp = out->v[i];
-        out->v[i] = out->v[j - 1];
-        out->v[j - 1] = tmp;
-    }
+    r->count++;
     return true;
 }
 
-/* Normalizes, pre-tokenizes and segments one text: content tokens only. */
+#define UNSET SIZE_MAX
+/* Tuning; tests build with small values to exercise every path. SEGMENT must
+ * exceed twice the longest piece. */
+#ifndef AXL_TOKENIZER_SETTLE
+#define AXL_TOKENIZER_SETTLE 4096u /* first settle attempt, and after each success */
+#endif
+#ifndef AXL_TOKENIZER_WORD_LIMIT
+#define AXL_TOKENIZER_WORD_LIMIT (64u << 10) /* buffered bytes before checkpoints */
+#endif
+#ifndef AXL_TOKENIZER_SEGMENT
+#define AXL_TOKENIZER_SEGMENT (64u << 10) /* checkpoint spacing */
+#endif
+#define SETTLE_BYTES AXL_TOKENIZER_SETTLE
+#define SNAPSHOT_BYTES AXL_TOKENIZER_SETTLE /* source snapshots while a word is buffered */
+#define WORD_LIMIT AXL_TOKENIZER_WORD_LIMIT
+#define SEGMENT                                                                                    \
+    ((size_t)AXL_TOKENIZER_SEGMENT > 2 * E->span ? (size_t)AXL_TOKENIZER_SEGMENT : 2 * E->span + 1)
+
+/* A run of unknowns longer than the longest piece, already dropped: it fuses
+ * into one <unk> (Unigram fuses runs; a run this long cannot be a piece).
+ * first: origin of its first byte; [ob, oe): outer origins of its bytes with
+ * a non-empty origin (has). */
+typedef struct {
+    bool on, has;
+    uint32_t first, ob, oe;
+} unk_run;
+
+/* A fused unknown traced back to `s`, whose start is still to be found. */
+typedef struct {
+    bool on, has, long_;
+    size_t s, len;
+    uint8_t *bytes; /* the run's bytes while it is at most max_piece long */
+    uint32_t first, ob, oe;
+} carry;
+
+typedef struct {
+    size_t pos;
+    source src; /* yields the unit at word position pos */
+} snapshot;
+
+/* Forward state at word position f: bytes [lo, hi), lattice [lo, hi]
+ * (final up to f), and the source from word position src_pos <= hi. */
+typedef struct {
+    size_t f, lo, hi, src_pos;
+    source src;
+    uint8_t *b;
+    uint32_t *ob, *oe, *id;
+    double *score;
+    size_t *start;
+} checkpoint;
+
+typedef struct {
+    const axl_tokenizer *t;
+    const axl_alloc *alloc;
+    const source_in *in;
+    /* Current word, positions relative to its start: bytes [base, base + n),
+     * lattice positions [base, base + n]. */
+    uint8_t *b, *mark;
+    uint32_t *ob, *oe, *id;
+    double *score;
+    size_t *start; /* UNSET until reached */
+    size_t base, n, cap;
+    size_t front;       /* next position whose outgoing edges are relaxed */
+    size_t next_settle; /* front position of the next settle attempt */
+    size_t span;        /* longest edge: max(longest piece, 4 bytes) */
+    unk_run run;        /* dropped unknowns ending at base */
+    snapshot *snaps;
+    size_t nsnaps, snaps_cap;
+    /* Checkpoint mode. */
+    bool deferred;
+    checkpoint *cps;
+    size_t ncps, cps_cap, last_cp;
+    unk_run base_run;
+    carry cy;
+    /* Output. */
+    toks out;
+    ring path;
+    size_t keep;  /* tokens to keep */
+    size_t total; /* tokens seen */
+    bool count_all, stop, oom;
+} encoder;
+
+static bool word_reserve(encoder *E, size_t extra) {
+    if (extra <= E->cap - E->n)
+        return true;
+    size_t cap = E->cap ? E->cap : 256;
+    if (extra > SIZE_MAX / 2 - E->n)
+        return false;
+    size_t need = E->n + extra;
+    while (cap < need) {
+        if (cap > SIZE_MAX / 4 / sizeof(double))
+            return false;
+        cap *= 2;
+    }
+    size_t positions = cap + 1;
+#define GROW(field)                                                                                \
+    do {                                                                                           \
+        void *p_ = axl_realloc(E->alloc, E->field, positions * sizeof *E->field);                  \
+        if (!p_)                                                                                   \
+            return false;                                                                          \
+        E->field = p_;                                                                             \
+    } while (0)
+    GROW(b);
+    GROW(mark);
+    GROW(ob);
+    GROW(oe);
+    GROW(id);
+    GROW(score);
+    GROW(start);
+#undef GROW
+    E->cap = cap;
+    return true;
+}
+
+static void word_append(encoder *E, const uint8_t *s, size_t n, uint32_t ob, uint32_t oe) {
+    if (E->oom || E->stop)
+        return;
+    if (!word_reserve(E, n)) {
+        E->oom = true;
+        return;
+    }
+    for (size_t i = 0; i < n; i++) {
+        E->b[E->n] = s[i];
+        E->ob[E->n] = ob;
+        E->oe[E->n] = oe;
+        E->mark[E->n] = 0;
+        E->n++;
+        E->start[E->n] = UNSET;
+        E->mark[E->n] = 0;
+    }
+}
+
+/* Relaxes the edges leaving position pos (Unigram encode_optimized). */
+static void relax(encoder *E, size_t pos) {
+    const axl_tokenizer *t = E->t;
+    size_t i = pos - E->base;
+    double base = E->score[i];
+    size_t mblen = lead_len(E->b[i]);
+    bool single = false;
+    uint32_t node = 0;
+    for (size_t j = i; j < E->n; j++) {
+        node = trie_child(t, node, E->b[j]);
+        if (!node)
+            break;
+        int32_t id = t->value[node];
+        if (id < 0)
+            continue;
+        size_t end = j + 1;
+        double cand = t->score[id] + base;
+        if (E->start[end] == UNSET || cand > E->score[end]) {
+            E->score[end] = cand;
+            E->start[end] = pos;
+            E->id[end] = (uint32_t)id;
+        }
+        if (!single && end - i == mblen)
+            single = true;
+    }
+    if (!single) {
+        size_t end = i + mblen;
+        double cand = t->unk_score + base;
+        if (E->start[end] == UNSET || cand > E->score[end]) {
+            E->score[end] = cand;
+            E->start[end] = pos;
+            E->id[end] = t->unk_id;
+        }
+    }
+}
+
+static void deliver(encoder *E, axl_token tk) {
+    if (E->total < E->keep && !tk_push(&E->out, tk.id, tk.begin, tk.end)) {
+        E->oom = true;
+        return;
+    }
+    E->total++;
+    if (!E->count_all && E->total > E->keep)
+        E->stop = true; /* one token past the budget: truncation is known */
+}
+
+/* Outer origins of the buffered bytes [a, z) with a non-empty origin. */
+static bool span_nonempty(const encoder *E, size_t a, size_t z, uint32_t *ob, uint32_t *oe) {
+    size_t i = a - E->base, j = z - E->base;
+    while (i < j && E->ob[i] == E->oe[i])
+        i++;
+    if (i == j)
+        return false;
+    while (j > i && E->ob[j - 1] == E->oe[j - 1])
+        j--;
+    *ob = E->ob[i];
+    *oe = E->oe[j - 1];
+    return true;
+}
+
+/* Prepends the buffered bytes [a, z) to the fused unknown being traced. */
+static void carry_absorb(encoder *E, size_t a, size_t z) {
+    carry *c = &E->cy;
+    uint32_t ob, oe;
+    if (span_nonempty(E, a, z, &ob, &oe)) {
+        if (!c->has)
+            c->oe = oe;
+        c->has = true;
+        c->ob = ob;
+    }
+    c->first = E->ob[a - E->base];
+    if (!c->long_ && c->len + (z - a) <= E->t->max_piece) {
+        memmove(c->bytes + (z - a), c->bytes, c->len);
+        memcpy(c->bytes, E->b + (a - E->base), z - a);
+    } else {
+        c->long_ = true;
+    }
+    c->len += z - a;
+    c->s = a;
+}
+
+/* Traces the best path back from node `end` to `floor`, pushing tokens
+ * last-first. Consecutive unknowns fuse into one token, as Unigram::tokenize
+ * does. `first`: floor is the start of what remains of the word, where an
+ * unknown run may continue into `run`. Otherwise a fused unknown that
+ * reaches floor stays in E->cy for the segment before. Returns the node
+ * reached. */
+static size_t trace(encoder *E, size_t end, size_t floor, bool first, unk_run *run, ring *out) {
+    const axl_tokenizer *t = E->t;
+    carry *c = &E->cy;
+    bool merged = false;
+    for (;;) {
+        if (c->on) {
+            size_t s = c->s;
+            while (s > floor && E->id[s - E->base] == t->unk_id) {
+                size_t up = E->start[s - E->base];
+                carry_absorb(E, up, s);
+                s = up;
+            }
+            if (s <= floor && !first)
+                return s; /* continues in the segment before */
+            uint32_t id = t->unk_id, ob, oe;
+            if (s == floor && first && run->on) {
+                merged = true;
+                ob = run->has ? run->ob : c->has ? c->ob : run->first;
+                oe = c->has ? c->oe : run->has ? run->oe : run->first;
+            } else {
+                if (!c->long_) {
+                    int32_t found = trie_find(t, c->bytes, c->len);
+                    if (found >= 0)
+                        id = (uint32_t)found;
+                }
+                ob = c->has ? c->ob : c->first;
+                oe = c->has ? c->oe : c->first;
+            }
+            c->on = false;
+            if (!ring_push(out, (axl_token){id, ob, oe}))
+                return E->oom = true, s;
+            end = s;
+        }
+        if (end <= floor)
+            break;
+        size_t s = E->start[end - E->base];
+        uint32_t id = E->id[end - E->base];
+        if (id == t->unk_id) {
+            *c = (carry){true, false, false, end, 0, c->bytes, 0, 0, 0};
+            carry_absorb(E, s, end);
+            continue;
+        }
+        uint32_t ob, oe;
+        if (!span_nonempty(E, s, end, &ob, &oe))
+            ob = oe = E->ob[s - E->base];
+        if (!ring_push(out, (axl_token){id, ob, oe}))
+            return E->oom = true, s;
+        end = s;
+    }
+    if (first && run->on && !merged) {
+        /* The dropped run ended exactly at floor. */
+        uint32_t ob = run->has ? run->ob : run->first;
+        if (!ring_push(out, (axl_token){t->unk_id, ob, run->has ? run->oe : ob}))
+            E->oom = true;
+    }
+    if (first)
+        run->on = false;
+    return end;
+}
+
+static void drop_before(encoder *E, size_t to) {
+    size_t d = to - E->base, keep = E->n - d;
+    memmove(E->b, E->b + d, keep);
+    memmove(E->mark, E->mark + d, keep + 1);
+    memmove(E->ob, E->ob + d, keep * sizeof *E->ob);
+    memmove(E->oe, E->oe + d, keep * sizeof *E->oe);
+    memmove(E->id, E->id + d, (keep + 1) * sizeof *E->id);
+    memmove(E->score, E->score + d, (keep + 1) * sizeof *E->score);
+    memmove(E->start, E->start + d, (keep + 1) * sizeof *E->start);
+    E->base = to;
+    E->n = keep;
+    /* Keep the last source snapshot at or before the new base. */
+    size_t k = 0;
+    while (k + 1 < E->nsnaps && E->snaps[k + 1].pos <= to)
+        k++;
+    if (k) {
+        memmove(E->snaps, E->snaps + k, (E->nsnaps - k) * sizeof *E->snaps);
+        E->nsnaps -= k;
+    }
+}
+
+/* Delivers the best path from base to node `to` and drops the bytes before it. */
+static void emit_path(encoder *E, size_t to) {
+    E->path.count = 0;
+    E->path.v.n = 0;
+    E->path.limit = SIZE_MAX;
+    trace(E, to, E->base, true, &E->run, &E->path);
+    for (size_t k = E->path.v.n; k-- > 0 && !E->oom && !E->stop;)
+        deliver(E, E->path.v.v[k]);
+    drop_before(E, to);
+}
+
+/* Emits the prefix of the word that every surviving path shares. The final
+ * best path has a node in (front - span, front], and every position up to
+ * front is final, so the common ancestor of the reached positions there lies
+ * on it. The prefix stops before a run of unknowns, which may still fuse with
+ * what follows. Linear in the buffered positions. */
+static void settle(encoder *E) {
+    size_t base = E->base, front = E->front;
+    size_t lo = front + 1 > E->span ? front + 1 - E->span : 0;
+    if (lo < base)
+        lo = base;
+    size_t live = 0;
+    for (size_t r = lo; r <= front; r++)
+        if (r == base || E->start[r - base] != UNSET)
+            E->mark[r - base] = 1, live++;
+    size_t a0 = base;
+    for (size_t x = front + 1; x-- > base;) {
+        if (!E->mark[x - base])
+            continue;
+        E->mark[x - base] = 0;
+        if (live == 1) {
+            a0 = x;
+            break;
+        }
+        live--;
+        size_t up = E->start[x - base];
+        if (!E->mark[up - base])
+            E->mark[up - base] = 1, live++;
+    }
+    size_t a = a0;
+    while (a > base && E->id[a - base] == E->t->unk_id)
+        a = E->start[a - base];
+    if (a > base)
+        emit_path(E, a);
+    if (E->oom || E->stop || a0 <= E->base)
+        return;
+    /* [base, a0) is a run of unknowns on the best path. Once it is longer
+     * than any piece it fuses into <unk> whatever follows: keep its origins. */
+    if (E->run.on || a0 - E->base > E->t->max_piece) {
+        uint32_t ob, oe;
+        if (!E->run.on)
+            E->run = (unk_run){true, false, E->ob[0], 0, 0};
+        if (span_nonempty(E, E->base, a0, &ob, &oe)) {
+            if (!E->run.has)
+                E->run.ob = ob;
+            E->run.has = true;
+            E->run.oe = oe;
+        }
+        drop_before(E, a0);
+    }
+}
+
+static void free_checkpoints(encoder *E) {
+    for (size_t i = 0; i < E->ncps; i++)
+        axl_free(E->alloc, E->cps[i].b);
+    E->ncps = 0;
+}
+
+/* Records the forward state at front: lattice and bytes from front - span. */
+static bool add_checkpoint(encoder *E, size_t f, size_t lo, size_t hi, size_t src_pos,
+                           const source *src) {
+    if (E->ncps == E->cps_cap) {
+        size_t cap = E->cps_cap ? E->cps_cap * 2 : 16, bytes;
+        if (axl_mul_overflow(cap, sizeof *E->cps, &bytes))
+            return false;
+        checkpoint *c = axl_realloc(E->alloc, E->cps, bytes);
+        if (!c)
+            return false;
+        E->cps = c;
+        E->cps_cap = cap;
+    }
+    size_t nb = hi - lo, np = nb + 1;
+    size_t per = 1 + 3 * sizeof(uint32_t) + sizeof(double) + sizeof(size_t), bytes;
+    if (axl_mul_overflow(np, per, &bytes))
+        return false;
+    uint8_t *mem = axl_malloc(E->alloc, bytes);
+    if (!mem)
+        return false;
+    checkpoint *c = &E->cps[E->ncps++];
+    *c = (checkpoint){f, lo, hi, src_pos, *src, NULL, NULL, NULL, NULL, NULL, NULL};
+    size_t i = lo - E->base;
+    c->score = (double *)(void *)mem;
+    c->start = (size_t *)(void *)(mem + np * sizeof(double));
+    c->ob = (uint32_t *)(void *)(mem + np * (sizeof(double) + sizeof(size_t)));
+    c->oe = c->ob + np;
+    c->id = c->oe + np;
+    c->b = mem; /* the block; bytes follow the id array */
+    uint8_t *bytes_at = (uint8_t *)(c->id + np);
+    memcpy(c->score, E->score + i, np * sizeof *c->score);
+    memcpy(c->start, E->start + i, np * sizeof *c->start);
+    memcpy(c->ob, E->ob + i, nb * sizeof *c->ob);
+    memcpy(c->oe, E->oe + i, nb * sizeof *c->oe);
+    memcpy(c->id, E->id + i, np * sizeof *c->id);
+    memcpy(bytes_at, E->b + i, nb);
+    return true;
+}
+
+/* Switches the word to checkpoints: the source snapshot at or before base
+ * regenerates it, and the best path through base (a settled node) needs
+ * nothing before it. */
+static void defer_word(encoder *E) {
+    E->deferred = true;
+    E->base_run = E->run;
+    E->run.on = false;
+    const snapshot *s = &E->snaps[0];
+    if (!add_checkpoint(E, E->base, E->base, E->base, s->pos, &s->src)) {
+        E->oom = true;
+        return;
+    }
+    E->last_cp = E->base;
+    E->nsnaps = 0;
+}
+
+/* Relaxes what the buffered bytes allow; `final` at the end of the word. */
+static void advance(encoder *E, bool final, const source *src) {
+    while (!E->oom && !E->stop && E->front < E->base + E->n &&
+           (final || E->base + E->n - E->front >= E->span)) {
+        relax(E, E->front);
+        E->front += lead_len(E->b[E->front - E->base]);
+        if (final)
+            continue;
+        if (!E->deferred) {
+            if (E->front >= E->next_settle) {
+                size_t before = E->base;
+                settle(E);
+                /* Back off while nothing settles, so attempts stay linear. */
+                size_t gap = E->base == before ? E->front - E->base : 0;
+                E->next_settle = E->front + (gap > SETTLE_BYTES ? gap : SETTLE_BYTES);
+            }
+            if (E->n > WORD_LIMIT && !E->oom && !E->stop)
+                defer_word(E);
+        } else {
+            if (E->front - E->last_cp >= SEGMENT) {
+                E->last_cp = E->front;
+                size_t lo = E->front - E->span > E->base ? E->front - E->span : E->base;
+                if (!add_checkpoint(E, E->front, lo, E->base + E->n, E->base + E->n, src))
+                    E->oom = true;
+            }
+            if (E->front - E->base > SEGMENT + E->span)
+                drop_before(E, E->front - E->span);
+        }
+    }
+}
+
+/* Loads checkpoint j into the buffer and regenerates its bytes up to `to`. */
+static void load_segment(encoder *E, const checkpoint *c, size_t to) {
+    size_t nb = c->hi - c->lo, np = nb + 1;
+    E->base = c->lo;
+    E->n = 0;
+    if (!word_reserve(E, nb + (to > c->hi ? to - c->hi : 0) + 4)) {
+        E->oom = true;
+        return;
+    }
+    memcpy(E->score, c->score, np * sizeof *E->score);
+    memcpy(E->start, c->start, np * sizeof *E->start);
+    memcpy(E->id, c->id, np * sizeof *E->id);
+    memcpy(E->ob, c->ob, nb * sizeof *E->ob);
+    memcpy(E->oe, c->oe, nb * sizeof *E->oe);
+    memcpy(E->b, (const uint8_t *)(c->id + np), nb);
+    memset(E->mark, 0, np);
+    E->n = nb;
+    source S = c->src;
+    size_t pos = c->src_pos;
+    unit u;
+    while (pos < to && !E->oom && source_next(E->in, &S, &u)) {
+        if (pos >= c->hi)
+            word_append(E, u.b, u.n, u.ob, u.oe);
+        pos += u.n;
+    }
+}
+
+/* Finishes a checkpointed word: traces the best path back segment by
+ * segment, regenerating and relaxing each one again. */
+static void finish_deferred(encoder *E) {
+    size_t end = E->base + E->n;
+    ring r = {{E->alloc, NULL, 0, 0}, 0, 0};
+    r.limit = E->keep > E->total ? E->keep - E->total : 0;
+    if (!E->count_all && r.limit < SIZE_MAX)
+        r.limit++;
+    E->cy.on = false;
+    size_t node = end;
+    for (size_t j = E->ncps; j-- > 0 && !E->oom;) {
+        const checkpoint *c = &E->cps[j];
+        size_t limit = j + 1 < E->ncps ? E->cps[j + 1].f : end;
+        load_segment(E, c, limit); /* tokens ending by limit need no byte past it */
+        for (size_t x = c->f; x < limit && !E->oom;) {
+            relax(E, x);
+            x += lead_len(E->b[x - E->base]);
+        }
+        if (!E->oom)
+            node = trace(E, node, c->f, j == 0, &E->base_run, &r);
+    }
+    size_t n_out = r.count < r.limit ? r.count : r.limit;
+    for (size_t k = 0; k < n_out && !E->oom && !E->stop; k++)
+        deliver(E, r.v.v[(r.count - 1 - k) % (r.limit ? r.limit : 1)]);
+    if (E->count_all && !E->oom)
+        E->total += r.count - n_out;
+    axl_free(E->alloc, r.v.v);
+    free_checkpoints(E);
+}
+
+static void word_end(encoder *E) {
+    if (E->oom || E->stop || (!E->n && !E->run.on && !E->deferred))
+        return;
+    advance(E, true, NULL);
+    if (E->oom || E->stop)
+        return;
+    if (E->deferred)
+        finish_deferred(E);
+    else
+        emit_path(E, E->base + E->n);
+}
+
+static void word_begin(encoder *E, const source *src) {
+    E->base = E->n = E->front = 0;
+    E->next_settle = SETTLE_BYTES;
+    E->run.on = false;
+    E->deferred = false;
+    E->score[0] = 0.0;
+    E->start[0] = UNSET;
+    E->mark[0] = 0;
+    E->nsnaps = 0;
+    E->snaps[E->nsnaps++] = (snapshot){0, *src};
+}
+
+static void add_snapshot(encoder *E, const source *src) {
+    size_t pos = E->base + E->n;
+    if (E->deferred || pos - E->snaps[E->nsnaps - 1].pos < SNAPSHOT_BYTES)
+        return;
+    if (E->nsnaps == E->snaps_cap) {
+        size_t cap = E->snaps_cap * 2, bytes;
+        if (axl_mul_overflow(cap, sizeof *E->snaps, &bytes)) {
+            E->oom = true;
+            return;
+        }
+        snapshot *s = axl_realloc(E->alloc, E->snaps, bytes);
+        if (!s) {
+            E->oom = true;
+            return;
+        }
+        E->snaps = s;
+        E->snaps_cap = cap;
+    }
+    E->snaps[E->nsnaps++] = (snapshot){pos, *src};
+}
+
+/* Normalizes, pre-tokenizes and segments one text: content tokens only. Keeps
+ * the first `keep` tokens in *out. With count_all, *total is the exact token
+ * count; otherwise encoding stops one token past `keep` (*total = keep + 1). */
 static axl_status encode_content(const axl_tokenizer *t, const axl_alloc *alloc, const char *text,
-                                 size_t length, toks *out) {
-    out->alloc = alloc;
+                                 size_t length, size_t keep, bool count_all, toks *out,
+                                 size_t *total) {
+    *out = (toks){alloc, NULL, 0, 0};
+    *total = 0;
     if (length && !text)
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "tokenize: NULL text");
     if (length > AXL_MAX_TEXT_BYTES)
@@ -977,71 +1528,78 @@ static axl_status encode_content(const axl_tokenizer *t, const axl_alloc *alloc,
     const uint8_t *s = (const uint8_t *)text;
     if (!utf8_valid(s, length))
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "tokenize: text is not valid UTF-8");
-    nbuf a = {alloc, NULL, NULL, NULL, 0, 0, false, false}, b = a;
-    lattice L = {NULL, NULL, NULL};
-    axl_status st = AXL_OK;
-    normalize_precompiled(t, s, length, &a);
-    if (t->strip_right)
-        strip_right(&a);
-    metaspace(&a, &b);
-    bool too_long = a.too_long || b.too_long, oom = a.oom || b.oom;
-    nb_free(&a); /* consumed: release before the lattice is allocated */
-    a = (nbuf){alloc, NULL, NULL, NULL, 0, 0, false, false};
-    if (too_long || b.n >= INT32_MAX) {
-        st = axl_fail(AXL_ERROR_REQUEST, "tokenize: normalized text too long");
-        goto done;
-    }
-    if (oom)
-        goto oom;
-    if (b.n) {
-        L.score = axl_malloc(alloc, (b.n + 1) * sizeof *L.score);
-        L.start = axl_malloc(alloc, (b.n + 1) * sizeof *L.start);
-        L.id = axl_malloc(alloc, (b.n + 1) * sizeof *L.id);
-        if (!L.score || !L.start || !L.id)
-            goto oom;
-        /* Metaspace split, MergedWithNext: every "▁" starts a new word. */
-        size_t ws = 0;
-        for (size_t i = 3; i <= b.n; i++) {
-            if (i == b.n || (b.b[i] == META[0] && i + 3 <= b.n && b.b[i + 1] == META[1] &&
-                             b.b[i + 2] == META[2])) {
-                if (!viterbi(t, &b, ws, i, &L, out))
-                    goto oom;
-                ws = i;
-            }
+    source_in in = {t, s, length};
+    encoder E = {0};
+    E.t = t;
+    E.alloc = alloc;
+    E.in = &in;
+    E.span = t->max_piece > 4 ? t->max_piece : 4;
+    E.out = *out;
+    E.path = (ring){{alloc, NULL, 0, 0}, SIZE_MAX, 0};
+    E.keep = keep;
+    E.count_all = count_all;
+    E.snaps_cap = 16;
+    E.snaps = axl_malloc(alloc, E.snaps_cap * sizeof *E.snaps);
+    E.cy.bytes = axl_malloc(alloc, t->max_piece + 1);
+    source S = {0}, prev;
+    if (!E.snaps || !E.cy.bytes || !word_reserve(&E, 256))
+        E.oom = true;
+    else
+        word_begin(&E, &S);
+    unit u;
+    while (!E.oom && !E.stop) {
+        prev = S;
+        if (!source_next(&in, &S, &u))
+            break;
+        if (unit_is(&u, META, 3) && (E.n || E.run.on || E.deferred)) {
+            word_end(&E); /* Metaspace split: every "▁" starts a new word */
+            if (E.oom || E.stop)
+                break;
+            word_begin(&E, &prev);
         }
+        word_append(&E, u.b, u.n, u.ob, u.oe);
+        add_snapshot(&E, &S);
+        advance(&E, false, &S);
     }
-    goto done;
-oom:
-    st = axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenize: out of memory");
-    axl_free(alloc, out->v);
-    out->v = NULL;
-    out->n = out->cap = 0;
-done:
-    nb_free(&a);
-    nb_free(&b);
-    axl_free(alloc, L.score);
-    axl_free(alloc, L.start);
-    axl_free(alloc, L.id);
-    return st;
+    word_end(&E);
+    free_checkpoints(&E);
+    axl_free(alloc, E.cps);
+    axl_free(alloc, E.snaps);
+    axl_free(alloc, E.cy.bytes);
+    axl_free(alloc, E.b);
+    axl_free(alloc, E.mark);
+    axl_free(alloc, E.ob);
+    axl_free(alloc, E.oe);
+    axl_free(alloc, E.id);
+    axl_free(alloc, E.score);
+    axl_free(alloc, E.start);
+    axl_free(alloc, E.path.v.v);
+    if (E.oom) {
+        axl_free(alloc, E.out.v);
+        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenize: out of memory");
+    }
+    *out = E.out;
+    *total = E.total;
+    return AXL_OK;
 }
 
 /* ---- post-processing -------------------------------------------------------- */
 
 axl_status axl_tokenizer_encode(const axl_tokenizer *t, const axl_alloc *alloc, const char *text,
                                 size_t length, bool add_special, uint32_t max_tokens,
-                                axl_token_list *out) {
+                                bool count_all, axl_token_list *out) {
     *out = (axl_token_list){0};
     if (add_special && max_tokens == 1)
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT,
                         "tokenize: max_tokens must be at least 2 with special tokens");
-    toks c = {alloc, NULL, 0, 0};
-    axl_status s = encode_content(t, alloc, text, length, &c);
-    if (s)
-        return s;
     size_t extra = add_special ? 2 : 0;
     size_t budget = max_tokens ? max_tokens - extra : SIZE_MAX;
-    size_t keep = c.n < budget ? c.n : budget;
-    size_t total = keep + extra;
+    toks c;
+    size_t n;
+    axl_status s = encode_content(t, alloc, text, length, budget, count_all, &c, &n);
+    if (s)
+        return s;
+    size_t keep = c.n, total = keep + extra;
     axl_token *v = axl_malloc(alloc, (total ? total : 1) * sizeof *v);
     if (!v) {
         axl_free(alloc, c.v);
@@ -1058,8 +1616,8 @@ axl_status axl_tokenizer_encode(const axl_tokenizer *t, const axl_alloc *alloc, 
     axl_free(alloc, c.v);
     out->tokens = v;
     out->count = total;
-    out->untruncated_count = c.n + extra;
-    out->truncated = keep < c.n;
+    out->untruncated_count = n + extra;
+    out->truncated = keep < n;
     return AXL_OK;
 }
 
@@ -1070,36 +1628,37 @@ axl_status axl_tokenizer_encode_pair(const axl_tokenizer *t, const axl_alloc *al
     if (max_tokens && max_tokens < 4)
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT,
                         "tokenize: max_tokens must be at least 4 for a pair");
-    toks x = {alloc, NULL, 0, 0}, y = {alloc, NULL, 0, 0};
-    axl_status s = encode_content(t, alloc, a, a_len, &x);
+    /* longest_first compares the full lengths, so both texts are counted to
+     * the end; neither keeps more than the content budget. */
+    size_t m = max_tokens ? (size_t)max_tokens - 4 : SIZE_MAX;
+    toks x, y;
+    size_t nx, ny;
+    axl_status s = encode_content(t, alloc, a, a_len, m, true, &x, &nx);
     if (s)
         return s;
-    s = encode_content(t, alloc, b, b_len, &y);
+    s = encode_content(t, alloc, b, b_len, m, true, &y, &ny);
     if (s) {
         axl_free(alloc, x.v);
         return s;
     }
     /* truncate_encodings, LongestFirst, on the content budget max - 4. */
-    size_t n1 = x.n, n2 = y.n;
-    if (max_tokens) {
-        size_t m = max_tokens - 4;
-        if (n1 + n2 > m) {
-            size_t lo = n1 < n2 ? n1 : n2, hi;
-            bool swap = n1 > n2;
-            if (lo > m)
-                hi = lo;
-            else
-                hi = lo > m - lo ? lo : m - lo;
-            if (lo + hi > m) {
-                lo = m / 2;
-                hi = lo + m % 2;
-            }
-            size_t k1 = swap ? hi : lo, k2 = swap ? lo : hi;
-            if (k1 < n1)
-                n1 = k1;
-            if (k2 < n2)
-                n2 = k2;
+    size_t n1 = nx, n2 = ny;
+    if (max_tokens && n1 + n2 > m) {
+        size_t lo = n1 < n2 ? n1 : n2, hi;
+        bool swap = n1 > n2;
+        if (lo > m)
+            hi = lo;
+        else
+            hi = lo > m - lo ? lo : m - lo;
+        if (lo + hi > m) {
+            lo = m / 2;
+            hi = lo + m % 2;
         }
+        size_t k1 = swap ? hi : lo, k2 = swap ? lo : hi;
+        if (k1 < n1)
+            n1 = k1;
+        if (k2 < n2)
+            n2 = k2;
     }
     size_t total = n1 + n2 + 4;
     axl_token *v = axl_malloc(alloc, total * sizeof *v);
@@ -1121,8 +1680,8 @@ axl_status axl_tokenizer_encode_pair(const axl_tokenizer *t, const axl_alloc *al
     v[k++] = (axl_token){AXL_TOKEN_EOS, (uint32_t)b_len, (uint32_t)b_len};
     out->tokens = v;
     out->count = total;
-    out->untruncated_count = x.n + y.n + 4;
-    out->truncated = n1 < x.n || n2 < y.n;
+    out->untruncated_count = nx + ny + 4;
+    out->truncated = n1 < nx || n2 < ny;
     axl_free(alloc, x.v);
     axl_free(alloc, y.v);
     return AXL_OK;
