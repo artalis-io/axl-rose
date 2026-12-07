@@ -13,6 +13,7 @@
 | `tools/` | Offline converter, golden and float64 reference generators, tokenizer and retrieval qualification harnesses | Python is development tooling only, never a runtime dependency. See [tools/README.md](../tools/README.md). |
 | `config/sources.mk` | Canonical source membership and private include order | The single source inventory. |
 | `mk/toolchain.mk` | Compiler, warning and numerical policy (`-ffp-contract=off`) | The root `Makefile` stays the only entry point. |
+| `logo.png`, `logo-small.png` | Project logo (README) and padded 1280×640 social preview under 1 MB | Artwork only. |
 | `docs/` | Architecture, decisions, dated validation receipts | Not executable proof; receipts point to reproducible commands. |
 
 ```mermaid

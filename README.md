@@ -1,5 +1,7 @@
 # Axl Rose
 
+![Axl Rose logo](logo.png)
+
 > Welcome to the jungle of documents. We've got fun and games — and ranked evidence.
 
 Axl Rose is a C11 inference library for the **XLM-RoBERTa (XLM-R)** encoder
@@ -23,6 +25,16 @@ Axl Rose is the retrieval engine of the Artalis stack:
 | [Inkleberry Finn](https://github.com/artalis-io/inkleberry) | Reasoning and generation |
 | [Jev Bush](https://github.com/artalis-io/jev-bush) | Probabilistic decisions |
 | **Axl Rose** | Retrieval intelligence |
+
+### The name
+
+Jev Bush is the System 1 decision engine. Inkleberry Finn runs Inkling-2-Mini,
+with Small coming soon. The stack was still missing an embedding and reranking
+engine. Meet Axl Rose. 🌹
+
+The engine is built on XLM-RoBERTa, so XLM-R, which reads as "Axl Rose". The
+mascot is an axolotl rock star stuck in the '80s. Like its siblings, Axl Rose
+is a native C11 engine that will be verified with CRust, Lean and TLA+.
 
 The library computes embeddings, sparse weights and scores. Storage,
 quantisation policy, candidate selection, fusion and provenance belong to the
