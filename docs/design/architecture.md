@@ -160,7 +160,7 @@ eps 1e-5, 8,194 absolute positions, one token type, vocabulary 250,002.
 | NEON | **Bit-identical** to scalar: same lanes, separate multiply and add, the canonical combine (M3, qualified). |
 | AVX2 | **Bit-identical** to scalar (M3, qualified on a Threadripper 9980X; byte-identical to arm64 NEON). |
 | NEON-FMA, AVX2-FMA | Opt-in only: fused multiply-add, last-bit differences, tolerance-qualified like Jev Bush's fast-math. |
-| CUDA | Tolerance-qualified. Used for bulk ingestion and reranking throughput. |
+| CUDA | **Tolerance-qualified** (M4, GB10). cuBLAS FP32 GEMMs (no TF32) and FP32 kernels; selected with `kernels = "cuda"` or `"cuda:N"`. Results may differ in the last bits with batch composition. Heads run on the CPU. Used for bulk ingestion and reranking throughput. |
 
 Tolerance gates, against the scalar backend and against the reference
 (FlagEmbedding / transformers FP32):
@@ -217,8 +217,9 @@ custom allocator and log callback are accepted, as in `jb_model_load_ex`.
 See [project structure](../project-structure.md). The source groups are
 `src/core` (foundation, JSON), `src/model` (artefacts, safetensors, graphemes,
 tokenizer, model API) and `src/engine` (kernels, encoder, heads, sessions).
-The SIMD tiers (M3) and CUDA (M4) will add `src/engine/kernels_{neon,avx2}.c`
-and `src/cuda/`, keeping `kernels.h` as the canonical scalar definition.
+The SIMD tiers (M3) added `src/engine/kernels_linear.c` and `kernels_vec.h`,
+and CUDA (M4) added `src/cuda/`; `kernels.h` stays the canonical scalar
+definition.
 
 ## 10. Milestones
 

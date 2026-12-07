@@ -16,6 +16,7 @@ torch, transformers 5.26, tokenizers 0.23.3, FlagEmbedding).
 | `reference_f64.py` | Independent float64 numpy XLM-R forward pass, the ground truth for long sequences |
 | `golden_rerank.py` | Generates M2 reranker golden fixtures (pair ids for both truncation policies; FP32 and float64 logits) |
 | `rerank_gate.py` | M2 practitioner gate: prepares first-stage candidate pairs and reference logits, then compares Axl Rose's ranking |
+| `compare_embed.py` | Backend gate: compares two `axl-embed` outputs (dense cosine, sparse ids and weights, token counts); standard library only |
 | `compare_retrieval.py` | M1 retrieval gate: Axl Rose vs Phase 0 reference vectors and nDCG on a qualification set |
 
 Generated references, fixtures, corpora and model artefacts stay outside the

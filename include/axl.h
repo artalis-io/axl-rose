@@ -169,7 +169,9 @@ typedef struct {
     /* CPU kernel tier: NULL selects the best canonical tier ("neon" on arm64,
      * "avx2" on x86-64 CPUs that have it, else "scalar"); canonical tiers are
      * bit-identical to "scalar", the reference. "neon-fma" and "avx2-fma" are
-     * opt-in, faster, and differ in the last bits (tolerance-qualified). */
+     * opt-in, faster, and differ in the last bits (tolerance-qualified).
+     * "cuda" or "cuda:N" runs the encoder on GPU N (builds with CUDA=1 only):
+     * tolerance-qualified, and results may depend on batch composition. */
     const char *kernels;
 } axl_session_options;
 

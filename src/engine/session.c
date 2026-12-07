@@ -11,6 +11,9 @@
 
 #include "encoder.h"
 #include "internal.h"
+#ifdef AXL_HAVE_CUDA
+#include "axl_cuda.h"
+#endif
 
 #if defined(_WIN32)
 #error "AXL_EXEC_POOL on Windows is not implemented yet (M3); build with a caller executor"
@@ -151,10 +154,32 @@ struct axl_session {
     axl_workspace ws;
     size_t max_tokens;
     float *token_weights; /* max_tokens */
-    const char *kernels;  /* selected CPU tier */
+    const char *kernels;  /* selected CPU tier, or "cuda" */
+#ifdef AXL_HAVE_CUDA
+    axl_cuda *cuda;       /* GPU backend; heads still run on the CPU */
+    float *hidden;        /* max_tokens * H host rows downloaded from the GPU */
+#endif
 };
 
 const char *axl_session_kernels(const axl_session *s) { return s ? s->kernels : NULL; }
+
+/* "cuda" or "cuda:N" selects the GPU backend; *device gets N (default 0).
+ * Returns 0 for any other name, -1 for a malformed device suffix. */
+static int parse_cuda(const char *name, int *device)
+{
+    *device = 0;
+    if (!name || strncmp(name, "cuda", 4) || (name[4] && name[4] != ':')) return 0;
+    if (!name[4]) return 1;
+    const char *d = name + 5;
+    if (!*d || strlen(d) > 3) return -1;
+    int v = 0;
+    for (; *d; d++) {
+        if (*d < '0' || *d > '9') return -1;
+        v = v * 10 + (*d - '0');
+    }
+    *device = v;
+    return 1;
+}
 
 axl_status axl_session_create(const axl_model *model, const axl_session_options *opt, axl_session **out)
 {
@@ -198,7 +223,19 @@ axl_status axl_session_create(const axl_model *model, const axl_session_options 
         break;
     default: st = axl_fail(AXL_ERROR_INVALID_ARGUMENT, "unknown execution mode %u", (unsigned)o.mode);
     }
-    if (!st) {
+    int device = 0, cuda = st ? 0 : parse_cuda(o.kernels, &device);
+    if (cuda < 0) st = axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_session_options.kernels: malformed \"%s\"", o.kernels);
+    if (!st && cuda) {
+#ifdef AXL_HAVE_CUDA
+        s->exec.linear = axl_linear_select(NULL, NULL); /* CPU-side heads */
+        s->kernels = "cuda";
+        st = axl_cuda_create(axl_model_weights(model), device, max_tokens, &s->cuda);
+        if (!st && !(s->hidden = axl_calloc(a, max_tokens * AXL_HIDDEN, sizeof(float))))
+            st = axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_session_create: out of memory");
+#else
+        st = axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_session_options.kernels: this build has no CUDA backend");
+#endif
+    } else if (!st) {
         const char *chosen = NULL;
         s->exec.linear = axl_linear_select(o.kernels, &chosen);
         if (!s->exec.linear)
@@ -206,8 +243,8 @@ axl_status axl_session_create(const axl_model *model, const axl_session_options 
                           o.kernels);
         else
             s->kernels = chosen;
+        if (!st) st = axl_workspace_init(&s->ws, a, max_tokens, 1);
     }
-    if (!st) st = axl_workspace_init(&s->ws, a, max_tokens, 1);
     if (!st && !(s->token_weights = axl_calloc(a, max_tokens, sizeof(float))))
         st = axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_session_create: out of memory");
     if (st) {
@@ -221,10 +258,30 @@ axl_status axl_session_create(const axl_model *model, const axl_session_options 
 void axl_session_free(axl_session *s)
 {
     if (!s) return;
+#ifdef AXL_HAVE_CUDA
+    axl_cuda_free(s->cuda);
+    axl_free(s->alloc, s->hidden);
+#endif
     pool_destroy(s->pool, s->alloc);
     axl_workspace_free(&s->ws, s->alloc);
     axl_free(s->alloc, s->token_weights);
     axl_free(s->alloc, s);
+}
+
+/* Runs the encoder on packed sequences; *hidden receives the final hidden
+ * states ([n, H]; with cls_only, only each sequence's first row is valid). */
+static axl_status forward(axl_session *s, const uint32_t *ids, const size_t *offsets, size_t nseq, int cls_only,
+                          const float **hidden)
+{
+#ifdef AXL_HAVE_CUDA
+    if (s->cuda) {
+        *hidden = s->hidden;
+        return axl_cuda_forward(s->cuda, ids, offsets, nseq, cls_only, s->hidden);
+    }
+#endif
+    (void)cls_only;
+    *hidden = s->ws.x;
+    return axl_encoder_forward_batch(axl_model_weights(s->model), &s->exec, &s->ws, ids, offsets, nseq, NULL, NULL);
 }
 
 /* ---- embeddings --------------------------------------------------------------------- */
@@ -324,9 +381,11 @@ static axl_status embed_all(axl_session *s, const axl_string *texts, size_t n, u
             offsets[++nseq] = rows;
             i++;
         }
-        st = axl_encoder_forward_batch(axl_model_weights(s->model), &s->exec, &s->ws, ids, offsets, nseq, NULL, NULL);
+        const float *hidden = NULL;
+        /* dense needs only <s>; sparse needs every row */
+        st = forward(s, ids, offsets, nseq, !(outputs & AXL_EMBED_SPARSE), &hidden);
         for (size_t q = 0; q < nseq && !st; q++)
-            st = embed_heads(s, &tl[first + q], s->ws.x + offsets[q] * AXL_HIDDEN, outputs, &e[first + q]);
+            st = embed_heads(s, &tl[first + q], hidden + offsets[q] * AXL_HIDDEN, outputs, &e[first + q]);
     }
 done:
     if (tl)
@@ -449,9 +508,10 @@ static axl_status rerank_all(axl_session *s, axl_string query, const axl_token_l
             offsets[++nseq] = rows;
             i++;
         }
-        st = axl_encoder_forward_batch(axl_model_weights(s->model), &s->exec, &s->ws, packed, offsets, nseq, NULL, NULL);
+        const float *hidden = NULL;
+        st = forward(s, packed, offsets, nseq, 1, &hidden);
         for (size_t k = 0; k < nseq && !st; k++)
-            scores[first + k] = axl_head_rerank(axl_model_weights(s->model), s->ws.x + offsets[k] * AXL_HIDDEN);
+            scores[first + k] = axl_head_rerank(axl_model_weights(s->model), hidden + offsets[k] * AXL_HIDDEN);
     }
 done:
     if (ids)

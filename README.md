@@ -14,7 +14,7 @@ scores** for two models:
   relevance scores.
 
 It runs CPU-first. The tiers are a canonical scalar reference, bit-identical
-NEON and AVX2 tiers, and opt-in FMA tiers. CUDA is planned. It has explicit ownership, recoverable errors and a
+NEON and AVX2 tiers, and opt-in FMA tiers, plus an optional CUDA backend for bulk work. It has explicit ownership, recoverable errors and a
 versioned C interface, and needs no Python or framework at runtime.
 
 Axl Rose is the retrieval engine of the Artalis stack:
@@ -48,7 +48,7 @@ the [architecture](docs/design/architecture.md).
 | M1 | Scalar encoder, dense and sparse heads, sessions and execution modes, `axl_embed` | **Done** ([receipt](docs/validation/m1-encoder-2026-12-07.md)) |
 | M2 | Reranker head, pair truncation policy, `axl_rerank` | **Done** ([receipt](docs/validation/m2-reranker-2026-12-07.md)) |
 | M3 | NEON and AVX2 tiers, batching, vectorised GELU/attention | **Done** ([part 1](docs/validation/m3a-cpu-tiers-2026-12-07.md), [part 2](docs/validation/m3b-avx2-vector-2026-12-07.md)); CPU throughput targets to be set with Hull |
-| M4 | CUDA backend for bulk ingestion and reranking | Next |
+| M4 | CUDA backend for bulk ingestion and reranking | **Done** ([receipt](docs/validation/m4-cuda-2026-12-07.md)); qualified on GB10 |
 | M5 | Hull integration (in Hull) | Planned |
 
 The model choice, storage format and scope rest on the Phase 0 qualification
@@ -96,6 +96,16 @@ order on 108/108 questions, so the reranking gains reproduce.
 | Reproducibility | byte-identical across scalar/NEON/AVX2 tiers, thread counts, batch packing, arm64 and x86-64, clang and GCC |
 | Full-depth practitioner rerank (10,800 pairs) | Phase 0 gains reproduced exactly: +5.8, +10.6, +11.1 nDCG@10 |
 
+**CUDA (M4):** FP32 cuBLAS GEMMs and custom kernels, tolerance-qualified
+against the CPU tiers on a GB10.
+
+| Measure | Result |
+| --- | --- |
+| Embedding, 788 texts / 70,477 tokens vs NEON | dense cosine ≥ 0.9999999986; sparse ≤ 5.5e-5; 0 id mismatches |
+| Throughput, GB10 | **11,600–15,800 tokens/s** (NEON on the same machine: ~1,050–1,080) |
+| Full-depth practitioner rerank (10,800 pairs) | logits ≤ 2.1e-4 from the reference; identical order on 108/108 questions; 7.5 min against 48 min for AVX2 on 32 threads |
+| compute-sanitizer memcheck, synccheck | clean (racecheck pending a dedicated host) |
+
 ## Build
 
 ```sh
@@ -113,6 +123,18 @@ tests take two directories:
 make check AXL_ARTEFACTS=/models/axl AXL_GOLDEN=/models/axl-golden/bge-m3
 make check-long AXL_ARTEFACTS=/models/axl AXL_GOLDEN=/models/axl-golden/bge-m3   # 2,048 and 8,192 tokens
 ```
+
+The CUDA backend is optional. It needs the CUDA toolkit (12.x or 13.x) and
+cuBLAS, and links `-lcublas -lcudart -lstdc++`:
+
+```sh
+make CUDA=1 CUDA_ARCH=121                                  # GB10; 86 = RTX 30xx, 120 = RTX PRO 6000 Blackwell
+make CUDA=1 check-cuda AXL_ARTEFACTS=/models/axl           # GPU vs the CPU tier, tolerance gates
+build/axl-embed /models/axl/bge-m3 in.jsonl out --kernels cuda    # or cuda:N for GPU N
+```
+
+A session selects the GPU with `axl_session_options.kernels = "cuda"`. Builds
+without CUDA reject that name with `AXL_ERROR_INVALID_ARGUMENT`.
 
 AddressSanitizer does not run with Apple's toolchain on the development Mac.
 Run `make sanitize` on Linux. ThreadSanitizer on aarch64 Linux needs

@@ -11,6 +11,21 @@ HEADERS = include/axl.h $(AXL_PRIVATE_HEADERS)
 
 vpath %.c src/core src/model src/engine
 
+# CUDA backend: make CUDA=1 [CUDA_ARCH=121] [CUDA_ROOT=/usr/local/cuda]. Adds
+# src/cuda to libaxl.a; consumers then link -lcudart -lcublas -lstdc++.
+ifeq ($(CUDA),1)
+CUDA_ROOT ?= /usr/local/cuda
+CUDA_ARCH ?= 121
+NVCC = $(CUDA_ROOT)/bin/nvcc
+CUDAFLAGS = -O3 -std=c++17 -gencode arch=compute_$(CUDA_ARCH),code=sm_$(CUDA_ARCH) -Xcompiler -Wall,-Wextra
+CPPFLAGS += -DAXL_HAVE_CUDA -Isrc/cuda
+LIB_OBJ += $(BUILD)/cuda_encoder.o
+HEADERS += $(AXL_CUDA_HEADERS)
+LDLIBS += -L$(CUDA_ROOT)/lib64 -lcublas -lcudart -lstdc++
+$(BUILD)/cuda_encoder.o: src/cuda/encoder.cu $(HEADERS) | $(BUILD)
+	$(NVCC) $(CPPFLAGS) $(CUDAFLAGS) -c $< -o $@
+endif
+
 all: $(BUILD)/libaxl.a $(BUILD)/axl-embed $(BUILD)/axl-rerank $(BUILD)/example_embed $(BUILD)/example_rerank
 
 $(BUILD)/%.o: %.c $(HEADERS) | $(BUILD)
@@ -59,6 +74,10 @@ check: $(addprefix $(BUILD)/,$(AXL_TESTS) $(AXL_FUZZ))
 	    $(BUILD)/test_rerank $(AXL_ARTEFACTS) $(AXL_GOLDEN)/bge-reranker-v2-m3; \
 	else echo "test_encoder/test_api: skipped (set AXL_ARTEFACTS and AXL_GOLDEN)"; fi
 
+# CUDA backend against the CPU tier (tolerance gates); needs CUDA=1 and a GPU.
+check-cuda: $(BUILD)/test_cuda
+	$(BUILD)/test_cuda $(AXL_ARTEFACTS) $(AXL_CUDA_DEVICE)
+
 # Long sequences (2048 and 8192 tokens; several minutes on CPU).
 check-long: $(BUILD)/test_encoder
 	$(BUILD)/test_encoder $(AXL_ARTEFACTS)/bge-m3 $(AXL_GOLDEN)/bge-m3 --long
@@ -70,4 +89,4 @@ sanitize:
 clean:
 	rm -rf build build-asan build-tsan
 
-.PHONY: all check check-long sanitize clean
+.PHONY: all check check-cuda check-long sanitize clean

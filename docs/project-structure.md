@@ -6,6 +6,7 @@
 | `src/core/` | Errors, allocator, arena, file mapping, SHA-256, logging, strict JSON | Shared mechanisms; no model knowledge. `internal.h` is the private contract between modules. |
 | `src/model/` | Artefact manifest and hash validation, safetensors validation, Unicode grapheme segmentation, XLM-R tokenizer, public model and tokenize API | Reads only validated artefacts; no execution. `grapheme_tables.h` is generated (`tools/gen_grapheme_tables.py`). |
 | `src/engine/` | Canonical scalar kernels, SIMD linear tiles (`kernels_linear.c`: scalar, NEON, AVX2, opt-in FMA), bit-identical vector expf/erff/GELU and attention scores (`kernels_vec.h`), encoder weight binding and packed-batch forward pass, heads, sessions, thread pool and caller executor | No file formats or tokenizer policy. `kernels.h` defines the canonical bits that canonical SIMD tiers reproduce exactly. |
+| `src/cuda/` | CUDA encoder backend (`make CUDA=1`): weight upload, cuBLAS FP32 GEMMs, embedding, LayerNorm, GELU and packed-sequence attention kernels | Only `src/engine/session.c` calls it (`axl_cuda.h`); heads stay on the CPU. Tolerance-qualified, not bit-identical. |
 | `cli/` | Thin command-line clients (`axl-embed`) | Public API only; no second implementation. |
 | `examples/` | Public-API consumers | Compile against `include/` only. |
 | `test/` | Unit, conformance (GraphemeBreakTest), tokenizer reference, golden encoder and public API tests | Model-backed tests need external artefacts and fixtures; they never ship weights. |
