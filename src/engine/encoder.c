@@ -7,6 +7,7 @@
 
 #include "encoder.h"
 #include "kernels.h"
+#include "kernels_vec.h"
 
 #define H AXL_HIDDEN
 #define LN_EPS 1e-5f
@@ -191,6 +192,16 @@ static void ln_run(void *arg, size_t begin, size_t end)
 }
 
 typedef struct {
+    float *y;
+} ffn_task;
+
+static void gelu_run(void *arg, size_t begin, size_t end)
+{
+    const ffn_task *t = arg;
+    axl_gelu_inplace(t->y + begin * AXL_FFN, (end - begin) * AXL_FFN);
+}
+
+typedef struct {
     const uint32_t *ids, *pos; /* pos: position of each row within its own sequence */
     const axl_encoder_weights *w;
     float *x;
@@ -226,19 +237,19 @@ static void attn_run(void *arg, size_t begin, size_t end)
         size_t kb = t->kb[i], len = t->ke[i] - kb;
         const float *qi = t->q + i * H + off, *kbase = t->k + kb * H + off, *vbase = t->v + kb * H + off;
         float m = -INFINITY;
-        for (size_t j = 0; j < len; j++) {
-            s[j] = axl_dot8(qi, kbase + j * H, AXL_HEAD_DIM) * 0.125f;
+        axl_scores64(qi, kbase, H, len, 0.125f, s); /* bit-identical to axl_dot8 per key */
+        for (size_t j = 0; j < len; j++)
             if (s[j] > m) m = s[j];
-        }
         /* Keys are accumulated in blocks of KEY_BLOCK (sequential inside a
          * block, blocks then added in order). Plain sequential accumulation
          * over 8k keys lost ~1e-3 relative accuracy against the reference. */
         float l = 0, acc[AXL_HEAD_DIM] = {0};
         for (size_t j0 = 0; j0 < len; j0 += KEY_BLOCK) {
             size_t j1 = j0 + KEY_BLOCK < len ? j0 + KEY_BLOCK : len;
-            float bl = 0, bacc[AXL_HEAD_DIM] = {0};
+            float bl = 0, bacc[AXL_HEAD_DIM] = {0}, pe[KEY_BLOCK];
+            axl_expf_shifted(s + j0, m, pe, j1 - j0); /* vectorised, bit-identical to axl_expf */
             for (size_t j = j0; j < j1; j++) {
-                float p = axl_expf(s[j] - m);
+                float p = pe[j - j0];
                 bl = bl + p;
                 const float *vj = vbase + j * H;
                 for (size_t d = 0; d < AXL_HEAD_DIM; d++) bacc[d] = bacc[d] + p * vj[d];
@@ -286,7 +297,9 @@ axl_status axl_encoder_forward_batch(const axl_encoder_weights *w, const axl_exe
         linear(ex, ws->ctx, n, L->wo, L->bo, ws->tmp, H, H, 0);
         ln_task l1 = {ws->tmp, L->ln1_w, L->ln1_b, ws->x};
         ex->parallel_for(ex->context, n, ln_run, &l1);
-        linear(ex, ws->x, n, L->wi, L->bi, ws->ffn, H, AXL_FFN, 1);
+        linear(ex, ws->x, n, L->wi, L->bi, ws->ffn, H, AXL_FFN, 0);
+        ffn_task ft = {ws->ffn};
+        ex->parallel_for(ex->context, n, gelu_run, &ft); /* vectorised, bit-identical to axl_gelu */
         linear(ex, ws->ffn, n, L->wo2, L->bo2, ws->tmp, AXL_FFN, H, 0);
         ln_task l2 = {ws->tmp, L->ln2_w, L->ln2_b, ws->x};
         ex->parallel_for(ex->context, n, ln_run, &l2);

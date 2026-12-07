@@ -76,7 +76,7 @@ The checks ran on spark-7468 with GCC 13 (aarch64).
   execution modes) and `test_rerank` (batched pairs) are clean.
 - **ThreadSanitizer:** `test_api` is clean.
 
-## Still open in M3
+## Still open in M3 (closed by [part 2](m3b-avx2-vector-2026-12-07.md))
 
 - AVX2/AVX2-FMA qualification and throughput on `core` (x86-64).
 - Vectorised, bit-exact GELU (`erff`) and attention (`exp`, score and value

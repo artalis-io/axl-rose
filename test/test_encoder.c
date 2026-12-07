@@ -18,6 +18,7 @@
 
 #include "encoder.h"
 #include "kernels.h"
+#include "kernels_vec.h"
 
 static int failures;
 static const char *kernels; /* --kernels NAME; NULL = best available */
@@ -89,6 +90,32 @@ static void test_kernels(void)
         if ((u = ulps(axl_tanhf(x), tanhf(x))) > e_tanh) e_tanh = u;
     }
     printf("kernels: max ulp vs libm: expf %.1f, erff %.1f, tanhf %.1f\n", e_exp, e_erf, e_tanh);
+
+    /* Vector expf/erff/gelu must equal the scalar functions bit for bit: sweep
+     * 2^32 / 509 float bit patterns (every exponent, signs, subnormals, inf, nan). */
+    size_t checked = 0, bad_exp = 0, bad_gelu = 0, bad_erf = 0;
+    float in[8], ve[8], vg[8], vr[8];
+    for (uint64_t u = 0; u < (1ull << 32); u += 509 * 8) {
+        for (int l = 0; l < 8; l++) {
+            uint32_t b = (uint32_t)(u + (uint64_t)l * 509);
+            memcpy(&in[l], &b, 4);
+        }
+#if AXL_HAVE_VEC
+        axl_v8_store(ve, axl_v8_expf(axl_v8_load(in)));
+        axl_v8_store(vr, axl_v8_erff(axl_v8_load(in)));
+        axl_v8_store(vg, axl_v8_gelu(axl_v8_load(in)));
+        for (int l = 0; l < 8; l++) {
+            float se = axl_expf(in[l]), sr = axl_erff(in[l]), sg = axl_gelu(in[l]);
+            bad_exp += memcmp(&se, &ve[l], 4) != 0;
+            bad_erf += memcmp(&sr, &vr[l], 4) != 0;
+            bad_gelu += memcmp(&sg, &vg[l], 4) != 0;
+        }
+#endif
+        checked += 8;
+    }
+    printf("kernels: vector expf/erff/gelu vs scalar over %zu bit patterns: %zu/%zu/%zu mismatches\n", checked,
+           bad_exp, bad_erf, bad_gelu);
+    CHECK(!bad_exp && !bad_erf && !bad_gelu, "vector math differs from scalar");
     CHECK(e_exp <= 2 && e_erf <= 2 && e_tanh <= 2, "kernel accuracy");
     CHECK(axl_erff(0) == 0 && axl_erff(INFINITY) == 1 && axl_erff(-INFINITY) == -1, "erf limits");
 }

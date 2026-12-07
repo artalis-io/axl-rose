@@ -158,7 +158,7 @@ eps 1e-5, 8,194 absolute positions, one token type, vocabulary 250,002.
 |---|---|
 | Scalar | Canonical. Fixed reduction order, no FMA contraction (`-ffp-contract=off`). |
 | NEON | **Bit-identical** to scalar: same lanes, separate multiply and add, the canonical combine (M3, qualified). |
-| AVX2 | **Bit-identical** to scalar by the same construction (implemented; qualification on x86 pending). |
+| AVX2 | **Bit-identical** to scalar (M3, qualified on a Threadripper 9980X; byte-identical to arm64 NEON). |
 | NEON-FMA, AVX2-FMA | Opt-in only: fused multiply-add, last-bit differences, tolerance-qualified like Jev Bush's fast-math. |
 | CUDA | Tolerance-qualified. Used for bulk ingestion and reranking throughput. |
 

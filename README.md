@@ -13,9 +13,8 @@ scores** for two models:
 - **bge-reranker-v2-m3** (`BAAI/bge-reranker-v2-m3`, Apache-2.0): cross-encoder
   relevance scores.
 
-It runs CPU-first. The tiers are a canonical scalar reference, a bit-identical
-NEON tier, an AVX2 tier (implemented; qualification pending) and opt-in FMA
-tiers. CUDA is planned. It has explicit ownership, recoverable errors and a
+It runs CPU-first. The tiers are a canonical scalar reference, bit-identical
+NEON and AVX2 tiers, and opt-in FMA tiers. CUDA is planned. It has explicit ownership, recoverable errors and a
 versioned C interface, and needs no Python or framework at runtime.
 
 Axl Rose is the retrieval engine of the Artalis stack:
@@ -48,8 +47,8 @@ the [architecture](docs/design/architecture.md).
 | M0 | Offline converter, validated artefact loading, exact tokenizer | **Done** ([receipt](docs/validation/m0-tokenizer-2026-12-06.md)) |
 | M1 | Scalar encoder, dense and sparse heads, sessions and execution modes, `axl_embed` | **Done** ([receipt](docs/validation/m1-encoder-2026-12-07.md)) |
 | M2 | Reranker head, pair truncation policy, `axl_rerank` | **Done** ([receipt](docs/validation/m2-reranker-2026-12-07.md)) |
-| M3 | NEON and AVX2/FMA tiers, batching, CPU throughput targets | **In progress**: NEON + batching done ([receipt](docs/validation/m3a-cpu-tiers-2026-12-07.md)); AVX2 qualification pending |
-| M4 | CUDA backend for bulk ingestion and reranking | Planned |
+| M3 | NEON and AVX2 tiers, batching, vectorised GELU/attention | **Done** ([part 1](docs/validation/m3a-cpu-tiers-2026-12-07.md), [part 2](docs/validation/m3b-avx2-vector-2026-12-07.md)); CPU throughput targets to be set with Hull |
+| M4 | CUDA backend for bulk ingestion and reranking | Next |
 | M5 | Hull integration (in Hull) | Planned |
 
 The model choice, storage format and scope rest on the Phase 0 qualification
@@ -87,13 +86,15 @@ On the practitioner sets (HU legal, HU medical, HU→EN medical; 1,080 pairs),
 every candidate list ranks exactly as the Phase 0 reference does: identical
 order on 108/108 questions, so the reranking gains reproduce.
 
-**CPU tiers (M3, in progress):**
+**CPU tiers (M3):**
 
 | Measure | Result |
 | --- | --- |
-| Throughput, M1 Max (8 threads) | 76–80 tokens/s scalar → ~260 tokens/s canonical NEON with batching (351 with opt-in NEON FMA) |
-| Throughput, GB10 (20 threads) | 983 tokens/s canonical NEON |
-| Reproducibility | byte-identical across scalar/NEON tiers, thread counts, batch packing, arm64 and x86-64, clang and GCC |
+| Throughput, Threadripper 9980X (16 threads) | **1,423 tokens/s**, canonical AVX2 |
+| Throughput, GB10 (20 threads) | 983 tokens/s, canonical NEON |
+| Throughput, M1 Max (8 threads) | ~285 tokens/s, canonical NEON (76–80 for the M1 scalar reference) |
+| Reproducibility | byte-identical across scalar/NEON/AVX2 tiers, thread counts, batch packing, arm64 and x86-64, clang and GCC |
+| Full-depth practitioner rerank (10,800 pairs) | Phase 0 gains reproduced exactly: +5.8, +10.6, +11.1 nDCG@10 |
 
 ## Build
 
