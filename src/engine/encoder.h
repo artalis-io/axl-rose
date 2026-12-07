@@ -8,17 +8,6 @@
 
 #include "internal.h"
 
-enum {
-    AXL_HIDDEN = 1024,
-    AXL_HEADS = 16,
-    AXL_HEAD_DIM = 64,
-    AXL_FFN = 4096,
-    AXL_LAYERS = 24,
-    AXL_VOCAB = 250002,
-    AXL_POSITIONS = 8194, /* embedding rows; usable tokens = 8192 (positions start at 2) */
-    AXL_MAX_TOKENS = 8192
-};
-
 typedef struct {
     const float *wq, *bq, *wk, *bk, *wv, *bv; /* [H,H] row-major [out,in], [H] */
     const float *wo, *bo, *ln1_w, *ln1_b;

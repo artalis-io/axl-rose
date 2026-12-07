@@ -4,6 +4,8 @@
  */
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
+#elif defined(__MINGW32__) && !defined(__USE_MINGW_ANSI_STDIO)
+#define __USE_MINGW_ANSI_STDIO 1 /* C99 vsnprintf (%zu) on msvcrt as well as UCRT */
 #endif
 #include <errno.h>
 #include <stdio.h>

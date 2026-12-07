@@ -8,11 +8,11 @@ evidence. Numerics and qualification evidence already meet that standard.
 
 | # | Item | State |
 | --- | --- | --- |
-| E1 | CI and lint | **Done** |
-| E2 | Dated C and axis audits, with fixes | In progress |
+| E1 | CI and lint | **Done** (first CI run on push) |
+| E2 | Dated C and axis audits, with fixes | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)) |
 | E3 | Release engineering | Planned |
 | E4 | Formal verification (TLA+, Lean, CRust) | Planned |
-| E5 | Windows | Planned |
+| E5 | Windows | Started (cross-build in CI) |
 | E6 | GPU evidence | Planned |
 | E7 | Agent conventions (`AGENTS.md`, `CLAUDE.md`, audit skills) | **Done** |
 
@@ -26,7 +26,8 @@ permissions:
 - `make lint`: clang-format 18 and `tools/lint.py` (no termination, stdio,
   environment reads or raw allocation in `src/`; no FMA outside the opt-in
   tiers; public-header and client include boundaries; generated banner);
-- CUDA compile and link for sm_121 and sm_86 in the NVIDIA container.
+- CUDA compile and link for sm_121 and sm_86 in the NVIDIA container;
+- Windows x86-64 cross-compile and link (MinGW-w64).
 
 Model-backed and GPU checks need artefacts and hardware, so CI does not run
 them; receipts in `docs/validation/` record them. Open follow-up: a CI job
@@ -35,9 +36,17 @@ on every push.
 
 ## E2. Audits
 
-Run `/c-audit` and `/axis-audit` and record the reports in `docs/audits/`.
-Fix confirmed findings with a regression test each. Repeat after each major
-change, as Inkleberry does.
+Both audits ran on 2026-12-07 and their findings are fixed with regressions
+(see [docs/audits](audits/README.md)). Repeat after each major change, as
+Inkleberry does. Open items they raised:
+- Tokenizer: stop at `max_tokens` instead of normalizing and segmenting the
+  whole text first. That removes the remaining memory proportional to input
+  size (up to ~430x). It touches the exact-tokenizer gate, so rerun the M0
+  references.
+- Floating-point environment: keep it a documented requirement, or set
+  round-to-nearest without FTZ/DAZ around library tasks.
+- Run `test_device_restore` (`check-cuda`) on a multi-GPU host.
+- Test the caller executor on the rerank path.
 
 ## E3. Release engineering
 
@@ -68,8 +77,11 @@ Best started after E2 and E3, on an audited and frozen API.
 
 ## E5. Windows
 
-A Windows thread pool and file mapping, MSVC and clang-cl builds in CI.
-This also enables GPU tests on edge (RTX 3090 Ti).
+The library and examples already cross-compile for Windows (MinGW-w64, CI),
+and file mapping has a Windows implementation. Still to do: a Windows thread
+pool (`AXL_EXEC_POOL` currently fails at session creation there), MSVC and
+clang-cl builds, and running the tests on Windows. This also enables GPU tests
+on edge (RTX 3090 Ti).
 
 ## E6. GPU evidence
 

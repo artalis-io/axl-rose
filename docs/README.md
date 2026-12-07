@@ -12,6 +12,7 @@
 | [M3 part 1 receipt](validation/m3a-cpu-tiers-2026-12-07.md) | NEON tier, packed batching, FMA opt-in; exactness and throughput |
 | [M3 part 2 receipt](validation/m3b-avx2-vector-2026-12-07.md) | AVX2 qualification, vectorised GELU and attention, full-depth practitioner rerank |
 | [M4 CUDA receipt](validation/m4-cuda-2026-12-07.md) | CUDA backend: tolerance gates, full-depth rerank on the GPU, sanitizers, throughput |
+| [Audits](audits/README.md) | Dated C and architecture-axis audits with their fixes |
 | [Tools](../tools/README.md) | Development tools: converter, reference generators, qualification harnesses |
 
 Current contracts live in `docs/` and proposals in `docs/design/`. Dated

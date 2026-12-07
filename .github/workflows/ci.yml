@@ -53,6 +53,18 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y clang-format-18
       - run: make lint
 
+  windows-cross:
+    # MinGW-w64 build of the library and examples; compile and link only.
+    # The internal pool needs POSIX threads, so on Windows AXL_EXEC_POOL fails at
+    # session creation until the Windows pool lands (docs/roadmap.md, E5).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - run: sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64-posix
+      - run: >-
+          make -j4 BUILD=build-mingw CC=x86_64-w64-mingw32-gcc-posix AR=x86_64-w64-mingw32-ar
+          build-mingw/libaxl.a build-mingw/example_embed build-mingw/example_rerank
+
   cuda-build:
     # Compilation and linking only; not a GPU qualification.
     runs-on: ubuntu-24.04

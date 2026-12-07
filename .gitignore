@@ -9,4 +9,5 @@ __pycache__/
 /build-asan/
 /build-tsan/
 /build-fuzz/
+/build-mingw/
 .claude/settings.local.json

@@ -15,10 +15,17 @@
 #include "axl_cuda.h"
 #endif
 
+/* The internal pool uses POSIX threads. Without them (Windows, for now) the
+ * library still builds: AXL_EXEC_SERIAL and AXL_EXEC_CALLER work, and
+ * AXL_EXEC_POOL fails at session creation. */
 #if defined(_WIN32)
-#error "AXL_EXEC_POOL on Windows is not implemented yet (M3); build with a caller executor"
-#endif
+#define AXL_HAVE_POOL 0
+#else
+#define AXL_HAVE_POOL 1
 #include <pthread.h>
+#endif
+
+#if AXL_HAVE_POOL
 
 /* ---- bounded thread pool --------------------------------------------------------
  * Workers and the calling thread claim chunks of the current job under a
@@ -147,6 +154,24 @@ static axl_status pool_create(const axl_alloc *a, size_t workers, pool **out) {
     *out = p;
     return AXL_OK;
 }
+#else
+typedef struct pool pool;
+
+static void pool_for(void *context, size_t n, axl_task_fn fn, void *arg) {
+    (void)context, (void)n, (void)fn, (void)arg;
+}
+
+static void pool_destroy(pool *p, const axl_alloc *a) {
+    (void)p, (void)a;
+}
+
+static axl_status pool_create(const axl_alloc *a, size_t workers, pool **out) {
+    (void)a, (void)workers;
+    *out = NULL;
+    return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "AXL_EXEC_POOL is not available on this platform "
+                                                "yet; use AXL_EXEC_SERIAL or AXL_EXEC_CALLER");
+}
+#endif
 
 /* ---- sessions --------------------------------------------------------------------- */
 

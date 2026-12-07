@@ -10,15 +10,10 @@
 #include "encoder.h"
 #include "internal.h"
 
-#define AXL_VERSION_STRING "0.1.0-m0"
+#ifndef AXL_VERSION_STRING /* the Makefile passes the VERSION file */
+#define AXL_VERSION_STRING "0.1.0-dev"
+#endif
 #define FORMAT "axl-rose-artefact/1"
-#define LAYERS 24u
-#define HIDDEN 1024u
-#define HEADS 16u
-#define FFN 4096u
-#define VOCAB 250002u
-#define POSITIONS 8194u
-#define MAX_TOKENS (POSITIONS - 2u) /* RoBERTa positions start at padding_idx + 1 = 2 */
 #define MAX_MANIFEST (1u << 20)
 #define MAX_TOKENIZER_JSON (64u << 20)
 
@@ -60,103 +55,6 @@ uint32_t axl_api_version(void) {
     return AXL_API_VERSION;
 }
 
-/* ---- expected tensor table -------------------------------------------------- */
-
-typedef struct {
-    char name[64];
-    uint32_t rank;
-    uint64_t shape[2];
-} expected_tensor;
-
-static size_t add(expected_tensor *t, size_t n, const char *name, uint64_t d0, uint64_t d1) {
-    snprintf(t[n].name, sizeof t[n].name, "%s", name);
-    t[n].rank = d1 ? 2 : 1;
-    t[n].shape[0] = d0;
-    t[n].shape[1] = d1;
-    return n + 1;
-}
-
-/* Canonical names written by tools/convert.py. Returns the count. */
-static size_t expected_table(axl_model_kind kind, expected_tensor *t) {
-    size_t n = 0;
-    n = add(t, n, "embeddings.word_embeddings.weight", VOCAB, HIDDEN);
-    n = add(t, n, "embeddings.position_embeddings.weight", POSITIONS, HIDDEN);
-    n = add(t, n, "embeddings.token_type_embeddings.weight", 1, HIDDEN);
-    n = add(t, n, "embeddings.LayerNorm.weight", HIDDEN, 0);
-    n = add(t, n, "embeddings.LayerNorm.bias", HIDDEN, 0);
-    static const char *const qkv[3] = {"query", "key", "value"};
-    for (unsigned i = 0; i < LAYERS; i++) {
-        char b[64];
-        for (int m = 0; m < 3; m++) {
-            snprintf(b, sizeof b, "encoder.layer.%u.attention.self.%s.weight", i, qkv[m]);
-            n = add(t, n, b, HIDDEN, HIDDEN);
-            snprintf(b, sizeof b, "encoder.layer.%u.attention.self.%s.bias", i, qkv[m]);
-            n = add(t, n, b, HIDDEN, 0);
-        }
-        snprintf(b, sizeof b, "encoder.layer.%u.attention.output.dense.weight", i);
-        n = add(t, n, b, HIDDEN, HIDDEN);
-        snprintf(b, sizeof b, "encoder.layer.%u.attention.output.dense.bias", i);
-        n = add(t, n, b, HIDDEN, 0);
-        snprintf(b, sizeof b, "encoder.layer.%u.attention.output.LayerNorm.weight", i);
-        n = add(t, n, b, HIDDEN, 0);
-        snprintf(b, sizeof b, "encoder.layer.%u.attention.output.LayerNorm.bias", i);
-        n = add(t, n, b, HIDDEN, 0);
-        snprintf(b, sizeof b, "encoder.layer.%u.intermediate.dense.weight", i);
-        n = add(t, n, b, FFN, HIDDEN);
-        snprintf(b, sizeof b, "encoder.layer.%u.intermediate.dense.bias", i);
-        n = add(t, n, b, FFN, 0);
-        snprintf(b, sizeof b, "encoder.layer.%u.output.dense.weight", i);
-        n = add(t, n, b, HIDDEN, FFN);
-        snprintf(b, sizeof b, "encoder.layer.%u.output.dense.bias", i);
-        n = add(t, n, b, HIDDEN, 0);
-        snprintf(b, sizeof b, "encoder.layer.%u.output.LayerNorm.weight", i);
-        n = add(t, n, b, HIDDEN, 0);
-        snprintf(b, sizeof b, "encoder.layer.%u.output.LayerNorm.bias", i);
-        n = add(t, n, b, HIDDEN, 0);
-    }
-    if (kind == AXL_MODEL_BGE_M3) {
-        n = add(t, n, "sparse_linear.weight", 1, HIDDEN);
-        n = add(t, n, "sparse_linear.bias", 1, 0);
-    } else {
-        n = add(t, n, "classifier.dense.weight", HIDDEN, HIDDEN);
-        n = add(t, n, "classifier.dense.bias", HIDDEN, 0);
-        n = add(t, n, "classifier.out_proj.weight", 1, HIDDEN);
-        n = add(t, n, "classifier.out_proj.bias", 1, 0);
-    }
-    return n;
-}
-
-#define MAX_EXPECTED (5 + 16 * LAYERS + 4)
-
-static axl_status check_tensors(const axl_model *m) {
-    expected_tensor *exp = axl_malloc(&m->alloc, MAX_EXPECTED * sizeof *exp);
-    if (!exp)
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "out of memory");
-    size_t n = expected_table(m->kind, exp);
-    axl_status s = AXL_OK;
-    if (m->tensors.count != n) {
-        s = axl_fail(AXL_ERROR_MODEL, "model.safetensors: %zu tensors, expected %zu",
-                     m->tensors.count, n);
-        goto done;
-    }
-    for (size_t i = 0; i < n; i++) {
-        const axl_tensor *x = axl_safetensors_find(&m->tensors, exp[i].name);
-        if (!x) {
-            s = axl_fail(AXL_ERROR_MODEL, "model.safetensors: missing tensor %s", exp[i].name);
-            goto done;
-        }
-        if (x->dtype != AXL_DTYPE_F32 || x->rank != exp[i].rank || x->shape[0] != exp[i].shape[0] ||
-            (exp[i].rank == 2 && x->shape[1] != exp[i].shape[1])) {
-            s = axl_fail(AXL_ERROR_MODEL, "model.safetensors: %s has unexpected dtype or shape",
-                         exp[i].name);
-            goto done;
-        }
-    }
-done:
-    axl_free(&m->alloc, exp);
-    return s;
-}
-
 /* ---- manifest ------------------------------------------------------------- */
 
 static bool is_hex64(const axl_json *v) {
@@ -174,8 +72,8 @@ static bool geometry_ok(const axl_json *g) {
     static const struct {
         const char *k;
         uint64_t v;
-    } want[] = {{"layers", LAYERS},    {"hidden", HIDDEN}, {"heads", HEADS},
-                {"intermediate", FFN}, {"vocab", VOCAB},   {"positions", POSITIONS}};
+    } want[] = {{"layers", AXL_LAYERS},    {"hidden", AXL_HIDDEN}, {"heads", AXL_HEADS},
+                {"intermediate", AXL_FFN}, {"vocab", AXL_VOCAB},   {"positions", AXL_POSITIONS}};
 
     if (!g || g->kind != AXL_JSON_OBJECT || g->u.object.count != 6)
         return false;
@@ -332,9 +230,8 @@ axl_status axl_model_load(const char *dir, const axl_model_options *opt, axl_mod
                      "model.safetensors: tensor count does not match the manifest");
         goto fail;
     }
-    s = check_tensors(m);
-    if (s)
-        goto fail;
+    /* The tensor layout has one definition: axl_encoder_bind checks the exact
+     * set of names, dtypes and shapes. */
     s = axl_encoder_bind(&m->tensors, m->kind, &m->weights_bound);
     if (s)
         goto fail;
@@ -370,11 +267,11 @@ axl_status axl_model_get_info(const axl_model *m, axl_model_info *info) {
     info->weights_sha256 = m->weights_sha256;
     info->tokenizer_sha256 = m->tokenizer_sha256;
     info->vocab_size = axl_tokenizer_vocab_size(m->tokenizer);
-    info->hidden_size = HIDDEN;
-    info->layers = LAYERS;
-    info->heads = HEADS;
-    info->intermediate_size = FFN;
-    info->max_positions = MAX_TOKENS;
+    info->hidden_size = AXL_HIDDEN;
+    info->layers = AXL_LAYERS;
+    info->heads = AXL_HEADS;
+    info->intermediate_size = AXL_FFN;
+    info->max_positions = AXL_MAX_TOKENS;
     return AXL_OK;
 }
 
@@ -394,10 +291,10 @@ axl_status axl_tokenize(const axl_model *m, axl_string text, const axl_tokenize_
     }
     if (text.length && !text.data)
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_tokenize: text.data is NULL");
-    uint32_t max = o.max_tokens ? o.max_tokens : MAX_TOKENS;
-    if (max > MAX_TOKENS)
+    uint32_t max = o.max_tokens ? o.max_tokens : AXL_MAX_TOKENS;
+    if (max > AXL_MAX_TOKENS)
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_tokenize: max_tokens %u exceeds %u", max,
-                        MAX_TOKENS);
+                        AXL_MAX_TOKENS);
     axl_token_list list;
     axl_status s = axl_tokenizer_encode(m->tokenizer, &m->alloc, text.data, text.length,
                                         o.add_special != 0, max, &list);

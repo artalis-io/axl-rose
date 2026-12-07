@@ -194,6 +194,17 @@ int main(int argc, char **argv) {
     so.parallel_for = caller_for;
     so.executor_context = (void *)(uintptr_t)6;
     CHECK(axl_session_create(m, &so, &caller) == AXL_OK, "caller session");
+    /* The scalar reference tier, to prove the default canonical tier (NEON or
+     * AVX2) bit-identical over the whole forward pass, not only per tile. */
+    axl_session *scalar = NULL;
+    axl_session_options sco = AXL_SESSION_OPTIONS_INIT;
+    sco.mode = AXL_EXEC_POOL;
+    sco.threads = 8;
+    sco.kernels = "scalar";
+    CHECK(axl_session_create(m, &sco, &scalar) == AXL_OK, "scalar session");
+    if (scalar)
+        printf("tiers: default \"%s\" vs \"%s\"\n", axl_session_kernels(pooled),
+               axl_session_kernels(scalar));
 
     struct {
         const char *name, *text;
@@ -201,12 +212,14 @@ int main(int argc, char **argv) {
 
     for (size_t i = 0; i < 3; i++) {
         axl_embedding *a = embed(pooled, cases[i].text), *b = embed(serial, cases[i].text),
-                      *c = embed(caller, cases[i].text);
-        if (!a || !b || !c)
+                      *c = embed(caller, cases[i].text), *r = embed(scalar, cases[i].text);
+        if (!a || !b || !c || !r)
             continue;
         compare_golden(argv[2], cases[i].name, cases[i].text, m, a);
         CHECK(same(a, b) && same(a, c), "%s: serial, pool and caller results are not bit-identical",
               cases[i].name);
+        CHECK(same(a, r), "%s: default tier and scalar are not bit-identical", cases[i].name);
+        axl_embeddings_free(scalar, r, 1);
         axl_embeddings_free(pooled, a, 1);
         axl_embeddings_free(serial, b, 1);
         axl_embeddings_free(caller, c, 1);
@@ -273,6 +286,7 @@ int main(int argc, char **argv) {
     axl_session_free(serial);
     axl_session_free(pooled);
     axl_session_free(caller);
+    axl_session_free(scalar);
     axl_model_free(m);
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);

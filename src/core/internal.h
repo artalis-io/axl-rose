@@ -13,7 +13,12 @@
 #include "axl.h"
 
 #if defined(__GNUC__) || defined(__clang__)
+#if defined(__MINGW32__)
+/* MinGW: check the C99 dialect (%zu); foundation.c selects MinGW's C99 stdio. */
+#define AXL_PRINTF(a, b) __attribute__((format(gnu_printf, a, b)))
+#else
 #define AXL_PRINTF(a, b) __attribute__((format(printf, a, b)))
+#endif
 #define AXL_UNUSED __attribute__((unused))
 #else
 #define AXL_PRINTF(a, b)
@@ -184,6 +189,19 @@ axl_status axl_tokenizer_encode_pair(const axl_tokenizer *t, const axl_alloc *al
                                      uint32_t max_tokens, axl_token_list *out);
 
 /* Special token ids of the XLM-R vocabulary. */
+/* XLM-R large geometry, shared by both models: the single definition used by
+ * the manifest check, the tokenizer, the encoder and the CUDA backend. */
+enum {
+    AXL_HIDDEN = 1024,
+    AXL_HEADS = 16,
+    AXL_HEAD_DIM = 64,
+    AXL_FFN = 4096,
+    AXL_LAYERS = 24,
+    AXL_VOCAB = 250002,
+    AXL_POSITIONS = 8194, /* embedding rows; usable tokens = 8192 (positions start at 2) */
+    AXL_MAX_TOKENS = 8192
+};
+
 enum { AXL_TOKEN_BOS = 0, AXL_TOKEN_PAD = 1, AXL_TOKEN_EOS = 2, AXL_TOKEN_UNK = 3 };
 
 /* ---- safetensors (safetensors.c) ----------------------------------------- */

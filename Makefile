@@ -4,7 +4,8 @@
 include mk/toolchain.mk
 include config/sources.mk
 
-CPPFLAGS += -Iinclude $(AXL_PRIVATE_INCLUDE)
+AXL_VERSION := $(shell cat VERSION)
+CPPFLAGS += -Iinclude $(AXL_PRIVATE_INCLUDE) -DAXL_VERSION_STRING=\"$(AXL_VERSION)\"
 BUILD = build
 LIB_OBJ = $(addprefix $(BUILD)/,$(notdir $(AXL_LIB_SRC:.c=.o)))
 HEADERS = include/axl.h $(AXL_PRIVATE_HEADERS)
@@ -32,7 +33,7 @@ $(BUILD)/%.o: %.c $(HEADERS) | $(BUILD)
 	$(CC) $(CPPFLAGS) $(WARN) $(FPFLAGS) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/libaxl.a: $(LIB_OBJ)
-	ar rcs $@ $^
+	$(AR) rcs $@ $^
 
 # Command-line client and public-API example
 $(BUILD)/axl-embed: cli/embed.c cli/cli_util.h $(BUILD)/libaxl.a
@@ -115,6 +116,6 @@ lint:
 	$(PYTHON) tools/lint.py
 
 clean:
-	rm -rf build build-asan build-tsan build-fuzz
+	rm -rf build build-asan build-tsan build-fuzz build-mingw
 
 .PHONY: all check check-cuda check-long sanitize thread-sanitize fuzz-smoke format lint clean

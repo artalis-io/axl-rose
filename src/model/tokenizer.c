@@ -34,7 +34,6 @@
 
 #include "internal.h"
 
-#define VOCAB_SIZE 250002u
 #define MASK_ID 250001u
 #define UNK_PENALTY 10.0
 
@@ -653,7 +652,7 @@ axl_status axl_tokenizer_build(axl_arena *arena, const axl_json *root, axl_token
     if (bf && !is_bool(bf, false))
         return bad("model (byte_fallback)");
     const axl_json *vocab = axl_json_get(model, "vocab");
-    if (!vocab || vocab->kind != AXL_JSON_ARRAY || vocab->u.array.count != VOCAB_SIZE)
+    if (!vocab || vocab->kind != AXL_JSON_ARRAY || vocab->u.array.count != AXL_VOCAB)
         return bad("model vocabulary size");
     size_t nv = vocab->u.array.count;
 
