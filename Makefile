@@ -9,23 +9,36 @@ AXL_VERSION := $(shell cat VERSION)
 CPPFLAGS += -Iinclude $(AXL_PRIVATE_INCLUDE) -DAXL_VERSION_STRING=\"$(AXL_VERSION)\" $(HARDEN_CPPFLAGS)
 BUILD = build
 LIB_OBJ = $(addprefix $(BUILD)/,$(notdir $(AXL_LIB_SRC:.c=.o)))
+# The static library: libaxl.a, or axl.lib with MSVC and clang-cl.
+STATIC = $(BUILD)/$(if $(AXL_MSVC),axl.lib,libaxl.a)
 HEADERS = include/axl.h $(AXL_PRIVATE_HEADERS)
 
 vpath %.c src/core src/model src/engine
 
 # CUDA backend: make CUDA=1 [CUDA_ARCH=121] [CUDA_ROOT=/usr/local/cuda]. Adds
-# src/cuda to libaxl.a; consumers then link -lcudart -lcublas -lstdc++.
+# src/cuda to the static library; consumers then link -lcudart -lcublas -lstdc++
+# (cudart.lib cublas.lib with MSVC).
 ifeq ($(CUDA),1)
-CUDA_ROOT ?= /usr/local/cuda
 CUDA_ARCH ?= 121
+CUDAFLAGS = -O3 -std=c++17 -gencode arch=compute_$(CUDA_ARCH),code=sm_$(CUDA_ARCH)
+ifeq ($(AXL_MSVC),)
+CUDA_ROOT ?= /usr/local/cuda
 NVCC = $(CUDA_ROOT)/bin/nvcc
-CUDAFLAGS = -O3 -std=c++17 -gencode arch=compute_$(CUDA_ARCH),code=sm_$(CUDA_ARCH) -Xcompiler -Wall,-Wextra,-fPIC,-fvisibility=hidden
+CUDAFLAGS += -Xcompiler -Wall,-Wextra,-fPIC,-fvisibility=hidden
 CPPFLAGS += -DAXL_HAVE_CUDA -Isrc/cuda -I$(CUDA_ROOT)/include
+LDLIBS += -L$(CUDA_ROOT)/lib64 -lcublas -lcudart -lstdc++
+else
+# Windows: the toolkit installer sets CUDA_PATH (it contains spaces, hence the
+# quotes); nvcc compiles host code with cl from tools/msvc-env.sh.
+CUDA_ROOT ?= $(subst \,/,$(CUDA_PATH))
+NVCC = "$(CUDA_ROOT)/bin/nvcc.exe"
+CPPFLAGS += -DAXL_HAVE_CUDA -Isrc/cuda -I"$(CUDA_ROOT)/include"
+LDFLAGS += /LIBPATH:"$(CUDA_ROOT)/lib/x64" cublas.lib cudart.lib
+endif
 LIB_OBJ += $(BUILD)/cuda_encoder.o
 HEADERS += $(AXL_CUDA_HEADERS)
-LDLIBS += -L$(CUDA_ROOT)/lib64 -lcublas -lcudart -lstdc++
 $(BUILD)/cuda_encoder.o: src/cuda/encoder.cu $(HEADERS) | $(BUILD)
-	$(NVCC) $(CPPFLAGS) $(CUDAFLAGS) -c $< -o $@
+	$(NVCC) $(CPPFLAGS) $(CUDAFLAGS) $(CUDA_HOST_FLAGS) -c $< -o $@
 endif
 
 # Shared library: ABI major 1 (AXL_API_VERSION); exports exactly config/axl.exports.
@@ -41,54 +54,78 @@ SHARED_REAL = $(BUILD)/libaxl.so.$(AXL_VERSION)
 SHARED_ABI = $(BUILD)/libaxl.so.1
 SHARED_FLAGS = -shared -Wl,-soname,libaxl.so.1 -Wl,--version-script,$(BUILD)/axl.map -Wl,-z,defs
 SHARED_EXPORTS = $(BUILD)/axl.map
+else ifeq ($(AXL_OS),windows)
+# DLL plus import library; the export list is config/axl.exports as a .def file.
+# MinGW-w64: libaxl-1.dll and libaxl.dll.a. MSVC and clang-cl: axl-1.dll and axl-1.lib.
+ifeq ($(AXL_MSVC),)
+SHARED = $(BUILD)/libaxl-1.dll
+IMPLIB = $(BUILD)/libaxl.dll.a
+SHARED_FLAGS = -shared -Wl,--out-implib,$(IMPLIB) $(BUILD)/axl.def
+else
+SHARED = $(BUILD)/axl-1.dll
+IMPLIB = $(BUILD)/axl-1.lib
+SHARED_FLAGS = /LD
+SHARED_LINK = /DEF:$(BUILD)/axl.def /IMPLIB:$(IMPLIB)
+endif
+SHARED_REAL = $(SHARED)
+SHARED_ABI = $(SHARED)
+SHARED_EXPORTS = $(BUILD)/axl.def
 endif
 
-all: $(BUILD)/libaxl.a $(SHARED) $(SHARED_ABI) $(BUILD)/axl-embed $(BUILD)/axl-rerank $(BUILD)/example_embed $(BUILD)/example_rerank
+all: $(STATIC) $(sort $(SHARED) $(SHARED_ABI)) $(BUILD)/axl-embed $(BUILD)/axl-rerank $(BUILD)/example_embed $(BUILD)/example_rerank
 
 $(BUILD)/%.o: %.c $(HEADERS) | $(BUILD)
-	$(CC) $(CPPFLAGS) $(WARN) $(FPFLAGS) $(LIB_CFLAGS) $(HARDEN_CFLAGS) $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(WARN) $(FPFLAGS) $(LIB_CFLAGS) $(HARDEN_CFLAGS) $(CFLAGS) -c $< $(call obj_out,$@)
 
-$(BUILD)/libaxl.a: $(LIB_OBJ)
-	rm -f $@
-	$(AR) rcs $@ $^
+$(STATIC): $(LIB_OBJ)
+	$(call archive,$@,$^)
 
 EXPORTS = $(shell sed -e '/^[[:punct:]]/d' config/axl.exports)
 $(BUILD)/axl.map: config/axl.exports | $(BUILD)
 	{ echo 'AXL_1 {'; echo '  global:'; for s in $(EXPORTS); do echo "    $$s;"; done; echo '  local: *;'; echo '};'; } > $@
 $(BUILD)/axl.exports.darwin: config/axl.exports | $(BUILD)
 	for s in $(EXPORTS); do echo "_$$s"; done > $@
+$(BUILD)/axl.def: config/axl.exports | $(BUILD)
+	{ echo 'LIBRARY $(notdir $(SHARED))'; echo 'EXPORTS'; for s in $(EXPORTS); do echo "    $$s"; done; } > $@
 
 ifneq ($(SHARED),)
+ifeq ($(AXL_MSVC),)
 $(SHARED_REAL): $(LIB_OBJ) $(SHARED_EXPORTS)
 	$(CC) $(SHARED_FLAGS) $(LDFLAGS) $(LIB_OBJ) $(LDLIBS) -o $@
+else
+$(SHARED_REAL): $(LIB_OBJ) $(SHARED_EXPORTS)
+	$(CC) /nologo $(SHARED_FLAGS) $(LIB_OBJ) /Fe$@ /link $(LDFLAGS) $(SHARED_LINK)
+endif
+ifneq ($(SHARED_REAL),$(SHARED))
 $(SHARED_ABI) $(SHARED): $(SHARED_REAL)
 	ln -sf $(notdir $<) $@
 endif
+endif
 
-# Programs: hardened (PIE on Linux) and linked statically against libaxl.a.
+# Programs: hardened (PIE on Linux) and linked statically against the library.
 PROGRAM = $(CC) $(CPPFLAGS) $(WARN) $(PROGRAM_CFLAGS) $(HARDEN_CFLAGS) $(CFLAGS)
-LINK = $(PROGRAM_LDFLAGS) $(LDFLAGS) $(BUILD)/libaxl.a $(LDLIBS)
+LINK = $(call link_tail,$(STATIC))
 
 # Command-line client and public-API example
-$(BUILD)/axl-embed: cli/embed.c cli/cli_util.h $(BUILD)/libaxl.a
-	$(PROGRAM) $< $(LINK) -o $@
+$(BUILD)/axl-embed: cli/embed.c cli/cli_util.h $(STATIC)
+	$(call exe_prep,$@) $(PROGRAM) $< $(call exe_out,$@) $(LINK)
 
-$(BUILD)/axl-rerank: cli/rerank.c cli/cli_util.h $(BUILD)/libaxl.a
-	$(PROGRAM) $< $(LINK) -o $@
+$(BUILD)/axl-rerank: cli/rerank.c cli/cli_util.h $(STATIC)
+	$(call exe_prep,$@) $(PROGRAM) $< $(call exe_out,$@) $(LINK)
 
-$(BUILD)/example_%: examples/%.c $(BUILD)/libaxl.a
-	$(CC) -Iinclude $(HARDEN_CPPFLAGS) $(WARN) $(PROGRAM_CFLAGS) $(HARDEN_CFLAGS) $(CFLAGS) $< $(LINK) -o $@
+$(BUILD)/example_%: examples/%.c $(STATIC)
+	$(call exe_prep,$@) $(CC) -Iinclude $(HARDEN_CPPFLAGS) $(WARN) $(PROGRAM_CFLAGS) $(HARDEN_CFLAGS) $(CFLAGS) $< $(call exe_out,$@) $(LINK)
 
 # Tests
-$(BUILD)/test_%: test/test_%.c $(wildcard test/*.h) $(BUILD)/libaxl.a
-	$(PROGRAM) $(FPFLAGS) $< $(LINK) -o $@
+$(BUILD)/test_%: test/test_%.c $(wildcard test/*.h) $(STATIC)
+	$(call exe_prep,$@) $(PROGRAM) $(FPFLAGS) $< $(call exe_out,$@) $(LINK)
 
 # Streaming tokenizer test: tokenizer.c rebuilt without settling or checkpoints
 # (the reference) and with tiny limits; see test/test_tokenizer_stream.c.
 tokenizer_variant = $(CC) $(CPPFLAGS) $(WARN) $(FPFLAGS) $(LIB_CFLAGS) $(HARDEN_CFLAGS) $(CFLAGS) \
     -Daxl_tokenizer_build=$(1)_tokenizer_build -Daxl_tokenizer_vocab_size=$(1)_tokenizer_vocab_size \
     -Daxl_tokenizer_encode=$(1)_tokenizer_encode -Daxl_tokenizer_encode_pair=$(1)_tokenizer_encode_pair \
-    -c src/model/tokenizer.c -o $@
+    -c src/model/tokenizer.c $(call obj_out,$@)
 $(BUILD)/tokenizer_ref.o: src/model/tokenizer.c $(HEADERS) | $(BUILD)
 	$(call tokenizer_variant,ref) -DAXL_TOKENIZER_SETTLE='((size_t)-1 / 4)' \
 	    -DAXL_TOKENIZER_WORD_LIMIT='((size_t)-1 / 4)'
@@ -97,15 +134,15 @@ $(BUILD)/tokenizer_small.o: src/model/tokenizer.c $(HEADERS) | $(BUILD)
 	    -DAXL_TOKENIZER_SEGMENT=100 -DAXL_TOKENIZER_CHECK \
 	    -Daxl_tokenizer_check_failures=small_tokenizer_check_failures \
 	    -Daxl_tokenizer_check_settles=small_tokenizer_check_settles
-$(BUILD)/test_tokenizer_stream: test/test_tokenizer_stream.c $(BUILD)/tokenizer_ref.o $(BUILD)/tokenizer_small.o $(BUILD)/libaxl.a
-	$(PROGRAM) $(FPFLAGS) $< $(BUILD)/tokenizer_ref.o $(BUILD)/tokenizer_small.o $(LINK) -o $@
+$(BUILD)/test_tokenizer_stream: test/test_tokenizer_stream.c $(BUILD)/tokenizer_ref.o $(BUILD)/tokenizer_small.o $(STATIC)
+	$(call exe_prep,$@) $(PROGRAM) $(FPFLAGS) $< $(BUILD)/tokenizer_ref.o $(BUILD)/tokenizer_small.o $(call exe_out,$@) $(LINK)
 
 # Fuzz targets: standalone drivers by default; FUZZ=libfuzzer builds libFuzzer entry points.
 ifeq ($(FUZZ),libfuzzer)
 FUZZ_FLAGS = -DAXL_LIBFUZZER -fsanitize=fuzzer,address,undefined
 endif
-$(BUILD)/fuzz_%: fuzz/fuzz_%.c $(wildcard fuzz/*.h test/*.h) $(BUILD)/libaxl.a
-	$(PROGRAM) $(FUZZ_FLAGS) $< $(LINK) -o $@
+$(BUILD)/fuzz_%: fuzz/fuzz_%.c $(wildcard fuzz/*.h test/*.h) $(STATIC)
+	$(call exe_prep,$@) $(PROGRAM) $(FUZZ_FLAGS) $< $(call exe_out,$@) $(LINK)
 
 $(BUILD):
 	mkdir -p $@
@@ -162,8 +199,8 @@ fuzz-smoke:
 # Formal checks (formal/README.md): Lean proofs over tables exported from the C
 # code, and TLC model checking. Tools: AXL_LEAN, AXL_TLA_JAR, AXL_JAVA, pinned in
 # formal/tools.json (tools/formal.py --fetch DIR prints the settings).
-$(BUILD)/formal_%: formal/%/driver.c $(BUILD)/libaxl.a
-	$(PROGRAM) $< $(LINK) -o $@
+$(BUILD)/formal_%: formal/%/driver.c $(STATIC)
+	$(call exe_prep,$@) $(PROGRAM) $< $(call exe_out,$@) $(LINK)
 
 FORMAL_DRIVERS = $(patsubst formal/%/driver.c,$(BUILD)/formal_%,$(wildcard formal/*/driver.c))
 formal-check: $(FORMAL_DRIVERS)
@@ -193,60 +230,79 @@ $(BUILD)/axl.pc: config/axl.pc.in VERSION | $(BUILD)
 	    -e 's|@INCLUDEDIR@|$(call pc_path,$(INCLUDEDIR))|' -e 's|@VERSION@|$(AXL_VERSION)|' \
 	    -e 's|@LIBS_PRIVATE@|$(strip $(LDLIBS))|' $< > $@
 
+# Programs and DLLs carry .exe/.dll on Windows; the import library goes to LIBDIR.
+EXE = $(if $(filter windows,$(AXL_OS)),.exe)
 install: all $(BUILD)/axl.pc
 	mkdir -p $(DESTDIR)$(INCLUDEDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(BINDIR) $(DESTDIR)$(PKGCONFIGDIR)
 	cp include/axl.h $(DESTDIR)$(INCLUDEDIR)/
-	cp $(BUILD)/libaxl.a $(DESTDIR)$(LIBDIR)/
-ifneq ($(SHARED),)
+	cp $(STATIC) $(DESTDIR)$(LIBDIR)/
+ifeq ($(AXL_OS),windows)
+	cp $(SHARED) $(DESTDIR)$(BINDIR)/
+	cp $(IMPLIB) $(DESTDIR)$(LIBDIR)/
+else ifneq ($(SHARED),)
 	cp $(SHARED_REAL) $(DESTDIR)$(LIBDIR)/
 	ln -sf $(notdir $(SHARED_REAL)) $(DESTDIR)$(LIBDIR)/$(notdir $(SHARED_ABI))
 	ln -sf $(notdir $(SHARED_REAL)) $(DESTDIR)$(LIBDIR)/$(notdir $(SHARED))
 endif
-	cp $(BUILD)/axl-embed $(BUILD)/axl-rerank $(DESTDIR)$(BINDIR)/
+	cp $(BUILD)/axl-embed$(EXE) $(BUILD)/axl-rerank$(EXE) $(DESTDIR)$(BINDIR)/
 	cp $(BUILD)/axl.pc $(DESTDIR)$(PKGCONFIGDIR)/
 
 uninstall:
-	rm -f $(DESTDIR)$(INCLUDEDIR)/axl.h $(DESTDIR)$(LIBDIR)/libaxl.a $(DESTDIR)$(PKGCONFIGDIR)/axl.pc
-	rm -f $(DESTDIR)$(BINDIR)/axl-embed $(DESTDIR)$(BINDIR)/axl-rerank
-ifneq ($(SHARED),)
+	rm -f $(DESTDIR)$(INCLUDEDIR)/axl.h $(DESTDIR)$(LIBDIR)/$(notdir $(STATIC)) $(DESTDIR)$(PKGCONFIGDIR)/axl.pc
+	rm -f $(DESTDIR)$(BINDIR)/axl-embed$(EXE) $(DESTDIR)$(BINDIR)/axl-rerank$(EXE)
+ifeq ($(AXL_OS),windows)
+	rm -f $(DESTDIR)$(BINDIR)/$(notdir $(SHARED)) $(DESTDIR)$(LIBDIR)/$(notdir $(IMPLIB))
+else ifneq ($(SHARED),)
 	rm -f $(addprefix $(DESTDIR)$(LIBDIR)/,$(notdir $(SHARED_REAL) $(SHARED_ABI) $(SHARED)))
 endif
 
 # Installed-consumer check: stage an install, then build test/installed_consumer.c
-# as C11 and C++ against the staged header only, linked statically and (where
-# built) against the shared library, and run each.
-STAGE = $(CURDIR)/$(BUILD)/stage
-CONSUMER_WARN = -Wall -Wextra -pedantic -Werror
+# as C11 and C++ against the staged header only, linked statically and against
+# the shared library (on Windows through the import library, with AXL_SHARED
+# so the header declares the functions dllimport), and run each.
+# Absolute for rpath; relative with MSVC, whose native tools cannot open MSYS paths.
+STAGE = $(if $(AXL_MSVC),$(BUILD)/stage,$(CURDIR)/$(BUILD)/stage)
+SLIB = $(STAGE)/usr/local/lib
+SINC = -I$(STAGE)/usr/local/include -DAXL_EXPECT_VERSION=\"$(AXL_VERSION)\"
+consumer_link = $(if $(AXL_MSVC),$(1) /link $(LDFLAGS),-x none $(1) $(LDLIBS))
 install-check:
 	$(MAKE) install DESTDIR=$(STAGE) PREFIX=/usr/local
-	$(CC) -std=c11 $(CONSUMER_WARN) -I$(STAGE)/usr/local/include -DAXL_EXPECT_VERSION=\"$(AXL_VERSION)\" \
-	    test/installed_consumer.c $(STAGE)/usr/local/lib/libaxl.a $(LDLIBS) -o $(BUILD)/installed-static
+	$(call exe_prep,$(BUILD)/installed-static) $(CONSUMER_C) $(SINC) test/installed_consumer.c $(call exe_out,$(BUILD)/installed-static) \
+	    $(call consumer_link,$(SLIB)/$(notdir $(STATIC)))
 	$(BUILD)/installed-static
-	$(CXX) -x c++ -std=c++11 $(CONSUMER_WARN) -I$(STAGE)/usr/local/include -DAXL_EXPECT_VERSION=\"$(AXL_VERSION)\" \
-	    -c test/installed_consumer.c -o $(BUILD)/installed-cxx.o
-	$(CXX) $(BUILD)/installed-cxx.o $(STAGE)/usr/local/lib/libaxl.a $(LDLIBS) -o $(BUILD)/installed-cxx
+	$(call exe_prep,$(BUILD)/installed-cxx) $(CONSUMER_CXX) $(SINC) $(call cxx_source,test/installed_consumer.c) $(call exe_out,$(BUILD)/installed-cxx) \
+	    $(call consumer_link,$(SLIB)/$(notdir $(STATIC)))
 	$(BUILD)/installed-cxx
-ifneq ($(SHARED),)
-	$(CC) -std=c11 $(CONSUMER_WARN) -I$(STAGE)/usr/local/include -DAXL_EXPECT_VERSION=\"$(AXL_VERSION)\" \
-	    test/installed_consumer.c -L$(STAGE)/usr/local/lib -Wl,-rpath,$(STAGE)/usr/local/lib -laxl -o $(BUILD)/installed-shared
+ifeq ($(AXL_OS),windows)
+	$(call exe_prep,$(BUILD)/installed-shared) $(CONSUMER_C) -DAXL_SHARED $(SINC) test/installed_consumer.c $(call exe_out,$(BUILD)/installed-shared) \
+	    $(call consumer_link,$(SLIB)/$(notdir $(IMPLIB)))
+	PATH="$(STAGE)/usr/local/bin:$$PATH" $(BUILD)/installed-shared
+else ifneq ($(SHARED),)
+	$(CONSUMER_C) $(SINC) test/installed_consumer.c -L$(SLIB) -Wl,-rpath,$(SLIB) -laxl \
+	    -o $(BUILD)/installed-shared
 	$(BUILD)/installed-shared
 endif
+ifeq ($(AXL_MSVC),)
 	@if command -v pkg-config >/dev/null 2>&1; then \
-	    flags=$$(PKG_CONFIG_PATH=$(STAGE)/usr/local/lib/pkgconfig pkg-config --define-variable=prefix=$(STAGE)/usr/local --cflags --libs axl) && \
+	    flags=$$(PKG_CONFIG_PATH=$(SLIB)/pkgconfig pkg-config --define-variable=prefix=$(STAGE)/usr/local --cflags --libs axl) && \
 	    echo "pkg-config: $$flags" && \
-	    $(CC) -std=c11 $(CONSUMER_WARN) -DAXL_EXPECT_VERSION=\"$(AXL_VERSION)\" test/installed_consumer.c $$flags \
-	        -Wl,-rpath,$(STAGE)/usr/local/lib -o $(BUILD)/installed-pkgconfig && $(BUILD)/installed-pkgconfig; \
+	    $(CONSUMER_C) -DAXL_EXPECT_VERSION=\"$(AXL_VERSION)\" test/installed_consumer.c $$flags \
+	        $(if $(filter windows,$(AXL_OS)),-static,-Wl,-rpath,$(SLIB)) -o $(BUILD)/installed-pkgconfig && \
+	    $(BUILD)/installed-pkgconfig; \
 	else echo "pkg-config: skipped (not installed)"; fi
+else
+	@echo "pkg-config: skipped (MSVC)"
+endif
 
 # ABI contract: public layouts and values against test/fixtures/abi-1.json, and
 # exported symbols against config/axl.exports.
 $(BUILD)/abi_contract: test/abi_contract.c include/axl.h | $(BUILD)
-	$(CC) -std=c11 $(CONSUMER_WARN) -Iinclude $< -o $@
+	$(call exe_prep,$@) $(CONSUMER_C) -Iinclude $< $(call exe_out,$@) $(if $(AXL_MSVC),/link $(LDFLAGS))
 
-abi-check: $(BUILD)/abi_contract $(BUILD)/libaxl.a $(SHARED)
+abi-check: $(BUILD)/abi_contract $(STATIC) $(SHARED)
 	$(BUILD)/abi_contract > $(BUILD)/abi-current.json
 	$(PYTHON) tools/check_abi.py test/fixtures/abi-1.json $(BUILD)/abi-current.json include/axl.h
-	$(PYTHON) tools/check_exports.py --os $(AXL_OS) include/axl.h config/axl.exports $(BUILD)/libaxl.a $(SHARED_REAL)
+	$(PYTHON) tools/check_exports.py --os $(AXL_OS) include/axl.h config/axl.exports $(STATIC) $(SHARED_REAL)
 
 # ELF hardening of the shipped binaries (Linux).
 harden-check: all

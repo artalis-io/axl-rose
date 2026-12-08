@@ -4,12 +4,12 @@
 #define AXL_TEST_EXEC_H
 
 #include <fenv.h>
-#include <pthread.h>
 #include <stdint.h>
 
 #include "axl.h"
+#include "test_platform.h"
 
-/* Caller executor: static split of [0, n) over `context` fresh pthreads (at
+/* Caller executor: static split of [0, n) over `context` fresh threads (at
  * most 16). While test_perturb_workers is set, its threads run tasks in the
  * perturbed environment below (new threads do not inherit the creator's on
  * every platform). */
@@ -21,7 +21,7 @@ typedef struct {
 } test_slice;
 
 static int caller_calls;
-/* Written by the calling thread only: before pthread_create, after join. */
+/* Written by the calling thread only: before a thread starts, after join. */
 static int test_perturb_workers;
 static int test_worker_restored = 1;
 static void set_perturbed_fpenv(void);
@@ -40,21 +40,18 @@ static void *test_slice_main(void *p) {
 static void caller_for(void *context, size_t n, axl_task_fn fn, void *arg) {
     size_t t = (size_t)(uintptr_t)context;
     caller_calls++;
-    pthread_t th[16];
+    axl_test_thread th[16];
     test_slice sl[16];
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, 1u << 20);
     for (size_t i = 0; i < t; i++) {
         sl[i] = (test_slice){fn, arg, n * i / t, n * (i + 1) / t, 1};
-        pthread_create(&th[i], &attr, test_slice_main, &sl[i]);
+        if (axl_test_thread_start(&th[i], test_slice_main, &sl[i], 1u << 20))
+            abort(); /* a test executor that cannot start threads cannot test anything */
     }
     for (size_t i = 0; i < t; i++) {
-        pthread_join(th[i], NULL);
+        axl_test_thread_join(&th[i]);
         if (!sl[i].restored)
             test_worker_restored = 0;
     }
-    pthread_attr_destroy(&attr);
 }
 
 /* Rounding upward plus flush-to-zero (and denormals-are-zero on x86): each

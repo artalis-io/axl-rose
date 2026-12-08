@@ -65,16 +65,17 @@ jobs:
       - run: make lint CLANG_FORMAT=clang-format
 
   windows-native:
-    # Native MinGW-w64 (MSYS2 UCRT64) build and the model-free tests on a
-    # Windows runner, including the internal pool on Win32 threads (test_pool).
-    # Set-up borrowed from Inkleberry Finn's windows-native job; MSVC and
-    # clang-cl builds are still open (docs/roadmap.md, E5).
+    # Native Windows builds and the model-free tests (test_pool runs the pool on
+    # Win32 threads), the DLL with its import library, installed consumers and
+    # the ABI/export checks. MinGW-w64 (gcc, clang) through MSYS2 UCRT64; MSVC
+    # (cl) and clang-cl through tools/msvc-env.sh. Set-up adapted from Inkleberry
+    # Finn's windows-native job.
     name: Windows native (${{ matrix.cc }})
     runs-on: windows-2022
     strategy:
       fail-fast: false
       matrix:
-        cc: [gcc, clang]
+        cc: [gcc, clang, cl, clang-cl]
     defaults:
       run:
         shell: msys2 {0}
@@ -83,9 +84,18 @@ jobs:
       - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
         with:
           msystem: UCRT64
+          path-type: inherit
           release: false
-          install: make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang
-      - run: make -j4 CC=${{ matrix.cc }} check
+          install: make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-binutils
+      - name: Build, test, install and ABI checks
+        run: |
+          case "${{ matrix.cc }}" in
+            cl|clang-cl)
+              source tools/msvc-env.sh
+              export PATH="/c/Program Files/LLVM/bin:$PATH" ;;
+          esac
+          make -j4 CC=${{ matrix.cc }} PYTHON=python all check
+          make CC=${{ matrix.cc }} PYTHON=python install-check abi-check
 
   windows-cross:
     # MinGW-w64 build of the library and examples; compile and link only.

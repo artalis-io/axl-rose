@@ -20,6 +20,7 @@
 #include <cuda_runtime_api.h>
 
 #include "axl.h"
+#include "test_platform.h"
 
 static int failures;
 #define CHECK(c, ...)                                                                              \
@@ -43,9 +44,7 @@ static const char *MIX =
     " 안녕하세요 세계. 你好，世界。 🇭🇺👩‍👩‍👧 ﬁnance ™ ①";
 
 static double now(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
+    return axl_test_seconds();
 }
 
 /* text repeated until it has at least `bytes` bytes */

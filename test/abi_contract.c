@@ -21,7 +21,9 @@ static void put(const char *key, unsigned long long value) {
 #define VALUE(c) put(#c, (unsigned long long)(c))
 
 int main(void) {
-    if (sizeof(void *) != 8 || sizeof(size_t) != 8) {
+    size_t pointer = sizeof(void *),
+           size = sizeof(size_t); /* not a constant condition (MSVC C4127) */
+    if (pointer != 8 || size != 8) {
         fprintf(stderr, "abi_contract: the fixture covers 64-bit targets only\n");
         return 2;
     }

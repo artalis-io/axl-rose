@@ -16,10 +16,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <time.h>
 
 #include "internal.h"
+#include "test_platform.h"
 
 static int failures;
 #define CHECK(c)                                                                                   \
@@ -32,9 +32,7 @@ static int failures;
     } while (0)
 
 static double now(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec + ts.tv_nsec * 1e-9;
+    return axl_test_seconds();
 }
 
 /* ---- counting allocator with failure injection ------------------------------ */
@@ -198,7 +196,8 @@ static void test_truncation(const axl_tokenizer *t) {
     for (uint32_t m = 2; m < full + 3; m++) {
         CHECK(axl_tokenizer_encode(t, &A, s, n, true, m, true, &l) == AXL_OK);
         size_t want = m < full ? m : full;
-        CHECK(l.count == want && l.untruncated_count == full && l.truncated == (m < full));
+        CHECK(l.count == want && l.untruncated_count == full &&
+              l.truncated == (uint32_t)(m < full));
         CHECK(l.tokens[0].id == AXL_TOKEN_BOS && l.tokens[l.count - 1].id == AXL_TOKEN_EOS);
         axl_free(&A, l.tokens);
     }
@@ -691,7 +690,7 @@ static void test_tokenizer_json(const char *path, int model) {
 
 /* Both models must share the vocabulary and charsmap. */
 static void test_same_vocab(const char *p1, const char *p2) {
-    loaded a, b;
+    loaded a = {0}, b = {0};
     CHECK(load_json(p1, &A, &a) == AXL_OK && load_json(p2, &A, &b) == AXL_OK);
     if (a.root && b.root) {
         const axl_json *va = axl_json_get(axl_json_get(a.root, "model"), "vocab"),
@@ -720,8 +719,7 @@ static void test_same_vocab(const char *p1, const char *p2) {
 /* ---- public model API --------------------------------------------------------- */
 
 static int file_exists(const char *p) {
-    struct stat st;
-    return stat(p, &st) == 0;
+    return axl_test_exists(p);
 }
 
 static void test_model_api(const char *dir, const char *name, axl_model_kind kind, int full_hash) {
@@ -909,7 +907,7 @@ static int run_refs(const char *src, const char *refs, const char *diff_path, in
             int ok = st == AXL_OK && ids_equal_json(ids, tk, n);
             if (ok && mt) {
                 trunc++;
-                int tok_ok = untrunc == un && truncated == (un > n);
+                int tok_ok = untrunc == un && truncated == (uint32_t)(un > n);
                 trunc_ok += tok_ok;
                 ok = tok_ok;
             }

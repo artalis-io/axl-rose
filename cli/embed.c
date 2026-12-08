@@ -70,7 +70,7 @@ int main(int argc, char **argv) {
     const char *p = (const char *)in.data, *end = p + in.size;
     size_t count = 0, tokens = 0;
     struct timespec t0, t1;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
+    timespec_get(&t0, TIME_UTC); /* C11: every platform, MSVC included */
 
     enum { BATCH = 64 };
 
@@ -120,12 +120,12 @@ int main(int argc, char **argv) {
             axl_embeddings_free(s, e, k);
         axl_arena_free(&ar);
         count += k;
-        clock_gettime(CLOCK_MONOTONIC, &t1);
+        timespec_get(&t1, TIME_UTC);
         double sec = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
         fprintf(stderr, "%zu texts, %zu tokens, %.0f tokens/s\n", count, tokens,
                 (double)tokens / sec);
     }
-    clock_gettime(CLOCK_MONOTONIC, &t1);
+    timespec_get(&t1, TIME_UTC);
     double sec = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
     fprintf(stderr, "done: %zu texts, %zu tokens in %.1f s (%.0f tokens/s)\n", count, tokens, sec,
             (double)tokens / sec);

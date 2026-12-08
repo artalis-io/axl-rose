@@ -11,3 +11,9 @@ __pycache__/
 /build-fuzz/
 /build-mingw/
 .claude/settings.local.json
+/build-*/
+*.obj
+*.exe
+*.dll
+*.lib
+*.pdb

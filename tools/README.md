@@ -22,6 +22,7 @@ torch, transformers 5.26, tokenizers 0.23.3, FlagEmbedding).
 | `check_abi.py`, `check_exports.py` | `make abi-check`: public layouts and constants against the fixture; exported and namespaced symbols |
 | `check_hardening.py` | `make harden-check`: ELF hardening of the shipped binaries (Linux) |
 | `formal.py` | `make formal-check`: Lean and TLC over formal/, table regeneration, source-map review, pinned tool fetch |
+| `msvc-env.sh` | `source tools/msvc-env.sh` in an MSYS2 shell: puts MSVC (`cl`, `link`, `lib`, INCLUDE/LIB) in front, for `make CC=cl` or `make CC=clang-cl` (adapted from Keel via Inkleberry, MIT) |
 | `package_policy.py` | `make dist`: source package contents policy |
 
 Generated references, fixtures, corpora and model artefacts stay outside the

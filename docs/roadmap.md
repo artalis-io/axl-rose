@@ -12,8 +12,8 @@ evidence. Numerics and qualification evidence already meet that standard.
 | E2 | Dated C and axis audits, with fixes and follow-ups | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)); multi-GPU test pending |
 | E3 | Release engineering | **Done** ([release.md](release.md)) |
 | E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets, parser bounds, tokenizer settling; CRust run recorded) |
-| E5 | Windows | **Started** (Win32 pool; native MinGW-w64 CI; model-backed suite passes on edge; MSVC open) |
-| E6 | GPU evidence | Planned |
+| E5 | Windows | **Done** (Win32 pool; MinGW-w64, MSVC and clang-cl builds and DLLs in CI; model-backed suite and CUDA on edge) |
+| E6 | GPU evidence | Started (RTX 3090 Ti on Windows: tolerance gates) |
 | E7 | Agent conventions (`AGENTS.md`, `CLAUDE.md`, audit skills) | **Done** |
 
 ## E1. CI and lint
@@ -80,7 +80,7 @@ Done; see [release.md](release.md):
   and checksum, rebuilt and tested from the tarball; `make release-check` and
   a release checklist.
 
-All of it runs in CI. Open: Windows DLL and import library (with E5);
+All of it runs in CI, Windows DLLs included (E5). Open:
 an amalgamated single-file build if Hull wants to vendor the source.
 
 ## E4. Formal verification
@@ -138,15 +138,29 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
 - On edge (native Windows x86-64), the model-backed `make check` passes with
   GCC and clang. Pool outputs are byte-identical to macOS arm64.
 
-**Open:**
-- MSVC and clang-cl builds: the Makefile, the AVX2 tier (target attributes)
-  and the tests' threads.
-- A Windows DLL and import library (with E3).
-- CUDA on Windows, for GPU tests on edge's RTX 3090 Ti (E6).
+**Done (2026-12-08, [receipt](validation/e5-windows-msvc-cuda-2026-12-08.md)):**
+- MSVC (`cl` 19.44) and clang-cl builds through the same Make graph
+  (`make CC=cl`, after `source tools/msvc-env.sh`, adapted from Inkleberry):
+  `/W4 /WX`, `/fp:precise` (no FMA contraction), CPU detection by `cpuid`.
+  Both pass the model-backed suite and reproduce the canonical bits of macOS
+  arm64 byte for byte.
+- Windows DLL and import library for all four toolchains (`libaxl-1.dll` +
+  `libaxl.dll.a`; `axl-1.dll` + `axl-1.lib`), exports from
+  `config/axl.exports`; `install-check` and `abi-check` on Windows, with the
+  DLL's export table read from the PE file.
+- CUDA on Windows (`make CC=cl CUDA=1 CUDA_ARCH=86`): `test_cuda` and the
+  tolerance gates pass on edge's RTX 3090 Ti.
+- CI's `windows-native` job runs gcc, clang, cl and clang-cl.
+
+**Open:** a CUDA build in Windows CI (the runner has no toolkit); ARM64
+Windows.
 
 ## E6. GPU evidence
 
 - Qualify the RTX PRO 6000 (sm_120, core) and RTX 3090 Ti (sm_86, edge).
+  Edge (2026-12-08, with E5): `test_cuda` and the tolerance gates on 300
+  queries and 40 rerank pairs pass on Windows; memcheck below. Still open
+  there: the full-depth practitioner rerank gate and throughput.
 - A complete compute-sanitizer racecheck on a reserved host, or a small
   kernel-level driver that fits a shared GB10.
 - GPU failure tests: device out of memory, invalid device, stream errors.

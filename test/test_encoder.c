@@ -10,7 +10,6 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include <math.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +18,7 @@
 #include "encoder.h"
 #include "kernels.h"
 #include "kernels_vec.h"
+#include "test_platform.h"
 
 static int failures;
 static const char *kernels;  /* --kernels NAME; NULL = best available */
@@ -33,7 +33,7 @@ static const char *dump_dir; /* --dump DIR: write NAME.hidden.f32 and NAME.spars
         }                                                                                          \
     } while (0)
 
-/* ---- caller-supplied executor: static split over fresh pthreads ---------------- */
+/* ---- caller-supplied executor: static split over fresh threads ----------------- */
 
 typedef struct {
     axl_task_fn fn;
@@ -57,14 +57,15 @@ static void threads_for(void *context, size_t n, axl_task_fn fn, void *arg) {
             fn(arg, 0, n);
         return;
     }
-    pthread_t th[64];
+    axl_test_thread th[64];
     slice sl[64];
     for (size_t i = 0; i < t; i++) {
         sl[i] = (slice){fn, arg, n * i / t, n * (i + 1) / t};
-        pthread_create(&th[i], NULL, slice_main, &sl[i]);
+        if (axl_test_thread_start(&th[i], slice_main, &sl[i], 1u << 20))
+            abort();
     }
     for (size_t i = 0; i < t; i++)
-        pthread_join(th[i], NULL);
+        axl_test_thread_join(&th[i]);
 }
 
 /* Threads need room for the 32 KiB attention score buffer: use a larger
@@ -110,13 +111,14 @@ static void test_kernels(void) {
     /* Vector expf/erff/gelu must equal the scalar functions bit for bit: sweep
      * 2^32 / 509 float bit patterns (every exponent, signs, subnormals, inf, nan). */
     size_t checked = 0, bad_exp = 0, bad_gelu = 0, bad_erf = 0;
-    float in[8], ve[8], vg[8], vr[8];
+    float in[8];
     for (uint64_t u = 0; u < (1ull << 32); u += 509 * 8) {
         for (int l = 0; l < 8; l++) {
             uint32_t b = (uint32_t)(u + (uint64_t)l * 509);
             memcpy(&in[l], &b, 4);
         }
 #if AXL_HAVE_VEC
+        float ve[8], vg[8], vr[8];
         axl_v8_store(ve, axl_v8_expf(axl_v8_load(in)));
         axl_v8_store(vr, axl_v8_erff(axl_v8_load(in)));
         axl_v8_store(vg, axl_v8_gelu(axl_v8_load(in)));
@@ -129,9 +131,14 @@ static void test_kernels(void) {
 #endif
         checked += 8;
     }
+#if AXL_HAVE_VEC
     printf(
         "kernels: vector expf/erff/gelu vs scalar over %zu bit patterns: %zu/%zu/%zu mismatches\n",
         checked, bad_exp, bad_erf, bad_gelu);
+#else
+    (void)checked;
+    printf("kernels: no vector math in this build (scalar expf/erff/GELU and attention)\n");
+#endif
     CHECK(!bad_exp && !bad_erf && !bad_gelu, "vector math differs from scalar");
     CHECK(e_exp <= 2 && e_erf <= 2 && e_tanh <= 2, "kernel accuracy");
     CHECK(axl_erff(0) == 0 && axl_erff(INFINITY) == 1 && axl_erff(-INFINITY) == -1, "erf limits");
@@ -236,11 +243,9 @@ static int run_case(const axl_encoder_weights *w, const char *golden_dir, const 
     axl_workspace ws;
     CHECK(axl_workspace_init(&ws, &A, n < 2 ? 2 : n, threads) == AXL_OK, "workspace");
     axl_exec ex = {&threads, threads_for, threads, axl_linear_select(kernels, NULL)};
-    struct timespec t0, t1;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
+    double t0 = axl_test_seconds();
     CHECK(axl_encoder_forward(w, &ex, &ws, ids, n, hook, &g) == AXL_OK, "forward %s", name);
-    clock_gettime(CLOCK_MONOTONIC, &t1);
-    double secs = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
+    double secs = axl_test_seconds() - t0;
 
     /* dense */
     float dense[AXL_HIDDEN];

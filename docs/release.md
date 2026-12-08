@@ -1,7 +1,7 @@
 # Release engineering
 
-Axl Rose ships as a C library (`libaxl.a`, and `libaxl.so.1` or
-`libaxl.1.dylib`), one public header (`axl.h`), a pkg-config file (`axl.pc`) and
+Axl Rose ships as a C library (`libaxl.a`, and `libaxl.so.1`,
+`libaxl.1.dylib` or a Windows DLL), one public header (`axl.h`), a pkg-config file (`axl.pc`) and
 two command-line tools (`axl-embed`, `axl-rerank`). Model weights are never
 part of a release: users convert them with `tools/convert.py`.
 
@@ -17,13 +17,21 @@ make uninstall PREFIX=/usr/local
 | Header | `$(INCLUDEDIR)/axl.h` |
 | Static library | `$(LIBDIR)/libaxl.a` |
 | Shared library | `$(LIBDIR)/libaxl.so.$(VERSION)`, with links `libaxl.so.1` and `libaxl.so` (macOS: `libaxl.$(VERSION).dylib`, `libaxl.1.dylib`, `libaxl.dylib`) |
+| Windows | MinGW-w64: `$(LIBDIR)/libaxl.a`, `$(BINDIR)/libaxl-1.dll` and import library `$(LIBDIR)/libaxl.dll.a`. MSVC and clang-cl: `$(LIBDIR)/axl.lib` (static), `$(BINDIR)/axl-1.dll` and import library `$(LIBDIR)/axl-1.lib`. Programs linking the DLL define `AXL_SHARED`, so `axl.h` declares the functions `dllimport`. |
 | pkg-config | `$(PKGCONFIGDIR)/axl.pc` (`pkg-config --cflags --libs axl`; `--static` adds `-lm -lpthread`) |
 | Tools | `$(BINDIR)/axl-embed`, `$(BINDIR)/axl-rerank` |
 
 `LIBDIR`, `INCLUDEDIR`, `BINDIR` and `PKGCONFIGDIR` default to directories
 under `PREFIX`. With `CUDA=1` both libraries include the CUDA backend, and
-`axl.pc` lists cuBLAS and the CUDA runtime as private libraries. Windows
-shared libraries arrive with E5 (see the [roadmap](roadmap.md)).
+`axl.pc` lists cuBLAS and the CUDA runtime as private libraries.
+
+**Windows.** The DLL's exports come from `config/axl.exports` through a `.def`
+file, so they are exactly the `AXL_API` functions; `abi-check` reads the DLL's
+export table. With MSVC or clang-cl, run `source tools/msvc-env.sh` in an
+MSYS2 shell first, then `make CC=cl` (or `CC=clang-cl`). With `CUDA=1` the
+toolkit comes from `CUDA_PATH`, nvcc uses `cl` as host compiler, and programs
+need the toolkit's `bin/x64` (CUDA 13) on `PATH` for `cudart64_13.dll` and
+`cublas64_13.dll`.
 
 ## Versions and ABI
 

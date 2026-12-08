@@ -18,7 +18,7 @@
 | `mk/toolchain.mk` | Compiler, warning, numerical (`-ffp-contract=off`), visibility and hardening policy | The root `Makefile` stays the only entry point. |
 | `logo.png`, `logo-small.png` | Project logo (README) and padded 1280×640 social preview under 1 MB | Artwork only. |
 | `docs/` | Architecture, roadmap, dated validation receipts and audits | Not executable proof; receipts point to reproducible commands. |
-| `.github/workflows/` | CI: host checks, ABI and install checks, sanitizers, fuzz smoke, lint, hardening and source package, Windows native (MinGW-w64, model-free tests) and cross-build, CUDA build | Host-only; model-backed and GPU qualification run on reserved hardware. |
+| `.github/workflows/` | CI: host checks, ABI and install checks, sanitizers, fuzz smoke, lint, hardening and source package, Windows native (MinGW-w64 gcc and clang, MSVC, clang-cl: tests, DLL, ABI) and cross-build, CUDA build | Host-only; model-backed and GPU qualification run on reserved hardware. |
 | `AGENTS.md`, `CLAUDE.md`, `.claude/skills/` | Engineering contract for contributors and agents; audit skills | `make lint` enforces the mechanical rules (`tools/lint.py`). |
 
 ```mermaid

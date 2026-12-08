@@ -62,7 +62,7 @@ int main(int argc, char **argv) {
     const char *p = (const char *)in.data, *end = p + in.size;
     size_t count = 0;
     struct timespec t0, t1;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
+    timespec_get(&t0, TIME_UTC); /* C11: every platform, MSVC included */
 
     /* Consecutive pairs sharing a query are scored in one call (packed batches). */
     enum { GROUP = 128 };
@@ -111,11 +111,11 @@ int main(int argc, char **argv) {
         }
         axl_arena_free(&ar);
         count += k;
-        clock_gettime(CLOCK_MONOTONIC, &t1);
+        timespec_get(&t1, TIME_UTC);
         fprintf(stderr, "%zu pairs, %.1f s\n", count,
                 (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9);
     }
-    clock_gettime(CLOCK_MONOTONIC, &t1);
+    timespec_get(&t1, TIME_UTC);
     fprintf(stderr, "done: %zu pairs in %.1f s\n", count,
             (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9);
     int bad = close_output(out, "output");

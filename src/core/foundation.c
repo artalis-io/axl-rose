@@ -137,11 +137,20 @@ void axl_free(const axl_alloc *a, void *p) {
 
 /* ---- arena ----------------------------------------------------------------- */
 
+/* MSVC reports C99 flexible array members (C4200) and the padding _Alignas
+ * asks for (C4324) at /W4; both are intended here. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+#pragma warning(disable : 4200 4324)
+#endif
 struct axl_arena_chunk {
     axl_arena_chunk *next;
     size_t size, used;
     _Alignas(16) unsigned char data[];
 };
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
 
 void axl_arena_init(axl_arena *arena, const axl_alloc *alloc, size_t chunk_size) {
     *arena = (axl_arena){alloc, NULL, chunk_size ? chunk_size : 1u << 20, 0};

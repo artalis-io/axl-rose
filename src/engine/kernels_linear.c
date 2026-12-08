@@ -28,10 +28,22 @@
 #define AXL_HAVE_AVX2 1
 #define AXL_TARGET_AVX2 __attribute__((target("avx2")))
 #define AXL_TARGET_AVX2_FMA __attribute__((target("avx2,fma")))
+#elif defined(_M_X64) && defined(_MSC_VER)
+/* MSVC compiles AVX2 intrinsics without a target attribute or /arch flag. */
+#include <immintrin.h>
+#define AXL_HAVE_AVX2 1
+#define AXL_TARGET_AVX2
+#define AXL_TARGET_AVX2_FMA
+#endif
+#if AXL_HAVE_AVX2 && defined(_MSC_VER)
+#include <intrin.h>
+#define AXL_CPUID_MSVC 1 /* cl and clang-cl: no __builtin_cpu_supports runtime */
 #endif
 
 #if defined(__clang__)
 #pragma STDC FP_CONTRACT OFF
+#elif defined(_MSC_VER)
+#pragma fp_contract(off)
 #endif
 
 enum { TILE_R = 4, TILE_O = 2 };
@@ -263,8 +275,29 @@ static const struct {
 #endif
 };
 
+#if AXL_CPUID_MSVC
+/* AVX2 (and FMA) usable: CPU support and OS-enabled YMM state (XCR0 bits 1-2). */
+static int x86_avx2(int fma) {
+    int r[4];
+    __cpuid(r, 0);
+    if (r[0] < 7)
+        return 0;
+    __cpuid(r, 1);
+    int osxsave = (r[2] >> 27) & 1, avx = (r[2] >> 28) & 1, has_fma = (r[2] >> 12) & 1;
+    if (!osxsave || !avx || (fma && !has_fma) || (_xgetbv(0) & 6) != 6)
+        return 0;
+    __cpuidex(r, 7, 0);
+    return (r[1] >> 5) & 1;
+}
+#endif
+
 static int cpu_has(const char *name) {
-#if AXL_HAVE_AVX2
+#if AXL_CPUID_MSVC
+    if (!strcmp(name, "avx2"))
+        return x86_avx2(0);
+    if (!strcmp(name, "avx2-fma"))
+        return x86_avx2(1);
+#elif AXL_HAVE_AVX2
     if (!strcmp(name, "avx2")) {
         __builtin_cpu_init();
         return __builtin_cpu_supports("avx2");

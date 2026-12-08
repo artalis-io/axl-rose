@@ -120,8 +120,11 @@ make check      # unit, grapheme, tokenizer and fuzz tests; model-backed tests n
 make install    # PREFIX=/usr/local: axl.h, libraries, axl.pc, tools (docs/release.md)
 ```
 
-A C11 compiler, `libm` and threads (POSIX, or Win32 with MinGW-w64) are
-enough. The build uses
+A C11 compiler, `libm` and threads (POSIX or Win32) are enough. On Windows,
+build in an MSYS2 UCRT64 shell with MinGW-w64 (`make`, or `make CC=clang`), or
+with MSVC or clang-cl after `source tools/msvc-env.sh` (`make CC=cl`,
+`make CC=clang-cl`); docs/release.md lists the DLL and import library. The build
+uses
 `-ffp-contract=off` because the scalar kernels define canonical bits. Model-backed
 tests take two directories:
 
@@ -131,7 +134,8 @@ make check-long AXL_ARTEFACTS=/models/axl AXL_GOLDEN=/models/axl-golden   # 2,04
 ```
 
 The CUDA backend is optional. It needs the CUDA toolkit (12.x or 13.x) and
-cuBLAS, and links `-lcublas -lcudart -lstdc++`:
+cuBLAS, and links `-lcublas -lcudart -lstdc++` (on Windows, with `CC=cl`,
+`cublas.lib cudart.lib`):
 
 ```sh
 make CUDA=1 CUDA_ARCH=121                                  # GB10; 86 = RTX 30xx, 120 = RTX PRO 6000 Blackwell

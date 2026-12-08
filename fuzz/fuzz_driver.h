@@ -8,8 +8,15 @@
 #ifndef AXL_FUZZ_DRIVER_H
 #define AXL_FUZZ_DRIVER_H
 
+#if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #include <dirent.h>
+#else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -68,33 +75,55 @@ static void fuzz_mutate_run(const uint8_t *seed, size_t n, int rounds) {
     free(buf);
 }
 
+/* Replays one seed file and its mutations; returns 1 if it was read. */
+static int fuzz_seed(const char *dir, const char *name) {
+    if (name[0] == '.')
+        return 0;
+    char path[4096];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return 0;
+    uint8_t *buf = malloc(1 << 20);
+    if (!buf) {
+        fclose(f);
+        return 0;
+    }
+    size_t n = fread(buf, 1, 1 << 20, f);
+    fclose(f);
+    LLVMFuzzerTestOneInput(buf, n);
+    fuzz_mutate_run(buf, n, 2000);
+    free(buf);
+    return 1;
+}
+
 int main(int argc, char **argv) {
     int first = axl_fuzz_setup(argc, argv);
     if (first < 0)
         return 1;
     size_t files = 0;
     for (int i = first; i < argc; i++) {
+#if defined(_WIN32)
+        char pattern[4096];
+        snprintf(pattern, sizeof pattern, "%s/*", argv[i]);
+        WIN32_FIND_DATAA fd;
+        HANDLE h = FindFirstFileA(pattern, &fd);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
+        do
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                files += (size_t)fuzz_seed(argv[i], fd.cFileName);
+        while (FindNextFileA(h, &fd));
+        FindClose(h);
+#else
         DIR *d = opendir(argv[i]);
         if (!d)
             continue;
         struct dirent *de;
-        while ((de = readdir(d))) {
-            if (de->d_name[0] == '.')
-                continue;
-            char path[4096];
-            snprintf(path, sizeof path, "%s/%s", argv[i], de->d_name);
-            FILE *f = fopen(path, "rb");
-            if (!f)
-                continue;
-            uint8_t *buf = malloc(1 << 20);
-            size_t n = fread(buf, 1, 1 << 20, f);
-            fclose(f);
-            LLVMFuzzerTestOneInput(buf, n);
-            fuzz_mutate_run(buf, n, 2000);
-            free(buf);
-            files++;
-        }
+        while ((de = readdir(d)))
+            files += (size_t)fuzz_seed(argv[i], de->d_name);
         closedir(d);
+#endif
     }
     printf("%s: %zu seeds replayed with 2000 mutations each\n", argv[0], files);
     return 0;
