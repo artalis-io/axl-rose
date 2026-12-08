@@ -18,9 +18,15 @@ evidence and are never rewritten.
 
 Canonical tiers (`scalar`, `neon`, `avx2`) are bit-identical to
 `src/engine/kernels.h`. The FMA tiers are opt-in and tolerance-qualified.
-Every `make check` also compares the scalar reference's outputs on fixed
-inputs with the pinned canonical digest (`test_encoder --kernels-only`). That
-check is model-free and runs on all CI hosts ([E5 part 3](validation/e5-windows-arm64-2026-12-08.md)).
+Every `make check` also runs two model-free digests (`test_encoder
+--kernels-only`), and every CI host reproduces both:
+- the scalar reference's outputs (linear tiles, `expf`, `erff`, GELU) on fixed
+  inputs;
+- a full 24-layer forward pass with the dense, sparse and rerank heads, on
+  synthetic weights. This one covers LayerNorm, attention and the heads too.
+
+The kernel digest came with [E5 part 3](validation/e5-windows-arm64-2026-12-08.md),
+and the forward digest followed on the same day.
 
 | Tier | macOS arm64 (M1 Max) | Linux arm64 (GB10, spark-7468) | Linux x86-64 (Threadripper 9980X, core) | Windows x86-64 (Ryzen 9 5950X, edge) | Windows arm64 (CI `windows-11-arm`) | CI hosted runners |
 | --- | --- | --- | --- | --- | --- | --- |
