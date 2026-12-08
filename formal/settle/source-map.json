@@ -1,0 +1,6 @@
+{
+  "scope": "Settle.lean: the settling rule of the streaming tokenizer (relax, settle, emit_path in src/model/tokenizer.c) on an abstract lattice. The premises (edge length at most span, positions up to front final) and the conclusion for settle's a0 are checked at run time by the AXL_TOKENIZER_CHECK build in test_tokenizer_stream; the marking algorithm that computes a0 is not modelled.",
+  "files": {
+    "src/model/tokenizer.c": "4089bad907aad38624de74fd729732f1b6c7c400f5778298b1b4b6ebd750d9a9"
+  }
+}

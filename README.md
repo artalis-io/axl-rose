@@ -153,7 +153,7 @@ make abi-check        # public layouts, constants and exported symbols against t
 make install-check    # staged install; C and C++ consumers, static, shared and pkg-config
 make harden-check     # Linux: RELRO, BIND_NOW, NX stack, stack protector, FORTIFY, PIE
 make distcheck        # source package from HEAD: policy check, then build and test it
-make formal-check     # TLA+ thread pool and Lean budget proofs (formal/README.md)
+make formal-check     # TLA+ thread pool; Lean budget, parser-bounds and settling proofs (formal/README.md)
 ```
 
 Release procedure, ABI rules and hardening: [docs/release.md](docs/release.md).

@@ -94,7 +94,9 @@ $(BUILD)/tokenizer_ref.o: src/model/tokenizer.c $(HEADERS) | $(BUILD)
 	    -DAXL_TOKENIZER_WORD_LIMIT='((size_t)-1 / 4)'
 $(BUILD)/tokenizer_small.o: src/model/tokenizer.c $(HEADERS) | $(BUILD)
 	$(call tokenizer_variant,small) -DAXL_TOKENIZER_SETTLE=16 -DAXL_TOKENIZER_WORD_LIMIT=512 \
-	    -DAXL_TOKENIZER_SEGMENT=100
+	    -DAXL_TOKENIZER_SEGMENT=100 -DAXL_TOKENIZER_CHECK \
+	    -Daxl_tokenizer_check_failures=small_tokenizer_check_failures \
+	    -Daxl_tokenizer_check_settles=small_tokenizer_check_settles
 $(BUILD)/test_tokenizer_stream: test/test_tokenizer_stream.c $(BUILD)/tokenizer_ref.o $(BUILD)/tokenizer_small.o $(BUILD)/libaxl.a
 	$(PROGRAM) $(FPFLAGS) $< $(BUILD)/tokenizer_ref.o $(BUILD)/tokenizer_small.o $(LINK) -o $@
 
@@ -159,11 +161,11 @@ fuzz-smoke:
 # Formal checks (formal/README.md): Lean proofs over tables exported from the C
 # code, and TLC model checking. Tools: AXL_LEAN, AXL_TLA_JAR, AXL_JAVA, pinned in
 # formal/tools.json (tools/formal.py --fetch DIR prints the settings).
-FORMAL_AREAS = $(notdir $(patsubst %/,%,$(dir $(wildcard formal/*/checks.json))))
 $(BUILD)/formal_%: formal/%/driver.c $(BUILD)/libaxl.a
 	$(PROGRAM) $< $(LINK) -o $@
 
-formal-check: $(addprefix $(BUILD)/formal_,$(FORMAL_AREAS))
+FORMAL_DRIVERS = $(patsubst formal/%/driver.c,$(BUILD)/formal_%,$(wildcard formal/*/driver.c))
+formal-check: $(FORMAL_DRIVERS)
 	rm -rf $(BUILD)/formal-report
 	$(PYTHON) tools/formal.py --build $(BUILD) --output $(BUILD)/formal-report
 

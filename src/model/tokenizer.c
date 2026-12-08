@@ -969,6 +969,12 @@ static bool ring_push(ring *r, axl_token tk) {
 #ifndef AXL_TOKENIZER_SEGMENT
 #define AXL_TOKENIZER_SEGMENT (64u << 10) /* checkpoint spacing */
 #endif
+/* Checked build (test_tokenizer_stream): counts violations of the premises and
+ * the conclusion of the settling theorem (formal/settle/Settle.lean). */
+#ifdef AXL_TOKENIZER_CHECK
+size_t axl_tokenizer_check_failures, axl_tokenizer_check_settles;
+#define TOKENIZER_CHECK(c) ((c) ? (void)0 : (void)axl_tokenizer_check_failures++)
+#endif
 #define SETTLE_BYTES AXL_TOKENIZER_SETTLE
 #define SNAPSHOT_BYTES AXL_TOKENIZER_SETTLE /* source snapshots while a word is buffered */
 #define WORD_LIMIT AXL_TOKENIZER_WORD_LIMIT
@@ -1037,6 +1043,9 @@ typedef struct {
     size_t keep;  /* tokens to keep */
     size_t total; /* tokens seen */
     bool count_all, stop, oom;
+#ifdef AXL_TOKENIZER_CHECK
+    size_t check_front; /* front of the last settle; 0 when none */
+#endif
 } encoder;
 
 static bool word_reserve(encoder *E, size_t extra) {
@@ -1106,6 +1115,9 @@ static void relax(encoder *E, size_t pos) {
             continue;
         size_t end = j + 1;
         double cand = t->score[id] + base;
+#ifdef AXL_TOKENIZER_CHECK
+        TOKENIZER_CHECK(end - i <= E->span && E->base + end > E->check_front);
+#endif
         if (E->start[end] == UNSET || cand > E->score[end]) {
             E->score[end] = cand;
             E->start[end] = pos;
@@ -1117,6 +1129,9 @@ static void relax(encoder *E, size_t pos) {
     if (!single) {
         size_t end = i + mblen;
         double cand = t->unk_score + base;
+#ifdef AXL_TOKENIZER_CHECK
+        TOKENIZER_CHECK(end - i <= E->span && E->base + end > E->check_front);
+#endif
         if (E->start[end] == UNSET || cand > E->score[end]) {
             E->score[end] = cand;
             E->start[end] = pos;
@@ -1296,6 +1311,20 @@ static void settle(encoder *E) {
         if (!E->mark[up - base])
             E->mark[up - base] = 1, live++;
     }
+#ifdef AXL_TOKENIZER_CHECK
+    /* The theorem's window, computed independently of `lo` above: a0 must lie
+     * on the backtrace of every reached position in (front - span, front]. */
+    axl_tokenizer_check_settles++;
+    E->check_front = front;
+    for (size_t r = front + 1 > E->span ? front + 1 - E->span : 0; r <= front; r++) {
+        if (r < base || (r != base && E->start[r - base] == UNSET))
+            continue;
+        size_t x = r;
+        while (x > a0)
+            x = E->start[x - base];
+        TOKENIZER_CHECK(x == a0);
+    }
+#endif
     size_t a = a0;
     while (a > base && E->id[a - base] == E->t->unk_id)
         a = E->start[a - base];
@@ -1369,6 +1398,9 @@ static bool add_checkpoint(encoder *E, size_t f, size_t lo, size_t hi, size_t sr
  * nothing before it. */
 static void defer_word(encoder *E) {
     E->deferred = true;
+#ifdef AXL_TOKENIZER_CHECK
+    E->check_front = 0; /* checkpoints replay the lattice from their own state */
+#endif
     E->base_run = E->run;
     E->run.on = false;
     const snapshot *s = &E->snaps[0];
@@ -1482,6 +1514,9 @@ static void word_end(encoder *E) {
 
 static void word_begin(encoder *E, const source *src) {
     E->base = E->n = E->front = 0;
+#ifdef AXL_TOKENIZER_CHECK
+    E->check_front = 0;
+#endif
     E->next_settle = SETTLE_BYTES;
     E->run.on = false;
     E->deferred = false;

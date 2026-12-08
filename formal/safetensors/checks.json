@@ -1,0 +1,73 @@
+{
+  "lean": {
+    "main": "Safetensors.lean",
+    "data": "SafetensorsData.lean",
+    "axiom_free": [
+      "headerCoverage",
+      "headerEdgeCoverage",
+      "mulCoverage",
+      "mulEdgeCoverage",
+      "rangeCoverage",
+      "rangeEdgeCoverage",
+      "tileCoverage",
+      "headerTable",
+      "mulTable",
+      "rangeTable",
+      "tileTable"
+    ],
+    "theorems": [
+      "headerCoverage",
+      "headerEdgeCoverage",
+      "mulCoverage",
+      "mulEdgeCoverage",
+      "rangeCoverage",
+      "rangeEdgeCoverage",
+      "tileCoverage",
+      "headerTable",
+      "mulTable",
+      "rangeTable",
+      "tileTable",
+      "mul_exact",
+      "header_bounds",
+      "range_bounds",
+      "tensor_in_file",
+      "shape_exact",
+      "tiles_exact"
+    ],
+    "mutation": "drop the first row of headerEdgeRows"
+  },
+  "driver_sources": [
+    "src/core/bounds.c"
+  ],
+  "c_mutants": [
+    {
+      "name": "header-past-file",
+      "file": "src/core/bounds.c",
+      "theorem": "headerTable",
+      "from": "header_length <= AXL_ST_MAX_HEADER &&\n           header_length <= file_size - 8;",
+      "to": "header_length <= AXL_ST_MAX_HEADER;"
+    },
+    {
+      "name": "product-wraps",
+      "file": "src/core/bounds.c",
+      "theorem": "mulTable",
+      "from": "return b == 0 || a <= UINT64_MAX / b;",
+      "to": "return 1;"
+    },
+    {
+      "name": "range-past-data",
+      "file": "src/core/bounds.c",
+      "theorem": "rangeTable",
+      "from": "begin <= end && end <= data_size &&",
+      "to": "begin <= end &&"
+    },
+    {
+      "name": "tiles-overlap",
+      "file": "src/core/bounds.c",
+      "theorem": "tileTable",
+      "from": "if (begin != *cursor)",
+      "to": "if (begin > *cursor)"
+    }
+  ],
+  "tlc": []
+}

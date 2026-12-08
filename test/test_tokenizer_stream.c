@@ -12,6 +12,12 @@
  * hostile text (long unspaced words, periodic text, unknown runs, white space,
  * NFKC expansions), with and without early stop, for single texts and pairs.
  * Exactness against Hugging Face is the M0 gate (tools/tokenizer_gate.sh).
+ *
+ * The small_* build is also checked (AXL_TOKENIZER_CHECK): on every settle it
+ * counts violations of the premises of formal/settle/Settle.lean (no lattice
+ * edge longer than span; no relaxation writes at or before a settled front)
+ * and of its conclusion (the emitted prefix ends on the backtrace of every
+ * reached position in the window).
  */
 #include "internal.h"
 
@@ -27,6 +33,7 @@
                                               uint32_t, axl_token_list *);
 DECLARE(ref)
 DECLARE(small)
+extern size_t small_tokenizer_check_failures, small_tokenizer_check_settles;
 
 static axl_alloc A;
 static long checks, failures;
@@ -229,6 +236,10 @@ int main(int argc, char **argv) {
             return 1;
     }
     free(buf);
+    printf("  settling check (small build): %zu settles, %zu violations\n",
+           small_tokenizer_check_settles, small_tokenizer_check_failures);
+    if (small_tokenizer_check_failures || !small_tokenizer_check_settles)
+        failures++;
     if (failures) {
         fprintf(stderr, "test_tokenizer_stream: %ld of %ld comparisons failed\n", failures, checks);
         return 1;

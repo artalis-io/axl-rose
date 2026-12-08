@@ -1,0 +1,3 @@
+[{"function":"axl_realloc","linkage":"external","effect":"allocator_acquire","evidence":"assumed","parameter":{"descriptor":0,"size":2,"copy":"same_instance"}},
+ {"function":"axl_free","linkage":"external","effect":"allocator_release","evidence":"assumed","parameter":{"descriptor":0,"base":1,"size":2}},
+ {"function":"vec_finish","linkage":"internal","evidence":"definition","permissions":[{"parameter":1,"permission":"exclusive"},{"parameter":1,"member":"items","permission":"owned"}],"effects":[{"consume":{"parameter":1,"member":"items"}}],"result":{"void":true}}]

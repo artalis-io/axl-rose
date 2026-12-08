@@ -1,0 +1,10 @@
+--- axl-rose-8573a27/src/core/json.c	2026-12-08 06:36:15.000000000 +0100
++++ mutants/m5_json_array_items_leak/json.c	2026-12-08 09:56:39.887839896 +0100
+@@ -327,7 +327,6 @@
+     a->u.array.items = vec_finish(ps, &v);
+     return ps->status ? NULL : a;
+ err:
+-    axl_free(ps->arena->alloc, v.items);
+     return NULL;
+ }
+ 

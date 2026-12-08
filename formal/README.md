@@ -1,7 +1,7 @@
 # Formal checks
 
-`make formal-check` model-checks protocols with TLC and proves arithmetic with
-Lean. It follows Inkleberry Finn's layout: one directory per area, with:
+`make formal-check` model-checks protocols with TLC and proves arithmetic and
+parser bounds with Lean. It follows Inkleberry Finn's layout: one directory per area, with:
 - the models;
 - known-buggy variants (`MC_Buggy_*.cfg`) that the checker must reject;
 - reachability witnesses (`MC_Witness_*.cfg`);
@@ -12,6 +12,9 @@ Lean. It follows Inkleberry Finn's layout: one directory per area, with:
 | --- | --- | --- |
 | [`pool`](pool) | `Pool.tla` (TLC) | The internal thread pool (`pool_for`, `pool_work`, `pool_main`, `pool_destroy`), with one mutex, two condition variables, broadcast, spurious wakeups, generations, chunk claiming and shutdown. Clean configurations: 1–3 workers, 2–3 jobs, chunks of 1 and 2, up to 3.1 million states. They satisfy: no index runs twice; when `pool_for` returns, every index has run exactly once; no task of a job is still running after its `pool_for` returned; every job returns and shutdown terminates (liveness, under per-thread strong fairness). Five buggy variants must be rejected: no done-broadcast, early return, a racy claim, `if` instead of `while` around the wait, and no stop-broadcast. Three witnesses show that a worker still inside `pool_work` can join the next job, that spurious wakeups occur, and that the caller can finish a job alone. |
 | | `Pool.lean` | The chunk arithmetic (`axl_pool_chunk`, `axl_pool_claim_end`) for 1–160 indices and 1–9 threads, exported from the C functions: chunks are never empty, claims cover `[0, n)` contiguously, there are `ceil(n / chunk)` of them, and at most 8 per thread. Proved for all naturals: chunks are at least 1, and claims are non-empty and partition the job. |
+| [`safetensors`](safetensors) | `Safetensors.lean` | The loader's bounds checks in `src/core/bounds.c`, as `axl_safetensors_parse` calls them. Tables cover `axl_st_header_ok`, `axl_u64_mul_ok`, `axl_st_range_ok` and `axl_st_tile`: exhaustive small domains plus edge values at the uint64 and 4 MiB limits. One edge row is 2^62 + 2 elements of 4 bytes, which is 8 bytes modulo 2^64. Proved for all values, with C's uint64 wraparound modelled: an accepted header lies inside the file; an accepted product does not wrap; an accepted tensor range lies inside the data section and holds exactly its shape's bytes; so every tensor lies inside the mapped file. Further, an accepted shape's element count is the true product, and ranges that pass the tiling loop partition the data section in order, without overlap. Four C mutants must fail the named table theorem: no header-in-file check, no overflow guard, no end-of-data check, and a tiling check that admits overlap. |
+| [`json`](json) | `Json.lean` | The JSON parser's bounds (`src/core/bounds.c`, `json.c`, and `axl_mul_overflow` in `foundation.c`). The closing-quote scan (`axl_json_string_end`) is exported for every string of length ≤ 6 over `"`, `\` and `a`; it is proved never to pass the end of its input and to stop only at a quote. UTF-8 validation is scanned exhaustively by the driver over every input of 1–4 bytes; Lean checks the summary equals Unicode's Table 3-7 and that the result never exceeds the bytes available. UTF-8 encoding is scanned over every code point, and its lengths and round trip are checked. A hand model of `parse_string_raw` proves the decoded string and its NUL fit the allocation. A hand model of `parse_number` proves the copied number fits the 420-byte buffer. `axl_mul_overflow`: exported at the `SIZE_MAX` edges and proved exact when it reports no overflow. Four C mutants must fail the named theorem: the original scan that stepped past the end, accepting surrogates, ignoring the bytes available, and no overflow guard. |
+| [`settle`](settle) | `Settle.lean` | The settling rule of the streaming tokenizer on an abstract Viterbi lattice. Premises: no edge is longer than span, and positions up to the front are final. If c lies on the backtrace of every reached position in (front − span, front], then the final best path ends with c's backtrace, so emitting it early is exact. A counterexample shows a window one position narrower is unsound. Three Lean mutants must fail `settle_sound`: a narrower window, edges longer than span, and the front not final. The C code is tied to the theorem by a checked build (below), not by extraction. |
 | [`budget`](budget) | `Budget.lean` | Longest-first pair truncation (`axl_pair_truncation`, as Hugging Face tokenizers): exported table over lengths 0–9 and budgets 0–11. Proved for all naturals: it never lengthens a text, changes nothing within the budget, fills the budget exactly when over it, keeps the shorter text whole while it fits in half, and leaves the two cut lengths within one token of each other. Rerank defaults (`axl_rerank_defaults`): exported table, and a proof that on any session of at least 6 tokens they pass validation. Passage policy: the room is at least one token, the pair fits, and the `truncated` flag is exact. Packed batches (`axl_pack_batch`): exported table over every count sequence of length ≤ 3, and a proof that packing always progresses. |
 
 ## How the checks tie to the C code
@@ -29,6 +32,19 @@ Lean. It follows Inkleberry Finn's layout: one directory per area, with:
 - **Stack.** `decide` recurses once per table row in the kernel. The runner
   gives Lean a 64 MiB thread stack (`-s`), because the default differs by
   platform: the pool table needs 6–8 MiB on macOS and overflowed Linux CI.
+- **C mutants.** Where an area lists `c_mutants`, the runner applies each
+  one-line edit to a copy of the library sources and rebuilds the driver from
+  them. It regenerates the table, and Lean must then fail with a proof error
+  in the named theorem. This shows the proof depends on that C check.
+  `lean_mutants` do the same with edits of the model's premises.
+- **Checked build.** `test_tokenizer_stream` builds the tokenizer with
+  `AXL_TOKENIZER_CHECK`. On every settle, the build counts violations of
+  `Settle.lean`'s premises and of its conclusion for the position settle
+  emits up to. About 968,000 settles per run; the test requires zero
+  violations. Two C mutants were run once (see the E4 receipt):
+  - a window one position narrower: 15,387 violations, though every
+    differential comparison still passed;
+  - span = 4: 14.3 million violations, and 3,181 differential failures.
 - **General theorems.** These are about the Lean specifications, for all
   naturals, using only `propext`, `Quot.sound` and `Classical.choice`. The
   tables tie the specifications to the C code on their domains.
@@ -46,12 +62,25 @@ Lean. It follows Inkleberry Finn's layout: one directory per area, with:
   floating-point environment, which `test_api` and `test_rerank` check.
 - **Session lifecycle.** It is a documented contract (one call at a time per
   session) and is not enforced at runtime.
-- **The streaming tokenizer.** Settling and checkpoints are checked by
-  differential tests (`test_tokenizer_stream`, the E2 receipt), not by a
-  proof.
-- **Parsers.** Bounds lemmas for the safetensors and JSON parsers, and CRust
-  ownership checking of the parsers, arena and allocator wrappers, are still
-  on the roadmap (E4).
+- **The streaming tokenizer beyond the settling rule.** Not proved:
+  - the marking walk that finds the deepest common ancestor;
+  - the unknown-run handling;
+  - checkpoint mode.
+
+  The checked build and the differential tests (`test_tokenizer_stream`, the
+  E2 receipt) cover them; token IDs against Hugging Face are the M0 gate.
+  User-supplied special-token strings stay literal text (architecture
+  decision of 2026-12-06), which `test_tokenizer` checks; settling does not
+  change this.
+- **Parser control flow.** The lemmas cover the bounds checks and the
+  arithmetic of the buffers. The order in which the parsers apply the checks
+  before forming pointers is reviewed against `source-map.json`, not proved.
+  The tokenizer's own UTF-8 check of user text (`tokenizer.c`) is not the
+  proved `axl_utf8_valid`.
+- **Ownership.** [CRust](crust/README.md) verified only `std_release`, the
+  default release callback. It refused the allocator wrappers, the arena,
+  the JSON vectors, the safetensors parser and the model lifecycle as
+  outside its profile, so their ownership is covered by tests only.
 
 ## Running
 
@@ -60,6 +89,9 @@ eval "$(python3 tools/formal.py --fetch /tmp/axl-formal-tools | sed 's/^/export 
 export AXL_JAVA=/path/to/java          # Java 11 or later; default: java on PATH
 make formal-check                      # report: build/formal-report/report.json
 ```
+
+The JSON driver scans every 1–4-byte input and takes about 20 s; each of its
+C mutants repeats the scan.
 
 `--fetch` downloads TLC 1.7.4 and Lean 4.19.0 for Linux x86-64 or macOS
 arm64 and checks their SHA-256 against `formal/tools.json`; these are the

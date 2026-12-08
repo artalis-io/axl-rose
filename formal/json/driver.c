@@ -1,0 +1,145 @@
+/* Exports the JSON parser's bounds checks of src/core/bounds.c (as
+ * src/core/json.c calls them) and axl_mul_overflow (src/core/foundation.c)
+ * as JSON for formal/json/Json.lean (tools/formal.py regenerates
+ * JsonData.lean). The UTF-8 tables summarise exhaustive scans: every byte
+ * string of 1 to 4 bytes is decoded, so the summary rows are exact. */
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "internal.h"
+
+static int first_table = 1, sep;
+
+static void table(const char *name) {
+    printf("%s\"%s\":[", first_table ? "" : "],", name);
+    first_table = 0;
+    sep = 0;
+}
+
+static void row(int n, const uint64_t *v) {
+    printf("%s[", sep++ ? "," : "");
+    for (int i = 0; i < n; i++)
+        printf("%s%" PRIu64, i ? "," : "", v[i]);
+    printf("]");
+}
+
+int main(void) {
+    printf("{");
+    /* Closing-quote scan: every string of length 0..6 over '"', '\\' and 'a'.
+     * Row: length, six bytes (0 past the end), result. */
+    table("stringEndRows");
+    static const unsigned char alphabet[] = {'"', '\\', 'a'};
+    for (size_t len = 0; len <= 6; len++) {
+        size_t total = 1;
+        for (size_t k = 0; k < len; k++)
+            total *= 3;
+        for (size_t code = 0; code < total; code++) {
+            unsigned char s[6] = {0};
+            size_t x = code;
+            for (size_t k = 0; k < len; k++, x /= 3)
+                s[k] = alphabet[x % 3];
+            /* An exact-size copy, so a scan past the end would read outside it. */
+            unsigned char exact[6];
+            memcpy(exact, s, len);
+            row(8, (uint64_t[]){len, s[0], s[1], s[2], s[3], s[4], s[5],
+                                axl_json_string_end(exact, len)});
+        }
+    }
+    /* UTF-8 validation, per lead byte: sequence length n (0 rejected, 1 ASCII)
+     * and the accepted range [lo, hi] of the second byte, found by scanning
+     * every second byte with valid continuation bytes after it. */
+    table("utf8LeadRows");
+    unsigned n_of[256], lo_of[256], hi_of[256];
+    for (unsigned b0 = 0; b0 < 256; b0++) {
+        unsigned n = 0, lo = 0, hi = 0;
+        for (unsigned b1 = 0; b1 < 256; b1++) {
+            unsigned char p[4] = {(unsigned char)b0, (unsigned char)b1, 0x80, 0x80};
+            size_t r = axl_utf8_valid(p, 4);
+            if (r >= 2) {
+                if (!n)
+                    lo = b1;
+                n = (unsigned)r;
+                hi = b1;
+            } else if (r == 1)
+                n = 1;
+        }
+        n_of[b0] = n, lo_of[b0] = lo, hi_of[b0] = hi;
+        row(4, (uint64_t[]){b0, n, lo, hi});
+    }
+    /* Exhaustive agreement with those rows: for every 4-byte input, the
+     * result is n exactly when the second byte is in [lo, hi] and the bytes
+     * after it are continuation bytes; and for 1..3 available bytes (every
+     * prefix, with continuation or zero bytes after it) the result is that
+     * prediction if n fits, else 0. Row: available bytes, mismatches, largest
+     * result. */
+    table("utf8ScanRows");
+    for (unsigned avail = 1; avail <= 4; avail++) {
+        uint64_t mismatches = 0, largest = 0;
+        uint64_t space = 1ull << (8 * avail);
+        for (uint64_t code = 0; code < space; code++)
+            for (unsigned tail = 0; tail < (avail < 4 ? 2u : 1u); tail++) {
+                unsigned char p[4];
+                for (unsigned k = 0; k < 4; k++)
+                    p[k] = k < avail ? (unsigned char)(code >> (8 * k)) : (tail ? 0x80 : 0x00);
+                unsigned b0 = p[0], n = n_of[b0], want = 0;
+                if (n == 1)
+                    want = 1;
+                else if (n >= 2 && n <= avail && p[1] >= lo_of[b0] && p[1] <= hi_of[b0]) {
+                    want = n;
+                    for (unsigned k = 2; k < n; k++)
+                        if ((p[k] & 0xC0) != 0x80)
+                            want = 0;
+                }
+                size_t got = axl_utf8_valid(p, avail);
+                mismatches += got != want;
+                if (got > largest)
+                    largest = got;
+            }
+        row(3, (uint64_t[]){avail, mismatches, largest});
+    }
+    /* UTF-8 encoding, run-length summary over every code point 0..0x10FFFF:
+     * [first, last + 1, length written, encoding decodes back to that length]. */
+    table("utf8PutRows");
+    uint64_t start = 0, run_len = 0, run_ok = 0;
+    for (uint64_t cp = 0; cp <= 0x110000; cp++) {
+        uint64_t len = 0, ok = 0;
+        if (cp < 0x110000) {
+            unsigned char o[4];
+            len = axl_utf8_put(o, (uint32_t)cp);
+            ok = axl_utf8_valid(o, len) == len;
+        }
+        if (cp == 0 || cp == 0x110000 || len != run_len || ok != run_ok) {
+            if (cp)
+                row(4, (uint64_t[]){start, cp, run_len, run_ok});
+            start = cp, run_len = len, run_ok = ok;
+        }
+    }
+    /* axl_mul_overflow (size_t): small values and edges at SIZE_MAX. Row:
+     * a, b, overflow, product when not overflowing (else 0). */
+    table("mulOverflowRows");
+    static const uint64_t edges[] = {0,
+                                     1,
+                                     2,
+                                     3,
+                                     15,
+                                     16,
+                                     4294967295u,
+                                     4294967296u,
+                                     SIZE_MAX / 16,
+                                     SIZE_MAX / 16 + 1,
+                                     SIZE_MAX / 2,
+                                     SIZE_MAX / 2 + 1,
+                                     SIZE_MAX - 1,
+                                     SIZE_MAX};
+    for (size_t i = 0; i < sizeof edges / sizeof *edges; i++)
+        for (size_t j = 0; j < sizeof edges / sizeof *edges; j++) {
+            size_t out = 0;
+            bool over = axl_mul_overflow((size_t)edges[i], (size_t)edges[j], &out);
+            row(4, (uint64_t[]){edges[i], edges[j], over, over ? 0 : out});
+        }
+    table("sizeBitsRows");
+    row(1, (uint64_t[]){8 * sizeof(size_t)});
+    printf("]}\n");
+    return 0;
+}

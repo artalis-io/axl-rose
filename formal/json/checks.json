@@ -1,0 +1,68 @@
+{
+  "lean": {
+    "main": "Json.lean",
+    "data": "JsonData.lean",
+    "axiom_free": [
+      "stringEndCoverage",
+      "stringEndTable",
+      "utf8LeadTable",
+      "utf8ScanTable",
+      "utf8PutTable",
+      "sizeBits",
+      "mulOverflowCoverage",
+      "mulOverflowTable"
+    ],
+    "theorems": [
+      "stringEndCoverage",
+      "stringEndTable",
+      "strEnd_le",
+      "strEnd_quote",
+      "utf8LeadTable",
+      "utf8ScanTable",
+      "utf8PutTable",
+      "putLen_bmp",
+      "decode_fits",
+      "number_fits",
+      "sizeBits",
+      "mulOverflowCoverage",
+      "mulOverflowTable",
+      "mul_fits"
+    ],
+    "mutation": "drop the first row of mulOverflowRows"
+  },
+  "driver_sources": [
+    "src/core/bounds.c",
+    "src/core/foundation.c"
+  ],
+  "c_mutants": [
+    {
+      "name": "scan-past-end",
+      "file": "src/core/bounds.c",
+      "theorem": "stringEndTable",
+      "from": "if (s[i] == '\\\\' && n - i > 1)",
+      "to": "if (s[i] == '\\\\')"
+    },
+    {
+      "name": "utf8-surrogates",
+      "file": "src/core/bounds.c",
+      "theorem": "utf8LeadTable",
+      "from": "|| (cp >= 0xD800 && cp <= 0xDFFF)",
+      "to": ""
+    },
+    {
+      "name": "utf8-past-avail",
+      "file": "src/core/bounds.c",
+      "theorem": "utf8ScanTable",
+      "from": "    if (avail < n)\n        return 0;\n",
+      "to": ""
+    },
+    {
+      "name": "size-product-wraps",
+      "file": "src/core/foundation.c",
+      "theorem": "mulOverflowTable",
+      "from": "if (size && count > SIZE_MAX / size)",
+      "to": "if (0)"
+    }
+  ],
+  "tlc": []
+}

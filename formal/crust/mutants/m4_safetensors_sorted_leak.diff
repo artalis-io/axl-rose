@@ -1,0 +1,10 @@
+--- axl-rose-8573a27/src/model/safetensors.c	2026-12-08 06:36:15.000000000 +0100
++++ mutants/m4_safetensors_sorted_leak/safetensors.c	2026-12-08 09:56:39.887574271 +0100
+@@ -120,7 +120,6 @@
+             axl_status st =
+                 axl_fail(AXL_ERROR_MODEL, "safetensors: tensor data has gaps or overlaps near %s",
+                          sorted[i].name);
+-            axl_free(arena->alloc, sorted);
+             return st;
+         }
+         cursor += sorted[i].size;

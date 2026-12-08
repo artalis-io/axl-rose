@@ -45,50 +45,6 @@ static axl_json *node(parser *ps, axl_json_kind kind) {
     return v;
 }
 
-/* Length of a valid UTF-8 sequence at p (1..4), or 0 if invalid. */
-static size_t utf8_valid(const unsigned char *p, const unsigned char *end) {
-    unsigned c = p[0];
-    if (c < 0x80)
-        return 1;
-    size_t n;
-    unsigned min;
-    if (c >= 0xC2 && c <= 0xDF)
-        n = 2, min = 0x80;
-    else if (c >= 0xE0 && c <= 0xEF)
-        n = 3, min = 0x800;
-    else if (c >= 0xF0 && c <= 0xF4)
-        n = 4, min = 0x10000;
-    else
-        return 0;
-    if ((size_t)(end - p) < n)
-        return 0;
-    unsigned cp = c & (0x7F >> n);
-    for (size_t i = 1; i < n; i++) {
-        if ((p[i] & 0xC0) != 0x80)
-            return 0;
-        cp = (cp << 6) | (p[i] & 0x3F);
-    }
-    if (cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
-        return 0;
-    return n;
-}
-
-static size_t put_utf8(unsigned char *o, unsigned cp) {
-    if (cp < 0x80)
-        return o[0] = (unsigned char)cp, 1;
-    if (cp < 0x800)
-        return o[0] = (unsigned char)(0xC0 | cp >> 6), o[1] = (unsigned char)(0x80 | (cp & 63)), 2;
-    if (cp < 0x10000)
-        return o[0] = (unsigned char)(0xE0 | cp >> 12),
-               o[1] = (unsigned char)(0x80 | ((cp >> 6) & 63)),
-               o[2] = (unsigned char)(0x80 | (cp & 63)), 3;
-    o[0] = (unsigned char)(0xF0 | cp >> 18);
-    o[1] = (unsigned char)(0x80 | ((cp >> 12) & 63));
-    o[2] = (unsigned char)(0x80 | ((cp >> 6) & 63));
-    o[3] = (unsigned char)(0x80 | (cp & 63));
-    return 4;
-}
-
 static int hex4(const unsigned char *p, unsigned *out) {
     unsigned v = 0;
     for (int i = 0; i < 4; i++) {
@@ -111,13 +67,8 @@ static int hex4(const unsigned char *p, unsigned *out) {
  * longer than the encoded input, so one allocation of the raw span suffices. */
 static int parse_string_raw(parser *ps, const char **out, size_t *out_len) {
     const unsigned char *s = ps->p;
-    const unsigned char *q = s;
-    while (q < ps->end && *q != '"') {
-        if (*q == '\\')
-            q++;
-        q++;
-    }
-    if (q >= ps->end)
+    const unsigned char *q = s + axl_json_string_end(s, (size_t)(ps->end - s));
+    if (q == ps->end)
         return fail(ps, "unterminated string"), 0;
     unsigned char *buf = axl_arena_alloc(ps->arena, (size_t)(q - s) + 1, 1);
     if (!buf)
@@ -172,7 +123,7 @@ static int parse_string_raw(parser *ps, const char **out, size_t *out_len) {
                     ps->p += 6;
                     cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
                 }
-                n += put_utf8(buf + n, cp);
+                n += axl_utf8_put(buf + n, cp);
                 break;
             }
             default:
@@ -180,7 +131,7 @@ static int parse_string_raw(parser *ps, const char **out, size_t *out_len) {
             }
             continue;
         }
-        size_t k = utf8_valid(ps->p, ps->end);
+        size_t k = axl_utf8_valid(ps->p, (size_t)(ps->end - ps->p));
         if (!k)
             return fail(ps, "invalid UTF-8 in string"), 0;
         memcpy(buf + n, ps->p, k);

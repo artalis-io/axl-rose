@@ -71,6 +71,24 @@ static void test_json(void) {
     CHECK(!parses("\"a\nb\""));          /* raw control char */
     CHECK(!parses("[1] x"));             /* trailing data */
     CHECK(!parses("[1e999]"));           /* out of range */
+    /* A string body ending in a backslash: the closing-quote scan stops at the
+     * end of the input (it once stepped one byte past it) and the string is
+     * unterminated; an escaped quote does not close the string. */
+    CHECK(axl_json_string_end((const unsigned char *)"ab\\", 3) == 3);
+    CHECK(axl_json_string_end((const unsigned char *)"a\\\"b\"", 5) == 4);
+    CHECK(axl_json_string_end((const unsigned char *)"\\", 1) == 1);
+    {
+        char *t = malloc(4); /* exactly "ab\ with no terminator, for ASan */
+        if (t) {
+            memcpy(t, "\"ab\\", 4);
+            axl_arena ar;
+            axl_arena_init(&ar, &A, 4096);
+            axl_json *j;
+            CHECK(axl_json_parse(&ar, t, 4, "tail", &j) == AXL_ERROR_MODEL);
+            axl_arena_free(&ar);
+            free(t);
+        }
+    }
     char deep[200];
     memset(deep, '[', 100);
     memset(deep + 100, ']', 100);

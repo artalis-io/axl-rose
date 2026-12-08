@@ -7,8 +7,6 @@
 
 #include "internal.h"
 
-#define MAX_HEADER (4u << 20) /* real headers are ~40 KB; JSON costs ~20x in memory */
-
 static int dtype_of(const axl_json *v, axl_dtype *d, uint64_t *elem) {
     if (axl_json_is_string(v, "F32"))
         return *d = AXL_DTYPE_F32, *elem = 4, 1;
@@ -38,7 +36,7 @@ axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_
     uint64_t hlen = 0;
     for (int i = 7; i >= 0; i--)
         hlen = hlen << 8 | file->data[i];
-    if (hlen < 2 || hlen > MAX_HEADER || hlen > file->size - 8)
+    if (!axl_st_header_ok(file->size, hlen))
         return axl_fail(AXL_ERROR_MODEL, "safetensors: header length %llu out of range",
                         (unsigned long long)hlen);
     axl_json *root;
@@ -88,7 +86,7 @@ axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_
         uint64_t elems = 1;
         for (uint32_t d = 0; d < x->rank; d++) {
             uint64_t dim;
-            if (!axl_json_u64(sh->u.array.items[d], &dim) || (dim && elems > UINT64_MAX / dim))
+            if (!axl_json_u64(sh->u.array.items[d], &dim) || !axl_u64_mul_ok(elems, dim))
                 return axl_fail(AXL_ERROR_MODEL, "safetensors: bad shape for %.*s",
                                 (int)m->key_length, m->key);
             x->shape[d] = dim;
@@ -96,7 +94,7 @@ axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_
         }
         uint64_t b, e;
         if (!axl_json_u64(off->u.array.items[0], &b) || !axl_json_u64(off->u.array.items[1], &e) ||
-            b > e || e > data_size || elems > UINT64_MAX / elem || e - b != elems * elem)
+            !axl_st_range_ok(b, e, data_size, elems, elem))
             return axl_fail(AXL_ERROR_MODEL, "safetensors: bad data_offsets for %.*s",
                             (int)m->key_length, m->key);
         if (((uintptr_t)(base + b)) % elem)
@@ -113,9 +111,10 @@ axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_
         return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "safetensors: out of memory");
     memcpy(sorted, t, count * sizeof *t);
     qsort(sorted, count, sizeof *sorted, by_begin);
-    const uint8_t *cursor = base;
+    uint64_t cursor = 0;
     for (size_t i = 0; i < count; i++) {
-        if ((const uint8_t *)sorted[i].data != cursor) {
+        if (!axl_st_tile(&cursor, (uint64_t)((const uint8_t *)sorted[i].data - base),
+                         sorted[i].size)) {
             /* Format before releasing: the message reads sorted[i]. */
             axl_status st =
                 axl_fail(AXL_ERROR_MODEL, "safetensors: tensor data has gaps or overlaps near %s",
@@ -123,12 +122,11 @@ axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_
             axl_free(arena->alloc, sorted);
             return st;
         }
-        cursor += sorted[i].size;
     }
     axl_free(arena->alloc, sorted);
-    if ((uint64_t)(cursor - base) != data_size)
+    if (cursor != data_size)
         return axl_fail(AXL_ERROR_MODEL, "safetensors: %llu trailing bytes after tensor data",
-                        (unsigned long long)(data_size - (uint64_t)(cursor - base)));
+                        (unsigned long long)(data_size - cursor));
     out->tensors = t;
     out->count = count;
     return AXL_OK;

@@ -11,7 +11,7 @@ evidence. Numerics and qualification evidence already meet that standard.
 | E1 | CI and lint | **Done** |
 | E2 | Dated C and axis audits, with fixes and follow-ups | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)); multi-GPU test pending |
 | E3 | Release engineering | **Done** ([release.md](release.md)) |
-| E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets) |
+| E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets, parser bounds, tokenizer settling; CRust run recorded) |
 | E5 | Windows | Started (cross-build in CI) |
 | E6 | GPU evidence | Planned |
 | E7 | Agent conventions (`AGENTS.md`, `CLAUDE.md`, audit skills) | **Done** |
@@ -31,10 +31,8 @@ permissions:
 - ABI and installed-consumer checks on every host, ELF hardening and the
   source package on Linux (E3).
 
-The workflow also runs on demand (`gh workflow run ci.yml`). Pushes to this
-repository did not start runs on 2026-12-07 although the workflow is active;
-the cause is in the repository or organisation Actions settings, not the
-workflow file.
+The workflow also runs on demand (`gh workflow run ci.yml`). Pushes did not
+start runs on 2026-12-07; since 2026-12-08 they do again.
 
 Model-backed and GPU checks need artefacts and hardware, so CI does not run
 them; receipts in `docs/validation/` record them. Open follow-up: a CI job
@@ -53,7 +51,14 @@ Inkleberry does. Follow-ups they raised:
   environment whatever the caller's, and the caller's is restored. This was
   a documented requirement before.
 - **Done:** caller executor on the rerank path, tested in `test_rerank`.
-- **Open:** run `test_device_restore` (`check-cuda`) on a multi-GPU host.
+- **Open:** run `test_device_restore` (`check-cuda`) on a multi-GPU host. None
+  of the reachable hosts has two GPUs
+  ([hardware receipt](validation/hardware-2026-12-08.md)).
+- **Done (2026-12-08):** `test_encoder` with the restored `hu_512` fixture on
+  spark-7468. Model-backed checks on x86-64 (edge, native Windows): the AVX2
+  and scalar tiers match the M1 Max NEON output byte for byte. Open: the
+  floating-point environment test on x86-64, which needs a Linux x86-64
+  host or the Windows pool.
 
 ## E3. Release engineering
 
@@ -90,13 +95,29 @@ and Lean 4.19.0, pinned by checksum. See [formal/README.md](../formal/README.md)
 - `formal/budget`: Lean proofs of longest-first truncation, rerank defaults,
   the passage policy and packed batches. The arithmetic now lives in
   `src/core/plan.c`, and the tables are exported from it.
+- `formal/safetensors`, `formal/json` (2026-12-08): the parsers' bounds checks
+  moved into `src/core/bounds.c`, exported and proved. C mutants must fail
+  the named theorems. The work fixed a pointer bound in the JSON
+  closing-quote scan: with a final backslash it formed a pointer one past
+  the end of the input.
+- `formal/settle` (2026-12-08): the settling rule of the streaming tokenizer,
+  with its premises and conclusion checked on every settle by a checked
+  build in `test_tokenizer_stream`.
+- CRust (2026-12-08, [formal/crust](../formal/crust/README.md)): only the
+  default release callback verifies. The allocator wrappers, arena, JSON
+  vectors, safetensors parser and model lifecycle are outside CRust's
+  current profile.
+
+See the [E4 receipt](validation/e4-formal-2026-12-08.md).
 
 **Next:**
-- Lean bounds lemmas for the safetensors header and JSON parser checks.
-- CRust ownership checking of the parsers, the arena and the allocator
-  wrappers.
-- A proof of the streaming tokenizer's settling rule. Today it is covered by
-  differential tests.
+- The marking walk, unknown runs and checkpoint mode of the tokenizer: a
+  model of the C loop, beyond the checked build.
+- The parsers' control flow (that each pointer is formed only after its
+  check), for example by moving more of the parsers into checked functions.
+- CRust: revisit when it supports allocator descriptors passed by `const`
+  pointer, arenas and field-projected allocators; or wrap the loader in
+  shapes it admits.
 
 ## E5. Windows
 
@@ -105,6 +126,15 @@ and file mapping has a Windows implementation. Still to do: a Windows thread
 pool (`AXL_EXEC_POOL` currently fails at session creation there), MSVC and
 clang-cl builds, and running the tests on Windows. This also enables GPU tests
 on edge (RTX 3090 Ti).
+
+Native MinGW-w64 on edge (2026-12-08,
+[hardware receipt](validation/hardware-2026-12-08.md)) builds cleanly. Its
+canonical results are byte-identical to macOS arm64. The test harness has
+four Windows defects to fix with the pool:
+- `test_foundation` writes to a hard-coded `/tmp`;
+- `test_api` and `test_rerank` need pool sessions;
+- `test_encoder`'s accuracy reference is the host libm (MinGW `erff`, 3 ulp);
+- the CLIs write CRLF.
 
 ## E6. GPU evidence
 

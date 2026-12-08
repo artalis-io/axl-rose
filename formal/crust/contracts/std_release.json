@@ -1,0 +1,4 @@
+[
+  {"function":"std_release","linkage":"internal","effect":"consume","parameter":1,"evidence":"definition"},
+  {"function":"free","linkage":"external","effect":"consume","parameter":0,"evidence":"assumed"}
+]

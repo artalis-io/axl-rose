@@ -1,0 +1,33 @@
+{
+  "lean": {
+    "main": "Settle.lean",
+    "axiom_free": [],
+    "theorems": [
+      "chain_final",
+      "chain_suffix",
+      "settle_sound",
+      "narrow_window_unsound"
+    ],
+    "lean_mutants": [
+      {
+        "name": "window-narrowed",
+        "theorem": "settle_sound",
+        "from": "\u2192 front < w + span \u2192 reached w \u2192",
+        "to": "\u2192 front + 1 < w + span \u2192 reached w \u2192"
+      },
+      {
+        "name": "edge-longer-than-span",
+        "theorem": "settle_sound",
+        "from": "st' y < y \u2227 y \u2264 st' y + span \u2227",
+        "to": "st' y < y \u2227 y \u2264 st' y + span + 1 \u2227"
+      },
+      {
+        "name": "front-not-final",
+        "theorem": "settle_sound",
+        "from": "y \u2264 front \u2192 st' y = st y)\n    (hreach",
+        "to": "y < front \u2192 st' y = st y)\n    (hreach"
+      }
+    ]
+  },
+  "tlc": []
+}

@@ -13,6 +13,8 @@
 | [M3 part 2 receipt](validation/m3b-avx2-vector-2026-12-07.md) | AVX2 qualification, vectorised GELU and attention, full-depth practitioner rerank |
 | [M4 CUDA receipt](validation/m4-cuda-2026-12-07.md) | CUDA backend: tolerance gates, full-depth rerank on the GPU, sanitizers, throughput |
 | [E2 tokenizer receipt](validation/e2-tokenizer-stream-2026-12-07.md) | Streaming tokenizer (bounded memory, early stop) and floating-point environment independence: M0 gate rerun, differential and hostile-input results |
+| [Hardware receipt, 2026-12-08](validation/hardware-2026-12-08.md) | `8573a27` on spark-7468 (restored `hu_512`) and edge (x86-64, native Windows): golden gates and byte-identity with arm64; the two-GPU test still pending |
+| [E4 formal receipt, 2026-12-08](validation/e4-formal-2026-12-08.md) | Parser bounds lemmas (safetensors, JSON), tokenizer settling proof and checked build, CRust run on the loader |
 | [Release engineering](release.md) | Install layout, ABI and export rules, hardening, source package, release checklist |
 | [Formal checks](../formal/README.md) | TLA+ model of the thread pool and Lean proofs of budget arithmetic, tied to the C code |
 | [Audits](audits/README.md) | Dated C and architecture-axis audits with their fixes |

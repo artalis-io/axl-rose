@@ -95,7 +95,13 @@ changes. Formatting-only or refactoring changes must leave `axl-embed` and
 
 Tokenizer changes also rerun the M0 gate against the Hugging Face references
 (`tools/tokenizer_gate.sh`). `test_tokenizer_stream` keeps the streaming,
-settling and checkpoint paths equal to a whole-word reference build.
+settling and checkpoint paths equal to a whole-word reference build. Its
+checked build (`AXL_TOKENIZER_CHECK`) verifies the premises and conclusion of
+`formal/settle` on every settle.
+
+Parser bounds checks live in `src/core/bounds.c`, and `formal/safetensors`
+and `formal/json` prove them. Add a new check there, not inline, and extend
+the area's driver and theorems.
 
 A change to a file listed in a `formal/*/source-map.json` needs the model
 reviewed against it, then `tools/formal.py --review`. A change to

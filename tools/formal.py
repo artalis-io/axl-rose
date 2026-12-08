@@ -18,6 +18,10 @@ versions and checksums must match formal/tools.json. For each area:
 3. Lean checks the theorems. Table theorems must use no axioms at all, and
    the others only propext, Quot.sound and Classical.choice. A copy of the
    table with one row removed must make Lean fail.
+   Each C mutant in checks.json ("c_mutants") applies one edit to a copy of
+   the library sources, rebuilds the driver from them, regenerates the table
+   and requires Lean to fail with a proof error in the named theorem: the
+   proof depends on that C check.
 4. TLC checks every configuration in checks.json: "ok" ones completely,
    including liveness; buggy and witness ones must be violated on the named
    invariant ("temporal" for liveness), through the listed events in order.
@@ -149,14 +153,19 @@ def review():
 LEAN_STACK_KB = 65536
 
 
+def lean_command(lean):
+    return [lean, '-s', str(LEAN_STACK_KB)]
+
+
 def check_lean(area, cfg, lean, output, record):
-    lean = [lean, '-s', str(LEAN_STACK_KB)]
+    lean = lean_command(lean)
     model = FORMAL / area
-    data, main = cfg['data'], cfg['main']
-    stem = data[:-len('.lean')]
-    result = record('lean-data', lean + ['-o', output / (stem + '.olean'), model / data])
-    if result.returncode:
-        fail(area + ': Lean data does not compile', result.stdout + result.stderr)
+    data, main = cfg.get('data'), cfg['main']
+    if data:
+        stem = data[:-len('.lean')]
+        result = record('lean-data', lean + ['-o', output / (stem + '.olean'), model / data])
+        if result.returncode:
+            fail(area + ': Lean data does not compile', result.stdout + result.stderr)
     env = dict(os.environ, LEAN_PATH=str(output))
     result = record('lean', lean + [model / main], env=env)
     log = result.stdout + result.stderr
@@ -173,6 +182,10 @@ def check_lean(area, cfg, lean, output, record):
             fail('%s: table theorem %s uses axioms %s' % (area, name, sorted(found[name])))
         if found[name] - ALLOWED_AXIOMS:
             fail('%s: %s uses axioms %s' % (area, name, sorted(found[name] - ALLOWED_AXIOMS)))
+    report = {'theorems': {n: sorted(found[n]) for n in cfg['theorems']}}
+    report['lean_mutants'] = check_lean_mutants(area, cfg, lean, output, record, env)
+    if not data:
+        return report
     # Mutation: a table missing its first row must not prove.
     mutant = output / 'missing-row'
     mutant.mkdir()
@@ -191,7 +204,87 @@ def check_lean(area, cfg, lean, output, record):
     # The rejection must be a proof error, not a crash such as a stack overflow.
     if 'error:' not in log or 'Stack overflow' in log:
         fail(area + ': Lean did not reject the missing row with a proof error', log)
-    return {'theorems': {n: sorted(found[n]) for n in cfg['theorems']}, 'missing_row_rejected': True}
+    report['missing_row_rejected'] = True
+    return report
+
+
+def check_lean_mutants(area, cfg, lean, output, record, env):
+    """Edits of the Lean model that must make the named theorem fail."""
+    model = FORMAL / area
+    owner = theorem_spans(model / cfg['main'])
+    results = []
+    for m in cfg.get('lean_mutants', []):
+        text = (model / cfg['main']).read_text(encoding='utf-8')
+        if text.count(m['from']) != 1:
+            fail('%s: Lean mutant %s does not apply exactly once' % (area, m['name']))
+        d = output / ('lean-mutant-' + m['name'])
+        d.mkdir()
+        (d / cfg['main']).write_text(text.replace(m['from'], m['to']), encoding='utf-8', newline='\n')
+        result = record('lean-mutant-' + m['name'], lean + [d / cfg['main']], env=env)
+        log = result.stdout + result.stderr
+        failing = sorted({owner.get(int(n)) or '?' for n in re.findall(r':(\d+):\d+: error', log)})
+        if not result.returncode or 'Stack overflow' in log or m['theorem'] not in failing:
+            fail('%s: Lean mutant %s did not fail %s (failing: %s)' % (area, m['name'], m['theorem'], failing), log)
+        results.append({'name': m['name'], 'failing_theorems': failing})
+        print('  Lean mutant %s: rejected by %s' % (m['name'], ', '.join(failing)))
+    return results
+
+
+def theorem_spans(path):
+    """Name of the theorem each line of a Lean file belongs to."""
+    owner, current = {}, None
+    for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+        m = re.match(r'theorem (\w+)', line)
+        if m:
+            current = m.group(1)
+        elif re.match(r'(def|inductive|#print|end|namespace|/-)', line):
+            current = None
+        owner[number] = current
+    return owner
+
+
+def check_c_mutants(area, cfg, lean, output, record):
+    model = FORMAL / area
+    data, main = cfg['lean']['data'], cfg['lean']['main']
+    stem = data[:-len('.lean')]
+    owner = theorem_spans(model / main)
+    cc = os.environ.get('CC', 'cc')
+    results = []
+    for m in cfg.get('c_mutants', []):
+        d = output / ('mutant-' + m['name'])
+        shutil.copytree(ROOT / 'src', d / 'src')
+        shutil.copytree(ROOT / 'include', d / 'include')
+        target = d / m['file']
+        text = target.read_text(encoding='utf-8')
+        if text.count(m['from']) != 1:
+            fail('%s: mutant %s does not apply exactly once to %s' % (area, m['name'], m['file']))
+        target.write_text(text.replace(m['from'], m['to']), encoding='utf-8', newline='\n')
+        includes = [x for sub in ('include', 'src/core', 'src/model', 'src/engine') for x in ('-I', d / sub)]
+        driver = d / 'driver'
+        result = record('mutant-%s-build' % m['name'],
+                        [cc, '-std=c11', '-O2'] + includes + [model / 'driver.c'] +
+                        [d / f for f in cfg['driver_sources']] + ['-lm', '-o', driver])
+        if result.returncode:
+            fail('%s: mutant %s does not build' % (area, m['name']), result.stdout + result.stderr)
+        result = record('mutant-%s-driver' % m['name'], [driver])
+        if result.returncode:
+            fail('%s: mutant %s driver failed' % (area, m['name']), result.stdout + result.stderr)
+        (d / data).write_text(data_lean(area, namespace_of(area), json.loads(result.stdout)),
+                              encoding='utf-8', newline='\n')
+        result = record('mutant-%s-data' % m['name'], lean + ['-o', d / (stem + '.olean'), d / data])
+        if result.returncode:
+            fail('%s: mutant %s data does not compile' % (area, m['name']), result.stdout + result.stderr)
+        result = record('mutant-%s-lean' % m['name'], lean + [model / main],
+                        env=dict(os.environ, LEAN_PATH=str(d)))
+        log = result.stdout + result.stderr
+        failing = sorted({owner.get(int(n)) or '?' for n in re.findall(r':(\d+):\d+: error', log)})
+        if not result.returncode or 'Stack overflow' in log or not failing:
+            fail('%s: Lean did not reject mutant %s with a proof error' % (area, m['name']), log)
+        if m['theorem'] not in failing:
+            fail('%s: mutant %s failed %s, not %s' % (area, m['name'], failing, m['theorem']), log)
+        results.append({'name': m['name'], 'file': m['file'], 'failing_theorems': failing})
+        print('  C mutant %s: rejected by %s' % (m['name'], ', '.join(failing)))
+    return results
 
 
 def check_tlc(area, spec, cases, java, jar, output, record):
@@ -245,6 +338,8 @@ def main():
     if args.regenerate:
         for area in selected:
             cfg = json.loads((FORMAL / area / 'checks.json').read_text(encoding='utf-8'))['lean']
+            if not cfg.get('data'):
+                continue
             text, _ = regenerated(area, args.build)
             (FORMAL / area / cfg['data']).write_text(text, encoding='utf-8', newline='\n')
             print('regenerated formal/%s/%s' % (area, cfg['data']))
@@ -276,15 +371,20 @@ def main():
             return result
 
         mapping = source_check(area)
-        text, driver = regenerated(area, args.build)
-        committed = (FORMAL / area / cfg['lean']['data']).read_text(encoding='utf-8')
-        if text != committed:
-            fail('%s: %s differs from what the C code exports; run tools/formal.py --regenerate '
-                 'and review' % (area, cfg['lean']['data']))
-        entry = {'source_map': mapping, 'driver_sha256': sha256(driver),
+        entry = {'source_map': mapping,
                  'inputs': {f.name: sha256(f) for f in sorted((FORMAL / area).iterdir()) if f.is_file()}}
+        if cfg['lean'].get('data'):
+            text, driver = regenerated(area, args.build)
+            committed = (FORMAL / area / cfg['lean']['data']).read_text(encoding='utf-8')
+            if text != committed:
+                fail('%s: %s differs from what the C code exports; run tools/formal.py --regenerate '
+                     'and review' % (area, cfg['lean']['data']))
+            entry['driver_sha256'] = sha256(driver)
         entry['lean'] = check_lean(area, cfg['lean'], lean, out, record)
-        print('  Lean: %d theorems, missing row rejected' % len(cfg['lean']['theorems']))
+        print('  Lean: %d theorems%s' % (len(cfg['lean']['theorems']),
+                                         ', missing row rejected' if cfg['lean'].get('data') else ''))
+        if cfg.get('c_mutants'):
+            entry['c_mutants'] = check_c_mutants(area, cfg, lean_command(lean), out, record)
         if cfg.get('tlc'):
             entry['tlc'] = check_tlc(area, cfg['tla'], cfg['tlc'], java, jar, out, record)
         report['areas'][area] = entry

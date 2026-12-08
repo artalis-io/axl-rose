@@ -1,0 +1,13 @@
+--- axl-rose-8573a27/src/core/foundation.c	2026-12-08 06:36:15.000000000 +0100
++++ mutants/m3_std_release_wrong_argument/foundation.c	2026-12-08 09:57:06.470553551 +0100
+@@ -84,8 +84,8 @@
+ }
+ 
+ static void std_release(void *c, void *p) {
+-    (void)c;
+-    free(p);
++    (void)p;
++    free(c);
+ }
+ 
+ axl_status axl_alloc_init(axl_alloc *out, const axl_allocator *in) {

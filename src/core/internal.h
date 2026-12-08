@@ -77,6 +77,27 @@ typedef struct {
 void axl_fpenv_enter(axl_fpenv *e);
 void axl_fpenv_leave(const axl_fpenv *e);
 
+/* ---- parser bounds checks (bounds.c) ---------------------------------------
+ * Pure functions, exported and proved by formal/safetensors and formal/json. */
+
+#define AXL_ST_MAX_HEADER (4u << 20) /* real headers are ~40 KB; JSON costs ~20x in memory */
+/* a * b fits in uint64_t. */
+bool axl_u64_mul_ok(uint64_t a, uint64_t b);
+/* The safetensors header [8, 8 + header_length) lies in a file of file_size bytes. */
+bool axl_st_header_ok(uint64_t file_size, uint64_t header_length);
+/* data_offsets [begin, end) lies in a data section of data_size bytes and holds
+ * exactly elems elements of elem_size bytes. */
+bool axl_st_range_ok(uint64_t begin, uint64_t end, uint64_t data_size, uint64_t elems,
+                     uint64_t elem_size);
+/* The next range of a tiling starts at *cursor; on success *cursor moves past it. */
+bool axl_st_tile(uint64_t *cursor, uint64_t begin, uint64_t size);
+/* Index of the closing quote of a JSON string body s[0, n) (escapes skipped), or n. */
+size_t axl_json_string_end(const unsigned char *s, size_t n);
+/* Length (1..4) of the well-formed UTF-8 sequence at p within avail bytes, or 0. */
+size_t axl_utf8_valid(const unsigned char *p, size_t avail);
+/* Writes the UTF-8 encoding of cp (<= 0x10FFFF) to o and returns its length. */
+size_t axl_utf8_put(unsigned char *o, uint32_t cp);
+
 /* ---- budgets and scheduling (plan.c) -------------------------------------
  * Pure arithmetic; formal/budget and formal/pool prove its properties. */
 
