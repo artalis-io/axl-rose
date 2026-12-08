@@ -143,15 +143,22 @@ def review():
         print('re-pinned', path.relative_to(ROOT))
 
 
+# Kernel evaluation of the `decide` tables recurses once per row. Lean's default
+# thread stack is platform dependent (enough on macOS, not on Linux x86-64), so
+# set it explicitly, with a wide margin over what the tables need.
+LEAN_STACK_KB = 65536
+
+
 def check_lean(area, cfg, lean, output, record):
+    lean = [lean, '-s', str(LEAN_STACK_KB)]
     model = FORMAL / area
     data, main = cfg['data'], cfg['main']
     stem = data[:-len('.lean')]
-    result = record('lean-data', [lean, '-o', output / (stem + '.olean'), model / data])
+    result = record('lean-data', lean + ['-o', output / (stem + '.olean'), model / data])
     if result.returncode:
         fail(area + ': Lean data does not compile', result.stdout + result.stderr)
     env = dict(os.environ, LEAN_PATH=str(output))
-    result = record('lean', [lean, model / main], env=env)
+    result = record('lean', lean + [model / main], env=env)
     log = result.stdout + result.stderr
     if result.returncode or 'error' in log:
         fail(area + ': Lean proof failed', log)
@@ -174,12 +181,16 @@ def check_lean(area, cfg, lean, output, record):
     if changed == text:
         fail(area + ': row mutation did not apply')
     (mutant / data).write_text(changed, encoding='utf-8', newline='\n')
-    result = record('lean-mutant-data', [lean, '-o', mutant / (stem + '.olean'), mutant / data])
+    result = record('lean-mutant-data', lean + ['-o', mutant / (stem + '.olean'), mutant / data])
     if result.returncode:
         fail(area + ': mutated data does not compile', result.stdout + result.stderr)
-    result = record('lean-mutant', [lean, model / main], env=dict(os.environ, LEAN_PATH=str(mutant)))
+    result = record('lean-mutant', lean + [model / main], env=dict(os.environ, LEAN_PATH=str(mutant)))
+    log = result.stdout + result.stderr
     if not result.returncode:
         fail(area + ': Lean accepted a table with a missing row')
+    # The rejection must be a proof error, not a crash such as a stack overflow.
+    if 'error:' not in log or 'Stack overflow' in log:
+        fail(area + ': Lean did not reject the missing row with a proof error', log)
     return {'theorems': {n: sorted(found[n]) for n in cfg['theorems']}, 'missing_row_rejected': True}
 
 

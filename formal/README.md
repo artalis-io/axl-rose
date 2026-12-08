@@ -25,7 +25,10 @@ Lean. It follows Inkleberry Finn's layout: one directory per area, with:
   - with `decide`, using no axioms at all.
 
   As a mutation check, the runner deletes one row of the table, and Lean
-  must then fail.
+  must then fail with a proof error (a crash does not count).
+- **Stack.** `decide` recurses once per table row in the kernel. The runner
+  gives Lean a 64 MiB thread stack (`-s`), because the default differs by
+  platform: the pool table needs 6–8 MiB on macOS and overflowed Linux CI.
 - **General theorems.** These are about the Lean specifications, for all
   naturals, using only `propext`, `Quot.sound` and `Classical.choice`. The
   tables tie the specifications to the C code on their domains.

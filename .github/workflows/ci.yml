@@ -87,7 +87,7 @@ jobs:
         run: python3 tools/formal.py --fetch "$RUNNER_TEMP/formal-tools" >> "$GITHUB_ENV"
       - run: make -j4 formal-check
         env:
-          AXL_JAVA: ${{ env.JAVA_HOME_17_X64 }}/bin/java
+          AXL_JAVA: java  # the runner image's default JDK on PATH
 
   cuda-build:
     # Compilation and linking only; not a GPU qualification.
