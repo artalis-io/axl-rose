@@ -265,6 +265,8 @@ STAGE = $(if $(AXL_MSVC),$(BUILD)/stage,$(CURDIR)/$(BUILD)/stage)
 SLIB = $(STAGE)/usr/local/lib
 SINC = -I$(STAGE)/usr/local/include -DAXL_EXPECT_VERSION=\"$(AXL_VERSION)\"
 consumer_link = $(if $(AXL_MSVC),$(1) /link $(LDFLAGS),-x none $(1) $(LDLIBS))
+# pkg-config or pkgconf; on Windows runners several may be on PATH.
+PKG_CONFIG ?= pkg-config
 install-check:
 	$(MAKE) install DESTDIR=$(STAGE) PREFIX=/usr/local
 	$(call exe_prep,$(BUILD)/installed-static) $(CONSUMER_C) $(SINC) test/installed_consumer.c $(call exe_out,$(BUILD)/installed-static) \
@@ -283,8 +285,8 @@ else ifneq ($(SHARED),)
 	$(BUILD)/installed-shared
 endif
 ifeq ($(AXL_MSVC),)
-	@if command -v pkg-config >/dev/null 2>&1; then \
-	    flags=$$(PKG_CONFIG_PATH=$(SLIB)/pkgconfig pkg-config --define-variable=prefix=$(STAGE)/usr/local --cflags --libs axl) && \
+	@if command -v $(PKG_CONFIG) >/dev/null 2>&1; then \
+	    flags=$$(PKG_CONFIG_PATH=$(SLIB)/pkgconfig $(PKG_CONFIG) --define-variable=prefix=$(STAGE)/usr/local --cflags --libs axl) && \
 	    echo "pkg-config: $$flags" && \
 	    $(CONSUMER_C) -DAXL_EXPECT_VERSION=\"$(AXL_VERSION)\" test/installed_consumer.c $$flags \
 	        $(if $(filter windows,$(AXL_OS)),-static,-Wl,-rpath,$(SLIB)) -o $(BUILD)/installed-pkgconfig && \

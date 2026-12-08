@@ -86,7 +86,7 @@ jobs:
           msystem: UCRT64
           path-type: inherit
           release: false
-          install: make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-binutils
+          install: make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-pkgconf
       - name: Build, test, install and ABI checks
         run: |
           case "${{ matrix.cc }}" in
@@ -95,7 +95,8 @@ jobs:
               export PATH="/c/Program Files/LLVM/bin:$PATH" ;;
           esac
           make -j4 CC=${{ matrix.cc }} PYTHON=python all check
-          make CC=${{ matrix.cc }} PYTHON=python install-check abi-check
+          # MSYS2's pkgconf, not another pkg-config the inherited PATH may hold.
+          make CC=${{ matrix.cc }} PYTHON=python PKG_CONFIG=/ucrt64/bin/pkgconf install-check abi-check
 
   windows-cross:
     # MinGW-w64 build of the library and examples; compile and link only.
