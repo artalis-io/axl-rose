@@ -36,7 +36,7 @@ else
 AXL_OS = linux
 endif
 else
-# MSVC (cl) or clang-cl, x64. C11 with the C library of the Universal CRT.
+# MSVC (cl) or clang-cl, x64 or ARM64. C11 with the C library of the Universal CRT.
 AXL_OS = windows
 AXL_TOOLCHAIN := $(if $(filter clang-cl%,$(AXL_MSVC)),clang-cl,msvc)
 ifeq ($(origin CFLAGS),undefined)

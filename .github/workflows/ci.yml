@@ -98,6 +98,38 @@ jobs:
           # MSYS2's pkgconf, not another pkg-config the inherited PATH may hold.
           make CC=${{ matrix.cc }} PYTHON=python PKG_CONFIG=/ucrt64/bin/pkgconf install-check abi-check
 
+  windows-arm64:
+    # Native ARM64 Windows: the NEON tier with MSVC (cl), clang-cl and MinGW
+    # clang (MSYS2 CLANGARM64); the model-free tests (canonical digest, NEON vs
+    # scalar, pool, floating-point reset), the DLL, installed consumers and the
+    # ABI/export checks.
+    name: Windows arm64 (${{ matrix.cc }})
+    runs-on: windows-11-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [cl, clang-cl, clang]
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
+        with:
+          msystem: CLANGARM64
+          path-type: inherit
+          install: make mingw-w64-clang-aarch64-clang mingw-w64-clang-aarch64-pkgconf
+      - name: Build, test, install and ABI checks
+        run: |
+          case "${{ matrix.cc }}" in
+            cl|clang-cl)
+              source tools/msvc-env.sh
+              export PATH="/c/Program Files/LLVM/bin:$PATH" ;;
+          esac
+          # CXX: the image's C:\mingw64 g++ targets x86-64.
+          make -j4 CC=${{ matrix.cc }} CXX=clang++ PYTHON=python all check
+          make CC=${{ matrix.cc }} CXX=clang++ PYTHON=python PKG_CONFIG=/clangarm64/bin/pkgconf install-check abi-check
+
   windows-cross:
     # MinGW-w64 build of the library and examples; compile and link only.
     # Cross-compiled from Linux; windows-native runs the tests.

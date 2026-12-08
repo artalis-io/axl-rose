@@ -5,6 +5,7 @@
  * environment whatever their creator's; creation fails cleanly when an
  * allocation fails. The protocol itself is model-checked (formal/pool).
  */
+#define _POSIX_C_SOURCE 200809L
 #include <fenv.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -13,6 +14,7 @@
 #include <time.h>
 
 #include "internal.h"
+#include "test_platform.h"
 
 static int failures;
 #define CHECK(c, ...)                                                                              \
@@ -28,30 +30,9 @@ static int failures;
 static axl_alloc A;
 
 /* Flush-to-zero (and denormals-are-zero on x86) of the calling thread. */
-#if defined(__x86_64__) || defined(__i386__)
-#include <xmmintrin.h>
-#define FTZ_ON() _mm_setcsr(_mm_getcsr() | 0x8040u) /* FTZ and DAZ */
-#define FTZ_ANY() ((_mm_getcsr() & 0x8040u) != 0)
-#define FTZ_ALL() ((_mm_getcsr() & 0x8040u) == 0x8040u)
-#elif defined(__aarch64__)
-static uint64_t get_fpcr(void) {
-    uint64_t v;
-    __asm__ volatile("mrs %0, fpcr" : "=r"(v));
-    return v;
-}
-
-static void set_fpcr(uint64_t v) {
-    __asm__ volatile("msr fpcr, %0" : : "r"(v));
-}
-
-#define FTZ_ON() set_fpcr(get_fpcr() | (UINT64_C(1) << 24))
-#define FTZ_ANY() ((get_fpcr() >> 24) & 1)
-#define FTZ_ALL() FTZ_ANY()
-#else
-#define FTZ_ON() ((void)0)
-#define FTZ_ANY() 0
-#define FTZ_ALL() 1
-#endif
+#define FTZ_ON() axl_test_ftz_on()
+#define FTZ_ANY() axl_test_ftz_any()
+#define FTZ_ALL() axl_test_ftz_all()
 
 /* ---- coverage: every index exactly once -------------------------------------------- */
 

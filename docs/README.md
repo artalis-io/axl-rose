@@ -17,6 +17,7 @@
 | [E4 formal receipt, 2026-12-08](validation/e4-formal-2026-12-08.md) | Parser bounds lemmas (safetensors, JSON), tokenizer settling proof and checked build, CRust run on the loader |
 | [E5 Windows receipt, 2026-12-08](validation/e5-windows-pool-2026-12-08.md) | Win32 thread pool, the MinGW `FE_DFL_ENV` fix, Windows test harness; model-backed suite on edge with GCC and clang |
 | [E5 receipt, part 2, 2026-12-08](validation/e5-windows-msvc-cuda-2026-12-08.md) | MSVC and clang-cl builds (byte-identical to arm64), Windows DLL and import library for four toolchains, CUDA on Windows (RTX 3090 Ti tolerance gates, memcheck) |
+| [E5 receipt, part 3, 2026-12-08](validation/e5-windows-arm64-2026-12-08.md) | Windows on ARM64 (three toolchains); the canonical digest checked on every host; floating-point guard fix; CUDA builds for sm_120 and Windows in CI |
 | [E6 GPU receipt, 2026-12-08](validation/e6-gpu-2026-12-08.md) | RTX 3090 Ti: full-depth practitioner rerank, throughput, compute-sanitizer; CUDA failure tests |
 | [Capability and evidence matrix](evidence.md) | For each tier, device and execution strategy: built, tested, qualified or pending, with links to the receipts |
 | [Release engineering](release.md) | Install layout, ABI and export rules, hardening, source package, release checklist |

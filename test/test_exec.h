@@ -56,27 +56,8 @@ static void caller_for(void *context, size_t n, axl_task_fn fn, void *arg) {
 
 /* Rounding upward plus flush-to-zero (and denormals-are-zero on x86): each
  * changes canonical bits if the library ran in it. */
-#if defined(__aarch64__)
-static uint64_t test_fpcr(void) {
-    uint64_t v;
-    __asm__ volatile("mrs %0, fpcr" : "=r"(v));
-    return v;
-}
-
-static void test_set_fpcr(uint64_t v) {
-    __asm__ volatile("msr fpcr, %0" : : "r"(v));
-}
-
-#define TEST_FTZ_ON() test_set_fpcr(test_fpcr() | (UINT64_C(1) << 24))
-#define TEST_FTZ_IS_ON() ((test_fpcr() >> 24) & 1)
-#elif defined(__x86_64__) || defined(__i386__)
-#include <xmmintrin.h>
-#define TEST_FTZ_ON() _mm_setcsr(_mm_getcsr() | 0x8040u)
-#define TEST_FTZ_IS_ON() ((_mm_getcsr() & 0x8040u) == 0x8040u)
-#else
-#define TEST_FTZ_ON() ((void)0)
-#define TEST_FTZ_IS_ON() 1
-#endif
+#define TEST_FTZ_ON() axl_test_ftz_on()
+#define TEST_FTZ_IS_ON() axl_test_ftz_all()
 
 static void set_perturbed_fpenv(void) {
     fesetround(FE_UPWARD);

@@ -2,6 +2,14 @@
  * M1 encoder qualification against golden FP32 reference fixtures.
  *
  *   test_encoder ARTEFACT_DIR(bge-m3) GOLDEN_DIR [--threads N] [--long] [--case NAME]
+ *   test_encoder --kernels-only
+ *
+ * --kernels-only runs the model-free part (make check, every host): kernel
+ * accuracy, vector math and every tier against scalar, and the canonical
+ * digest. The digest hashes the scalar reference's outputs (linear tiles,
+ * expf, erff, GELU) on fixed inputs and must equal AXL_CANONICAL_DIGEST, so a
+ * compiler that changes the canonical bits (for example by contracting into
+ * FMA) fails without the model.
  *
  * Gates (docs/design.md section 7): dense cosine >= 0.99999; sparse per-token
  * and pooled weights within 1e-4 with the same non-zero ids (weights <= 1e-4
@@ -72,6 +80,37 @@ static void threads_for(void *context, size_t n, axl_task_fn fn, void *arg) {
  * default stack via an attribute-less create on platforms where the default
  * is >= 512 KiB (macOS secondary threads: 512 KiB; Linux: 8 MiB). */
 
+/* ---- canonical digest -------------------------------------------------------- */
+
+/* FNV-1a over the scalar reference outputs below. Recorded on macOS arm64 and
+ * checked on every host; it changes only if canonical numerics change, which
+ * also invalidates every byte-identity receipt. */
+#define AXL_CANONICAL_DIGEST UINT64_C(0x11f23c42ba07e424)
+
+static uint64_t canonical = UINT64_C(0xcbf29ce484222325);
+
+/* Per-part digests, printed to locate a mismatch: tiles, expf, erff, GELU. */
+enum { PART_TILE, PART_EXP, PART_ERF, PART_GELU, PARTS };
+
+static uint64_t part[PARTS] = {UINT64_C(0xcbf29ce484222325), UINT64_C(0xcbf29ce484222325),
+                               UINT64_C(0xcbf29ce484222325), UINT64_C(0xcbf29ce484222325)};
+
+static uint64_t fnv(uint64_t h, const void *p, size_t n) {
+    const unsigned char *c = p;
+    for (size_t i = 0; i < n; i++)
+        h = (h ^ c[i]) * UINT64_C(0x100000001b3);
+    return h;
+}
+
+/* NaN sign and payload legitimately differ between x86 and arm64: hash one
+ * quiet NaN, by its bits. (The NAN macro is not one pattern: MSVC defines it as
+ * INFINITY * 0.0F, whose sign differs between x64 and ARM64.) */
+static void digest_float(int which, float v) {
+    uint32_t bits = isnan(v) ? UINT32_C(0x7fc00000) : axl_bits_f32(v);
+    canonical = fnv(canonical, &bits, sizeof bits);
+    part[which] = fnv(part[which], &bits, sizeof bits);
+}
+
 /* ---- kernel accuracy ---------------------------------------------------------
  * The reference is the double-precision libm result rounded to float, which is
  * correctly rounded in practice on every platform. Single-precision libm varies
@@ -116,6 +155,9 @@ static void test_kernels(void) {
         for (int l = 0; l < 8; l++) {
             uint32_t b = (uint32_t)(u + (uint64_t)l * 509);
             memcpy(&in[l], &b, 4);
+            digest_float(PART_EXP, axl_expf(in[l]));
+            digest_float(PART_ERF, axl_erff(in[l]));
+            digest_float(PART_GELU, axl_gelu(in[l]));
         }
 #if AXL_HAVE_VEC
         float ve[8], vg[8], vr[8];
@@ -166,6 +208,8 @@ static void test_linear_backends(void) {
             b[i] = (float)i / 7.0f - 3.0f;
         for (int gelu = 0; gelu < 2; gelu++) {
             ref(x, in, w, b, y0, out, 0, n, 0, out, gelu);
+            for (size_t i = 0; i < n * out; i++)
+                digest_float(PART_TILE, y0[i]);
             for (size_t k = 1; k < 3; k++) {
                 const char *chosen = NULL;
                 axl_linear_tile_fn f = axl_linear_select(names[k], &chosen);
@@ -184,6 +228,30 @@ static void test_linear_backends(void) {
     axl_linear_select(NULL, &best);
     printf("kernels: best tier \"%s\"; canonical tiers bit-identical to scalar on %zu shapes\n",
            best, sizeof sizes / sizeof sizes[0]);
+}
+
+/* On a mismatch: axl_expf bits at probe points (normal, subnormal-result and
+ * overflow ranges), to compare with a host that matches. */
+static void print_exp_probes(void) {
+    static const float probe[] = {-103.9f, -100.5f, -95.25f, -88.0f, -87.5f, -20.0f,
+                                  -1.0f,   -0.5f,   -1e-3f,  0.0f,   1e-3f,  0.5f,
+                                  1.0f,    2.5f,    20.0f,   80.0f,  88.5f,  88.7f};
+    for (size_t i = 0; i < sizeof probe / sizeof *probe; i++)
+        printf("kernels: expf(%a) = %08x\n", (double)probe[i],
+               (unsigned)axl_bits_f32(axl_expf(probe[i])));
+}
+
+static void test_canonical_digest(void) {
+    printf("kernels: canonical digest %016llx (tiles %016llx, expf %016llx, erff %016llx, gelu "
+           "%016llx)\n",
+           (unsigned long long)canonical, (unsigned long long)part[PART_TILE],
+           (unsigned long long)part[PART_EXP], (unsigned long long)part[PART_ERF],
+           (unsigned long long)part[PART_GELU]);
+    if (canonical != AXL_CANONICAL_DIGEST || getenv("AXL_TEST_EXP_PROBES"))
+        print_exp_probes();
+    CHECK(canonical == AXL_CANONICAL_DIGEST,
+          "canonical digest %016llx, want %016llx: the scalar reference changed bits",
+          (unsigned long long)canonical, (unsigned long long)AXL_CANONICAL_DIGEST);
 }
 
 /* ---- golden cases --------------------------------------------------------------- */
@@ -308,6 +376,17 @@ static int run_case(const axl_encoder_weights *w, const char *golden_dir, const 
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--kernels-only")) {
+        test_kernels();
+        test_linear_backends();
+        test_canonical_digest();
+        if (failures) {
+            fprintf(stderr, "%d failure(s)\n", failures);
+            return 1;
+        }
+        printf("test_encoder --kernels-only: ok\n");
+        return 0;
+    }
     if (argc < 3) {
         fprintf(
             stderr,
@@ -331,6 +410,7 @@ int main(int argc, char **argv) {
     }
     test_kernels();
     test_linear_backends();
+    test_canonical_digest();
     axl_alloc A;
     axl_alloc_init(&A, NULL);
     char path[1024];

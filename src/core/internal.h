@@ -72,12 +72,15 @@ void axl_arena_free(axl_arena *arena);
  * workers start in the default one; caller-executor tasks are wrapped. */
 typedef struct {
     fenv_t saved;
+    uint64_t control; /* MXCSR (x86) or FPCR (arm64), restored explicitly */
 } axl_fpenv;
 
 void axl_fpenv_enter(axl_fpenv *e);
 void axl_fpenv_leave(const axl_fpenv *e);
 /* Puts the calling thread in that environment. fesetenv(FE_DFL_ENV) alone is
- * not enough: with MinGW-w64 on UCRT it changes nothing. */
+ * not enough: with MinGW-w64 on UCRT it changes nothing. Likewise leave
+ * restores the control register itself: MinGW-w64's fenv_t on ARM64 does not
+ * carry FPCR.FZ. */
 void axl_fpenv_default(void);
 
 /* ---- parser bounds checks (bounds.c) ---------------------------------------

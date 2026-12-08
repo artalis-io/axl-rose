@@ -130,12 +130,15 @@ make check      # unit, grapheme, tokenizer and fuzz tests; model-backed tests n
 make install    # PREFIX=/usr/local: axl.h, libraries, axl.pc, tools (docs/release.md)
 ```
 
-A C11 compiler, `libm` and threads (POSIX or Win32) are enough. On Windows,
-build in an MSYS2 UCRT64 shell with MinGW-w64 (`make`, or `make CC=clang`), or
-with MSVC or clang-cl after `source tools/msvc-env.sh` (`make CC=cl`,
-`make CC=clang-cl`); docs/release.md lists the DLL and import library. The build
-uses
-`-ffp-contract=off` because the scalar kernels define canonical bits. Model-backed
+A C11 compiler, `libm` and threads (POSIX or Win32) are enough. On Windows
+(x64 or ARM64), build in an MSYS2 shell with one of:
+- MinGW-w64 (UCRT64 or CLANGARM64): `make`, or `make CC=clang`;
+- MSVC or clang-cl, after `source tools/msvc-env.sh`: `make CC=cl` or
+  `make CC=clang-cl`.
+
+docs/release.md lists the DLL and import library. The build uses
+`-ffp-contract=off` because the scalar kernels define canonical bits.
+`make check` verifies them on every host against a pinned digest. Model-backed
 tests take two directories:
 
 ```sh

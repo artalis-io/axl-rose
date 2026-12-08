@@ -27,6 +27,10 @@
 #   source tools/msvc-env.sh
 #   make CC=cl
 #
+# The target follows the machine: arm64 on ARM64 Windows (MSYS2 itself may run there under x64
+# emulation, so the CPU is read from PROCESSOR_IDENTIFIER), x64 otherwise. AXL_MSVC_ARCH=x64|arm64
+# overrides it.
+#
 # Axl Rose builds with MSVC and clang-cl through the same Make graph as every other toolchain
 # (see mk/toolchain.mk).
 # What that needs is cl.exe, link.exe and lib.exe on PATH plus the INCLUDE/LIB/LIBPATH that
@@ -54,7 +58,20 @@
 # Safe to source repeatedly; the work is skipped once it has succeeded.
 
 axl_msvc_env_setup() {
-    local vswhere vsroot vcvars dump line key toolsdir tmpbat
+    local vswhere vsroot vcvars dump line key toolsdir tmpbat arch component bat host
+
+    arch="${AXL_MSVC_ARCH:-}"
+    if [ -z "$arch" ]; then
+        case "${PROCESSOR_IDENTIFIER:-}${PROCESSOR_ARCHITEW6432:-}${PROCESSOR_ARCHITECTURE:-}" in
+            *ARMv8*|*ARM64*|*Arm64*) arch=arm64 ;;
+            *) arch=x64 ;;
+        esac
+    fi
+    case "$arch" in
+        x64) component=Microsoft.VisualStudio.Component.VC.Tools.x86.x64; bat=vcvars64.bat ;;
+        arm64) component=Microsoft.VisualStudio.Component.VC.Tools.ARM64; bat=vcvarsarm64.bat ;;
+        *) echo "msvc-env.sh: AXL_MSVC_ARCH must be x64 or arm64, not $arch" >&2; return 1 ;;
+    esac
 
     if [ -n "${AXL_MSVC_ENV_READY:-}" ]; then
         return 0
@@ -66,17 +83,20 @@ axl_msvc_env_setup() {
         return 1
     fi
 
-    vsroot=$("$vswhere" -latest -products '*' \
-                 -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 \
+    vsroot=$("$vswhere" -latest -products '*' -requires "$component" \
                  -property installationPath 2>/dev/null | tr -d '\r')
     if [ -z "$vsroot" ]; then
-        echo "msvc-env.sh: no Visual Studio install with the x64 C++ tools." >&2
+        echo "msvc-env.sh: no Visual Studio install with the $arch C++ tools." >&2
         return 1
     fi
 
-    vcvars="$(cygpath -u "$vsroot")/VC/Auxiliary/Build/vcvars64.bat"
+    vcvars="$(cygpath -u "$vsroot")/VC/Auxiliary/Build/$bat"
+    if [ "$arch" = arm64 ] && [ ! -f "$vcvars" ]; then
+        bat=vcvarsamd64_arm64.bat # x64-hosted cross tools (emulated on ARM64)
+        vcvars="$(cygpath -u "$vsroot")/VC/Auxiliary/Build/$bat"
+    fi
     if [ ! -f "$vcvars" ]; then
-        echo "msvc-env.sh: vcvars64.bat missing under $vsroot" >&2
+        echo "msvc-env.sh: $bat missing under $vsroot" >&2
         return 1
     fi
 
@@ -117,7 +137,14 @@ EOF
 
     # Explicitly in front of everything, so MSYS link.exe cannot win.
     toolsdir="$(cygpath -u "$VCToolsInstallDir")"
-    toolsdir="${toolsdir%/}/bin/HostX64/x64"
+    toolsdir="${toolsdir%/}/bin"
+    if [ "$arch" = arm64 ]; then
+        host=HostARM64
+        [ -x "$toolsdir/$host/arm64/cl.exe" ] || host=HostX64
+        toolsdir="$toolsdir/$host/arm64"
+    else
+        toolsdir="$toolsdir/HostX64/x64"
+    fi
     if [ ! -x "$toolsdir/cl.exe" ]; then
         echo "msvc-env.sh: no cl.exe under $toolsdir" >&2
         return 1
@@ -127,6 +154,7 @@ EOF
     export MSYS_NO_PATHCONV=1                          # Git Bash: argument conversion
     export MSYS2_ARG_CONV_EXCL='*'                     # MSYS2: argument conversion
     export MSYS2_ENV_CONV_EXCL='INCLUDE;LIB;LIBPATH'   # MSYS2: environment conversion
+    export AXL_MSVC_ARCH="$arch"
     export AXL_MSVC_ENV_READY=1
 }
 
@@ -157,7 +185,7 @@ axl_msvc_env_verify() {
 }
 
 if axl_msvc_env_setup && axl_msvc_env_verify; then
-    echo "msvc-env.sh: MSVC ready ($(cl 2>&1 | head -1 | tr -d '\r')); build with: make CC=cl"
+    echo "msvc-env.sh: MSVC ready, $AXL_MSVC_ARCH ($(cl 2>&1 | head -1 | tr -d '\r')); build with: make CC=cl"
 else
     echo "msvc-env.sh: setup failed; CC=cl builds will not work." >&2
     unset AXL_MSVC_ENV_READY

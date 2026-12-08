@@ -398,26 +398,59 @@ void axl_log(const axl_logger *logger, axl_log_level level, const char *fmt, ...
 #define AXL_FP_X86 1
 #elif defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
 #define AXL_FP_ARM64 1
+#elif defined(_M_ARM64) && defined(_MSC_VER)
+#include <intrin.h>
+#define AXL_FP_ARM64_MSVC 1
+#define AXL_ARM64_FPCR 0x5A20 /* ARM64_SYSREG(3, 3, 4, 4, 0) */
 #endif
+
+/* The SSE or AArch64 floating-point control register; 0 where there is none. */
+static uint64_t control_get(void) {
+#if defined(AXL_FP_X86)
+    return _mm_getcsr();
+#elif defined(AXL_FP_ARM64)
+    uint64_t fpcr;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+    return fpcr;
+#elif defined(AXL_FP_ARM64_MSVC)
+    return (uint64_t)_ReadStatusReg(AXL_ARM64_FPCR);
+#else
+    return 0;
+#endif
+}
+
+static void control_set(uint64_t v) {
+#if defined(AXL_FP_X86)
+    _mm_setcsr((unsigned)v);
+#elif defined(AXL_FP_ARM64)
+    __asm__ volatile("msr fpcr, %0" : : "r"(v));
+#elif defined(AXL_FP_ARM64_MSVC)
+    _WriteStatusReg(AXL_ARM64_FPCR, (__int64)v);
+#else
+    (void)v;
+#endif
+}
 
 void axl_fpenv_default(void) {
     fesetenv(FE_DFL_ENV);     /* resets everything where the C library implements it */
     fesetround(FE_TONEAREST); /* x87 and SSE where FE_DFL_ENV is a no-op (MinGW UCRT) */
 #if defined(AXL_FP_X86)
-    _mm_setcsr(0x1F80); /* SSE: round to nearest, exceptions masked, no FTZ or DAZ */
-#elif defined(AXL_FP_ARM64)
-    uint64_t fpcr;
-    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
-    fpcr &= ~((UINT64_C(3) << 22) | (UINT64_C(1) << 24) | (UINT64_C(1) << 25)); /* RMode, FZ, DN */
-    __asm__ volatile("msr fpcr, %0" : : "r"(fpcr));
+    control_set(0x1F80); /* SSE: round to nearest, exceptions masked, no FTZ or DAZ */
+#elif defined(AXL_FP_ARM64) || defined(AXL_FP_ARM64_MSVC)
+    /* RMode (round to nearest), FZ and DN cleared */
+    control_set(control_get() & ~((UINT64_C(3) << 22) | (UINT64_C(1) << 24) | (UINT64_C(1) << 25)));
 #endif
 }
 
 void axl_fpenv_enter(axl_fpenv *e) {
     fegetenv(&e->saved);
+    e->control = control_get();
     axl_fpenv_default();
 }
 
 void axl_fpenv_leave(const axl_fpenv *e) {
     fesetenv(&e->saved);
+#if defined(AXL_FP_X86) || defined(AXL_FP_ARM64) || defined(AXL_FP_ARM64_MSVC)
+    control_set(e->control); /* where fenv_t does not carry FZ/DAZ (MinGW-w64 ARM64) */
+#endif
 }

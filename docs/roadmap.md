@@ -12,7 +12,7 @@ evidence. Numerics and qualification evidence already meet that standard.
 | E2 | Dated C and axis audits, with fixes and follow-ups | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)); multi-GPU test pending |
 | E3 | Release engineering | **Done** ([release.md](release.md)) |
 | E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets, parser bounds, tokenizer settling; CRust run recorded) |
-| E5 | Windows | **Done** (Win32 pool; MinGW-w64, MSVC and clang-cl builds and DLLs in CI; model-backed suite and CUDA on edge) |
+| E5 | Windows | **Done** (Win32 pool; MinGW-w64, MSVC and clang-cl builds and DLLs in CI on x64 and ARM64; model-backed suite and CUDA on edge) |
 | E6 | GPU evidence | **Started** (RTX 3090 Ti qualified; CUDA failure tests; [evidence matrix](evidence.md)); RTX PRO 6000 and two GPUs pending |
 | E7 | Agent conventions (`AGENTS.md`, `CLAUDE.md`, audit skills) | **Done** |
 
@@ -152,8 +152,17 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
   tolerance gates pass on edge's RTX 3090 Ti.
 - CI's `windows-native` job runs gcc, clang, cl and clang-cl.
 
-**Open:** a CUDA build in Windows CI (the runner has no toolkit); ARM64
-Windows.
+**Done (2026-12-08, [receipt](validation/e5-windows-arm64-2026-12-08.md)):**
+- Windows on ARM64 with `cl`, clang-cl and MinGW clang. NEON is selected and
+  bit-identical to scalar. The DLL, consumers and ABI checks pass in CI
+  (`windows-11-arm`).
+- A canonical digest of the scalar reference is checked in every `make
+  check`, so a compiler that changes canonical bits fails without the model.
+- The floating-point guard restores MXCSR or FPCR itself, because MinGW-w64
+  on ARM64 lost FTZ. The FTZ checks now run under `cl` too.
+- CI builds CUDA with `cl` on Windows, and for sm_120.
+
+**Open:** the model-backed suite on ARM64 Windows hardware (no host).
 
 ## E6. GPU evidence
 
@@ -171,7 +180,7 @@ Windows.
   whether it is built, tested, qualified or pending.
 
 **Open:**
-- RTX PRO 6000 (sm_120, core): qualification, and the CI arch list.
+- RTX PRO 6000 (sm_120, core): qualification. CI already builds for sm_120.
 - Device out of memory as a status. It is unreachable on edge (driver
   sysmem fallback) and skipped on the integrated GB10.
 - The two-GPU device test.

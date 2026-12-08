@@ -153,6 +153,7 @@ $(BUILD):
 check: $(addprefix $(BUILD)/,$(AXL_TESTS) $(AXL_FUZZ))
 	$(BUILD)/test_foundation $(AXL_ARTEFACTS)
 	$(BUILD)/test_pool
+	$(BUILD)/test_encoder --kernels-only
 	$(BUILD)/test_grapheme test/data/GraphemeBreakTest.txt
 	$(BUILD)/test_tokenizer $(AXL_ARTEFACTS)
 	$(BUILD)/test_tokenizer_stream $(AXL_ARTEFACTS)

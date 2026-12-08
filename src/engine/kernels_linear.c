@@ -19,7 +19,8 @@
 #include "encoder.h"
 #include "kernels.h"
 
-#if defined(__aarch64__) && defined(__ARM_NEON)
+/* GCC, Clang and clang-cl define __aarch64__; MSVC on ARM64 defines _M_ARM64. */
+#if (defined(__aarch64__) && defined(__ARM_NEON)) || defined(_M_ARM64)
 #include <arm_neon.h>
 #define AXL_HAVE_NEON 1
 #endif
@@ -65,7 +66,7 @@ static void tile_scalar(const float *x, size_t in, const float *w, const float *
 /* ---- NEON: 4 rows x 2 outputs, two float32x4 accumulators (lanes 0-3, 4-7) each ---------- */
 
 #if AXL_HAVE_NEON
-static inline float neon_combine(float32x4_t lo, float32x4_t hi) {
+static inline float combine8(float32x4_t lo, float32x4_t hi) {
     /* [l0+l1, l2+l3, l4+l5, l6+l7] then ((l0+l1)+(l2+l3)) and ((l4+l5)+(l6+l7)) */
     float32x4_t p = vpaddq_f32(lo, hi);
     float32x4_t q = vpaddq_f32(p, p);
@@ -101,7 +102,7 @@ static void tile_neon(const float *x, size_t in, const float *w, const float *b,
             for (int i = 0; i < TILE_R; i++)
                 for (int j = 0; j < TILE_O; j++)
                     y[(r + i) * out + o + j] =
-                        finish(neon_combine(a[i][j][0], a[i][j][1]), b, o + j, gelu);
+                        finish(combine8(a[i][j][0], a[i][j][1]), b, o + j, gelu);
         }
         if (o < o1)
             tile_scalar(x, in, w, b, y, out, r, r + TILE_R, o, o1, gelu);
@@ -142,7 +143,7 @@ static void tile_neon_fma(const float *x, size_t in, const float *w, const float
             for (int i = 0; i < TILE_R; i++)
                 for (int j = 0; j < TILE_O; j++)
                     y[(r + i) * out + o + j] =
-                        finish(neon_combine(a[i][j][0], a[i][j][1]), b, o + j, gelu);
+                        finish(combine8(a[i][j][0], a[i][j][1]), b, o + j, gelu);
         }
         if (o < o1)
             tile_scalar(x, in, w, b, y, out, r, r + TILE_R, o, o1, gelu);

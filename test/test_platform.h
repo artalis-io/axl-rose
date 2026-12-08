@@ -137,4 +137,72 @@ static inline int axl_test_remove(const char *path) {
 }
 #endif
 
+/* ---- floating-point control of the calling thread ------------------------------------
+ * Flush-to-zero (and denormals-are-zero on x86): MXCSR through SSE intrinsics;
+ * FPCR.FZ through inline assembly (GCC, Clang, clang-cl) or MSVC's status
+ * register intrinsics. Elsewhere the helpers do nothing and report "off". */
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+#include <xmmintrin.h>
+#define AXL_TEST_HAVE_FTZ 1
+
+static inline void axl_test_ftz_on(void) {
+    _mm_setcsr(_mm_getcsr() | 0x8040u); /* FTZ and DAZ */
+}
+
+static inline int axl_test_ftz_any(void) {
+    return (_mm_getcsr() & 0x8040u) != 0;
+}
+
+static inline int axl_test_ftz_all(void) {
+    return (_mm_getcsr() & 0x8040u) == 0x8040u;
+}
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#include <stdint.h>
+#define AXL_TEST_HAVE_FTZ 1
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#define AXL_TEST_FPCR 0x5A20 /* ARM64_SYSREG(3, 3, 4, 4, 0) */
+
+static inline uint64_t axl_test_fpcr(void) {
+    return (uint64_t)_ReadStatusReg(AXL_TEST_FPCR);
+}
+
+static inline void axl_test_set_fpcr(uint64_t v) {
+    _WriteStatusReg(AXL_TEST_FPCR, (__int64)v);
+}
+#else
+static inline uint64_t axl_test_fpcr(void) {
+    uint64_t v;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(v));
+    return v;
+}
+
+static inline void axl_test_set_fpcr(uint64_t v) {
+    __asm__ volatile("msr fpcr, %0" : : "r"(v));
+}
+#endif
+static inline void axl_test_ftz_on(void) {
+    axl_test_set_fpcr(axl_test_fpcr() | (UINT64_C(1) << 24));
+}
+
+static inline int axl_test_ftz_any(void) {
+    return (int)((axl_test_fpcr() >> 24) & 1);
+}
+
+static inline int axl_test_ftz_all(void) {
+    return axl_test_ftz_any();
+}
+#else
+static inline void axl_test_ftz_on(void) {
+}
+
+static inline int axl_test_ftz_any(void) {
+    return 0;
+}
+
+static inline int axl_test_ftz_all(void) {
+    return 1;
+}
+#endif
+
 #endif

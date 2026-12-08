@@ -18,14 +18,17 @@ evidence and are never rewritten.
 
 Canonical tiers (`scalar`, `neon`, `avx2`) are bit-identical to
 `src/engine/kernels.h`. The FMA tiers are opt-in and tolerance-qualified.
+Every `make check` also compares the scalar reference's outputs on fixed
+inputs with the pinned canonical digest (`test_encoder --kernels-only`). That
+check is model-free and runs on all CI hosts ([E5 part 3](validation/e5-windows-arm64-2026-12-08.md)).
 
-| Tier | macOS arm64 (M1 Max) | Linux arm64 (GB10, spark-7468) | Linux x86-64 (Threadripper 9980X, core) | Windows x86-64 (Ryzen 9 5950X, edge) | CI hosted runners |
-| --- | --- | --- | --- | --- | --- |
-| `scalar` | qualified ([M1](validation/m1-encoder-2026-12-07.md), [M3](validation/m3a-cpu-tiers-2026-12-07.md)) | qualified ([M3](validation/m3a-cpu-tiers-2026-12-07.md)) | qualified ([M3 part 2](validation/m3b-avx2-vector-2026-12-07.md)) | qualified: byte-identical to arm64 with GCC, clang, `cl`, clang-cl ([hardware](validation/hardware-2026-12-08.md), [E5](validation/e5-windows-msvc-cuda-2026-12-08.md)) | tested: Linux x86-64 and arm64, macOS, Windows (4 toolchains) |
-| `neon` | qualified ([M3](validation/m3a-cpu-tiers-2026-12-07.md)) | qualified; rerun at `e225420` ([hardware](validation/hardware-2026-12-08.md)) | — | — | tested (Linux arm64, macOS) |
-| `avx2` | — | — | qualified ([M3 part 2](validation/m3b-avx2-vector-2026-12-07.md)) | qualified: byte-identical to arm64 ([E5](validation/e5-windows-msvc-cuda-2026-12-08.md)) | tested (Linux x86-64, Windows) |
-| `neon-fma` (opt-in) | qualified, tolerance ([M3](validation/m3a-cpu-tiers-2026-12-07.md)) | tested (throughput only, M3) | — | — | built |
-| `avx2-fma` (opt-in) | — | — | qualified, tolerance ([M3 part 2](validation/m3b-avx2-vector-2026-12-07.md)) | qualified, tolerance ([E5](validation/e5-windows-msvc-cuda-2026-12-08.md)) | built |
+| Tier | macOS arm64 (M1 Max) | Linux arm64 (GB10, spark-7468) | Linux x86-64 (Threadripper 9980X, core) | Windows x86-64 (Ryzen 9 5950X, edge) | Windows arm64 (CI `windows-11-arm`) | CI hosted runners |
+| --- | --- | --- | --- | --- | --- | --- |
+| `scalar` | qualified ([M1](validation/m1-encoder-2026-12-07.md), [M3](validation/m3a-cpu-tiers-2026-12-07.md)) | qualified ([M3](validation/m3a-cpu-tiers-2026-12-07.md)) | qualified ([M3 part 2](validation/m3b-avx2-vector-2026-12-07.md)) | qualified: byte-identical to arm64 with GCC, clang, `cl`, clang-cl ([hardware](validation/hardware-2026-12-08.md), [E5](validation/e5-windows-msvc-cuda-2026-12-08.md)) | tested: canonical digest with `cl`, clang-cl, MinGW clang ([E5 part 3](validation/e5-windows-arm64-2026-12-08.md)) | tested: Linux x86-64 and arm64, macOS, Windows x64 (4 toolchains); digest on all |
+| `neon` | qualified ([M3](validation/m3a-cpu-tiers-2026-12-07.md)) | qualified; rerun at `e225420` ([hardware](validation/hardware-2026-12-08.md)) | — | — | tested: bit-identical to scalar on 5 shapes, 3 toolchains; **model-backed pending:** no host | tested (Linux arm64, macOS) |
+| `avx2` | — | — | qualified ([M3 part 2](validation/m3b-avx2-vector-2026-12-07.md)) | qualified: byte-identical to arm64 ([E5](validation/e5-windows-msvc-cuda-2026-12-08.md)) | — | tested (Linux x86-64, Windows) |
+| `neon-fma` (opt-in) | qualified, tolerance ([M3](validation/m3a-cpu-tiers-2026-12-07.md)) | tested (throughput only, M3) | — | — | built | built |
+| `avx2-fma` (opt-in) | — | — | qualified, tolerance ([M3 part 2](validation/m3b-avx2-vector-2026-12-07.md)) | qualified, tolerance ([E5](validation/e5-windows-msvc-cuda-2026-12-08.md)) | — | built |
 
 ## CUDA backend
 
@@ -48,5 +51,5 @@ tests compare them bit for bit.
 | macOS arm64 | qualified | qualified | qualified | qualified ([E2](validation/e2-tokenizer-stream-2026-12-07.md)) | not available with this toolchain |
 | Linux arm64 | qualified | qualified | qualified | qualified | clean (`test_pool`, `test_api`, `test_rerank`) |
 | Linux x86-64 | qualified ([M3 part 2](validation/m3b-avx2-vector-2026-12-07.md)) | qualified (M3 part 2, before the E5 pool move) | tested (CI) | **pending** model-backed on core (MXCSR) | CI (`thread-sanitize`, model-free) |
-| Windows x86-64 | qualified | qualified (Win32 threads, [E5](validation/e5-windows-pool-2026-12-08.md)) | qualified | qualified (MXCSR reset, [E5](validation/e5-windows-pool-2026-12-08.md)) | not available on Windows |
-| Windows arm64 | pending: no host | pending | pending | pending | — |
+| Windows x86-64 | qualified | qualified (Win32 threads, [E5](validation/e5-windows-pool-2026-12-08.md)) | qualified | qualified: MXCSR reset ([E5](validation/e5-windows-pool-2026-12-08.md)); FTZ/DAZ checked under `cl` too since [E5 part 3](validation/e5-windows-arm64-2026-12-08.md) | not available on Windows |
+| Windows arm64 | model-backed pending: no host | tested (`test_pool`, CI) | pending | tested: FPCR reset and guard (`test_pool`, CI) | — |
