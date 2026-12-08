@@ -5,11 +5,12 @@
  *   test_encoder --kernels-only
  *
  * --kernels-only runs the model-free part (make check, every host): kernel
- * accuracy, vector math and every tier against scalar, and the canonical
- * digest. The digest hashes the scalar reference's outputs (linear tiles,
- * expf, erff, GELU) on fixed inputs and must equal AXL_CANONICAL_DIGEST, so a
- * compiler that changes the canonical bits (for example by contracting into
- * FMA) fails without the model.
+ * accuracy, vector math and every tier against scalar, and two canonical
+ * digests. AXL_CANONICAL_DIGEST hashes the scalar reference's outputs (linear
+ * tiles, expf, erff, GELU) on fixed inputs; AXL_CANONICAL_FORWARD hashes a
+ * full forward pass and the heads on synthetic weights. A compiler that
+ * changes canonical bits (for example by contracting into FMA) fails without
+ * the model.
  *
  * Gates (docs/design.md section 7): dense cosine >= 0.99999; sparse per-token
  * and pooled weights within 1e-4 with the same non-zero ids (weights <= 1e-4
@@ -254,6 +255,115 @@ static void test_canonical_digest(void) {
           (unsigned long long)canonical, (unsigned long long)AXL_CANONICAL_DIGEST);
 }
 
+/* ---- canonical forward digest ------------------------------------------------------
+ * The full 24-layer forward pass and the three heads on synthetic weights, so
+ * every canonical operation is covered without the model: embedding and
+ * LayerNorm, Q/K/V and output projections, attention (scores, softmax expf,
+ * value sum over two 64-key blocks), residual + LayerNorm, FFN with GELU,
+ * dense, sparse and rerank heads. All layers share one synthetic layer (about
+ * 50 MB); the embedding tables hold only the rows the ids and positions use.
+ * Two packed sequences (66 and 6 tokens) also cover a sequence boundary. With
+ * 24 identical layers the rows of a sequence end up strongly correlated: this
+ * checks arithmetic, not language. Recorded on macOS arm64 (NEON) and equal
+ * under x86-64 scalar and GCC; -ffp-contract=fast changes it. */
+
+#define AXL_CANONICAL_FORWARD UINT64_C(0x120e5f8f4634da70)
+
+static unsigned synth_seed = 2026;
+
+static float *synth(size_t n, float scale, float centre) {
+    float *p = malloc(n * sizeof *p);
+    if (!p)
+        abort();
+    for (size_t i = 0; i < n; i++) {
+        synth_seed = synth_seed * 1103515245u + 12345u;
+        p[i] = centre + scale * (float)((int)(synth_seed >> 8) % 2001 - 1000) / 1000.0f;
+    }
+    return p;
+}
+
+static void test_canonical_forward(size_t threads) {
+    enum { LEN0 = 66, LEN1 = 6, N = LEN0 + LEN1, IDS = 97 };
+
+    const size_t H = AXL_HIDDEN, F = AXL_FFN;
+    synth_seed = 2026;
+    float *word = synth(IDS * H, 0.5f, 0), *pos = synth((LEN0 + 2) * H, 0.5f, 0),
+          *type = synth(H, 0.1f, 0), *ln_w = synth(H, 0.1f, 1), *ln_b = synth(H, 0.05f, 0);
+    float *wq = synth(H * H, 0.05f, 0), *wk = synth(H * H, 0.05f, 0), *wv = synth(H * H, 0.05f, 0),
+          *wo = synth(H * H, 0.05f, 0), *wi = synth(F * H, 0.05f, 0),
+          *wo2 = synth(H * F, 0.025f, 0), *bias = synth(F, 0.02f, 0), *lnw = synth(H, 0.1f, 1),
+          *lnb = synth(H, 0.05f, 0);
+    float *sparse_w = synth(H, 0.05f, 0), *sparse_b = synth(1, 0.1f, -0.58f),
+          *cls_w = synth(H * H, 0.05f, 0), *cls_b = synth(H, 0.02f, 0), *out_w = synth(H, 0.1f, 0),
+          *out_b = synth(1, 0.1f, 0);
+    axl_encoder_weights w;
+    memset(&w, 0, sizeof w);
+    w.word = word, w.pos = pos, w.type = type, w.ln_w = ln_w, w.ln_b = ln_b;
+    for (int l = 0; l < AXL_LAYERS; l++)
+        w.layer[l] = (axl_layer_weights){wq,  bias, wk, bias, wv,  bias, wo,  bias,
+                                         lnw, lnb,  wi, bias, wo2, bias, lnw, lnb};
+    w.sparse_w = sparse_w, w.sparse_b = sparse_b;
+    w.cls_w = cls_w, w.cls_b = cls_b, w.out_w = out_w, w.out_b = out_b;
+
+    uint32_t ids[N];
+    for (size_t i = 0; i < N; i++)
+        ids[i] = (uint32_t)((i * 37 + 11) % IDS);
+    size_t offsets[3] = {0, LEN0, N};
+
+    axl_alloc A;
+    axl_alloc_init(&A, NULL);
+    axl_workspace ws;
+    CHECK(axl_workspace_init(&ws, &A, N, threads) == AXL_OK, "workspace");
+    axl_exec ex = {&threads, threads_for, threads, axl_linear_select(NULL, NULL)};
+    double t0 = axl_test_seconds();
+    CHECK(axl_encoder_forward_batch(&w, &ex, &ws, ids, offsets, 2, NULL, NULL) == AXL_OK,
+          "synthetic forward");
+    double t1 = axl_test_seconds();
+
+    uint64_t h = UINT64_C(0xcbf29ce484222325);
+#define FOLD(v)                                                                                    \
+    do {                                                                                           \
+        float v_ = (v);                                                                            \
+        uint32_t b_ = isnan(v_) ? UINT32_C(0x7fc00000) : axl_bits_f32(v_);                         \
+        h = fnv(h, &b_, sizeof b_);                                                                \
+    } while (0)
+    size_t nonfinite = 0;
+    for (size_t i = 0; i < N * H; i++) {
+        FOLD(ws.x[i]);
+        nonfinite += !isfinite(ws.x[i]);
+    }
+    float dense[AXL_HIDDEN], sparse[N], logit[2], lo = 0, hi = 0;
+    for (size_t i = 0; i < N * H; i++)
+        lo = ws.x[i] < lo ? ws.x[i] : lo, hi = ws.x[i] > hi ? ws.x[i] : hi;
+    for (int q = 0; q < 2; q++) {
+        axl_head_dense(ws.x + offsets[q] * H, dense);
+        for (size_t i = 0; i < H; i++)
+            FOLD(dense[i]);
+        logit[q] = axl_head_rerank(&w, ws.x + offsets[q] * H);
+        FOLD(logit[q]);
+    }
+    axl_head_sparse_tokens(&w, ws.x, N, sparse);
+    size_t active = 0;
+    for (size_t i = 0; i < N; i++) {
+        FOLD(sparse[i]);
+        active += sparse[i] > 0;
+    }
+#undef FOLD
+    printf("kernels: canonical forward digest %016llx (24 layers, %d + %d tokens, %.1f s; hidden "
+           "in [%.2f, %.2f], logits %.4f %.4f, %zu/%d sparse weights > 0)\n",
+           (unsigned long long)h, LEN0, LEN1, t1 - t0, (double)lo, (double)hi, (double)logit[0],
+           (double)logit[1], active, N);
+    CHECK(!nonfinite, "synthetic forward: %zu non-finite hidden values", nonfinite);
+    CHECK(h == AXL_CANONICAL_FORWARD,
+          "canonical forward digest %016llx, want %016llx: canonical numerics changed",
+          (unsigned long long)h, (unsigned long long)AXL_CANONICAL_FORWARD);
+    axl_workspace_free(&ws, &A);
+    float *all[] = {word, pos,  type, ln_w, ln_b,     wq,       wk,    wv,    wo,    wi,
+                    wo2,  bias, lnw,  lnb,  sparse_w, sparse_b, cls_w, cls_b, out_w, out_b};
+    for (size_t i = 0; i < sizeof all / sizeof *all; i++)
+        free(all[i]);
+}
+
 /* ---- golden cases --------------------------------------------------------------- */
 
 typedef struct {
@@ -380,6 +490,7 @@ int main(int argc, char **argv) {
         test_kernels();
         test_linear_backends();
         test_canonical_digest();
+        test_canonical_forward(4);
         if (failures) {
             fprintf(stderr, "%d failure(s)\n", failures);
             return 1;
