@@ -165,9 +165,12 @@ check: $(addprefix $(BUILD)/,$(AXL_TESTS) $(AXL_FUZZ))
 	    $(BUILD)/test_rerank $(AXL_ARTEFACTS) $(AXL_GOLDEN)/bge-reranker-v2-m3; \
 	else echo "test_encoder/test_api: skipped (set AXL_ARTEFACTS and AXL_GOLDEN)"; fi
 
-# CUDA backend against the CPU tier (tolerance gates); needs CUDA=1 and a GPU.
-check-cuda: $(BUILD)/test_cuda
+# CUDA backend against the CPU tier (tolerance gates), then its failure
+# behaviour (test_cuda_fault; AXL_TEST_GPU_OOM=1 adds device out-of-memory
+# on a dedicated discrete GPU). Needs CUDA=1 and a GPU.
+check-cuda: $(BUILD)/test_cuda $(BUILD)/test_cuda_fault
 	$(BUILD)/test_cuda $(AXL_ARTEFACTS) $(AXL_CUDA_DEVICE)
+	$(BUILD)/test_cuda_fault $(AXL_ARTEFACTS) $(AXL_CUDA_DEVICE)
 
 # Long sequences (2048 and 8192 tokens; several minutes on CPU).
 check-long: $(BUILD)/test_encoder

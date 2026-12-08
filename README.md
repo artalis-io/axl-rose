@@ -110,6 +110,16 @@ against the CPU tiers on a GB10.
 | Full-depth practitioner rerank (10,800 pairs) | logits ≤ 2.1e-4 from the reference; identical order on 108/108 questions; 7.5 min against 48 min for AVX2 on 32 threads |
 | compute-sanitizer memcheck, synccheck | clean (racecheck pending a dedicated host) |
 
+**GPU evidence (E6):** the RTX 3090 Ti (sm_86, Windows) is qualified too:
+- the full-depth practitioner rerank reproduces the Phase 0 gains (6 min for
+  10,800 pairs);
+- embedding runs at 22,200–27,000 tokens/s, 32–35× AVX2 on the same machine;
+- memcheck, synccheck and racecheck are clean.
+
+`test_cuda_fault` checks invalid devices, pending launch errors, device
+memory pressure and a sticky device fault. [docs/evidence.md](docs/evidence.md)
+gives the state of every tier and device.
+
 ## Build
 
 ```sh

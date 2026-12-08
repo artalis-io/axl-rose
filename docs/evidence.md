@@ -1,0 +1,52 @@
+# Capability and evidence matrix
+
+What each kernel tier and device has shown, and where the evidence is. This
+page is kept current; the dated receipts in [validation/](validation/) are the
+evidence and are never rewritten.
+
+**States:**
+- **built:** compiles and links in CI (`.github/workflows/ci.yml`).
+- **tested:** the model-free tests run (CI or a host), or the model-backed
+  tests run without a qualification gate.
+- **qualified:** the model-backed gates passed against the references on that
+  hardware. For canonical CPU tiers that means bit-identity with the scalar
+  tier; for opt-in FMA tiers and CUDA it means the tolerance gates of
+  architecture §7 (dense cosine ≥ 0.99999, sparse ≤ 1e-4, logits ≤ 1e-3).
+- **pending:** not yet shown; the blocker is named.
+
+## CPU tiers
+
+Canonical tiers (`scalar`, `neon`, `avx2`) are bit-identical to
+`src/engine/kernels.h`. The FMA tiers are opt-in and tolerance-qualified.
+
+| Tier | macOS arm64 (M1 Max) | Linux arm64 (GB10, spark-7468) | Linux x86-64 (Threadripper 9980X, core) | Windows x86-64 (Ryzen 9 5950X, edge) | CI hosted runners |
+| --- | --- | --- | --- | --- | --- |
+| `scalar` | qualified ([M1](validation/m1-encoder-2026-12-07.md), [M3](validation/m3a-cpu-tiers-2026-12-07.md)) | qualified ([M3](validation/m3a-cpu-tiers-2026-12-07.md)) | qualified ([M3 part 2](validation/m3b-avx2-vector-2026-12-07.md)) | qualified: byte-identical to arm64 with GCC, clang, `cl`, clang-cl ([hardware](validation/hardware-2026-12-08.md), [E5](validation/e5-windows-msvc-cuda-2026-12-08.md)) | tested: Linux x86-64 and arm64, macOS, Windows (4 toolchains) |
+| `neon` | qualified ([M3](validation/m3a-cpu-tiers-2026-12-07.md)) | qualified; rerun at `e225420` ([hardware](validation/hardware-2026-12-08.md)) | — | — | tested (Linux arm64, macOS) |
+| `avx2` | — | — | qualified ([M3 part 2](validation/m3b-avx2-vector-2026-12-07.md)) | qualified: byte-identical to arm64 ([E5](validation/e5-windows-msvc-cuda-2026-12-08.md)) | tested (Linux x86-64, Windows) |
+| `neon-fma` (opt-in) | qualified, tolerance ([M3](validation/m3a-cpu-tiers-2026-12-07.md)) | tested (throughput only, M3) | — | — | built |
+| `avx2-fma` (opt-in) | — | — | qualified, tolerance ([M3 part 2](validation/m3b-avx2-vector-2026-12-07.md)) | qualified, tolerance ([E5](validation/e5-windows-msvc-cuda-2026-12-08.md)) | built |
+
+## CUDA backend
+
+Tolerance-qualified, never bit-identical. Heads run on the CPU.
+
+| Device | Build | Gates (unit, 300 queries, 40 pairs) | Full-depth rerank (10,800 pairs) | Embedding throughput | Failure tests | memcheck | synccheck | racecheck |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GB10, sm_121 (Linux arm64, spark-7468) | built in CI | qualified ([M4](validation/m4-cuda-2026-12-07.md)) | qualified, 108/108 orders | 11,600–15,800 tokens/s | device selection and pending errors only: out of memory is skipped on an integrated GPU; the sticky-fault step not yet run there | clean | clean | **pending:** OOM-killed on the shared host |
+| RTX 3090 Ti, sm_86 (Windows, edge) | built in CI (Linux container); `cl` + nvcc 13.3 on edge | qualified ([E5](validation/e5-windows-msvc-cuda-2026-12-08.md)) | qualified, 107/108 orders, the 108th a near-tie at rank 23 ([E6](validation/e6-gpu-2026-12-08.md)) | 22,200–27,000 tokens/s ([E6](validation/e6-gpu-2026-12-08.md)) | qualified, except device out of memory, which the driver's sysmem fallback makes unreachable ([E6](validation/e6-gpu-2026-12-08.md)) | clean | clean ([E6](validation/e6-gpu-2026-12-08.md)) | clean, 0 hazards, on a 619-row packed batch ([E6](validation/e6-gpu-2026-12-08.md)) |
+| RTX PRO 6000 Blackwell, sm_120 (Linux x86-64, core) | **pending:** not in the CI arch list | **pending:** core reserved for other work | pending | pending | pending | pending | pending | pending |
+| Two GPUs (`cuda:N`, device restore) | — | — | — | — | **pending:** no reachable host has two GPUs | — | — | — |
+
+## Execution strategies
+
+Results are invariant across serial, internal pool and caller executor; the
+tests compare them bit for bit.
+
+| Platform | Serial | Pool | Caller executor | Floating-point environment independence | ThreadSanitizer |
+| --- | --- | --- | --- | --- | --- |
+| macOS arm64 | qualified | qualified | qualified | qualified ([E2](validation/e2-tokenizer-stream-2026-12-07.md)) | not available with this toolchain |
+| Linux arm64 | qualified | qualified | qualified | qualified | clean (`test_pool`, `test_api`, `test_rerank`) |
+| Linux x86-64 | qualified ([M3 part 2](validation/m3b-avx2-vector-2026-12-07.md)) | qualified (M3 part 2, before the E5 pool move) | tested (CI) | **pending** model-backed on core (MXCSR) | CI (`thread-sanitize`, model-free) |
+| Windows x86-64 | qualified | qualified (Win32 threads, [E5](validation/e5-windows-pool-2026-12-08.md)) | qualified | qualified (MXCSR reset, [E5](validation/e5-windows-pool-2026-12-08.md)) | not available on Windows |
+| Windows arm64 | pending: no host | pending | pending | pending | — |

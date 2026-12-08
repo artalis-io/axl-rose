@@ -13,7 +13,7 @@ evidence. Numerics and qualification evidence already meet that standard.
 | E3 | Release engineering | **Done** ([release.md](release.md)) |
 | E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets, parser bounds, tokenizer settling; CRust run recorded) |
 | E5 | Windows | **Done** (Win32 pool; MinGW-w64, MSVC and clang-cl builds and DLLs in CI; model-backed suite and CUDA on edge) |
-| E6 | GPU evidence | Started (RTX 3090 Ti on Windows: tolerance gates) |
+| E6 | GPU evidence | **Started** (RTX 3090 Ti qualified; CUDA failure tests; [evidence matrix](evidence.md)); RTX PRO 6000 and two GPUs pending |
 | E7 | Agent conventions (`AGENTS.md`, `CLAUDE.md`, audit skills) | **Done** |
 
 ## E1. CI and lint
@@ -157,12 +157,21 @@ Windows.
 
 ## E6. GPU evidence
 
-- Qualify the RTX PRO 6000 (sm_120, core) and RTX 3090 Ti (sm_86, edge).
-  Edge (2026-12-08, with E5): `test_cuda` and the tolerance gates on 300
-  queries and 40 rerank pairs pass on Windows; memcheck below. Still open
-  there: the full-depth practitioner rerank gate and throughput.
-- A complete compute-sanitizer racecheck on a reserved host, or a small
-  kernel-level driver that fits a shared GB10.
-- GPU failure tests: device out of memory, invalid device, stream errors.
-- A capability and evidence matrix: per tier and device, whether it is built,
-  runtime-tested, qualified or pending.
+**Done (2026-12-08, [receipt](validation/e6-gpu-2026-12-08.md)):**
+- RTX 3090 Ti (sm_86, Windows, edge) qualified:
+  - the tolerance gates (with E5);
+  - the full-depth practitioner rerank, with the Phase 0 gains reproduced;
+  - throughput of 22,200–27,000 tokens/s;
+  - memcheck, synccheck and racecheck clean (the first completed racecheck).
+- `test_cuda_fault`: invalid devices, a caller's pending launch error,
+  device out of memory (opt-in, discrete GPUs) and a sticky device fault.
+  The library fails cleanly in each case, and the CPU path survives a lost
+  GPU context.
+- [Capability and evidence matrix](evidence.md): for each tier and device,
+  whether it is built, tested, qualified or pending.
+
+**Open:**
+- RTX PRO 6000 (sm_120, core): qualification, and the CI arch list.
+- Device out of memory as a status. It is unreachable on edge (driver
+  sysmem fallback) and skipped on the integrated GB10.
+- The two-GPU device test.
