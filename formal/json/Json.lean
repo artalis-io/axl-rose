@@ -8,10 +8,11 @@ size guard axl_mul_overflow (src/core/foundation.c).
   driver over every input of 1 to 4 bytes and every code point; the driver
   counts disagreements, and Lean checks the counts are zero and that the
   summary equals Unicode's Table 3-7.
-* General theorems: the scan never passes the end of its input; a decoded
-  string never outgrows the buffer parse_string_raw allocates; the number
-  buffer of parse_number holds the longest accepted number. The decoder's
-  per-escape byte counts and the number grammar are a hand model of json.c,
+* General theorems: the scan never passes the end of its input; the
+  decoding loop of parse_string_raw, built from the exported step
+  (axl_json_string_step), never reads past the closing quote and never
+  outgrows the buffer it allocates; the number buffer of parse_number holds
+  the longest accepted number. The number grammar is a hand model of json.c,
   pinned by source-map.json.
 -/
 import JsonData
@@ -132,34 +133,155 @@ theorem utf8PutTable : utf8PutRows = [[0, 0x80, 1, 1], [0x80, 0x800, 2, 1], [0x8
 theorem putLen_bmp (cp : Nat) (h : cp < 0x10000) : putLen cp ≤ 3 := by
   unfold putLen; split <;> (try split) <;> (try split) <;> omega
 
-/-! The decoder of parse_string_raw (hand model of json.c). It allocates the
-body length q - s plus one byte, then decodes the body [s, q) piece by piece:
-a well-formed UTF-8 sequence of k bytes (1..4, from axl_utf8_valid), a simple
-escape (2 bytes in, 1 out), a \uXXXX escape of a non-surrogate BMP code point
-(6 in, putLen out) or a surrogate pair (12 in, 4 out). -/
+/-! The decoder of parse_string_raw. It allocates the body length q - s plus
+one byte (q from axl_json_string_end), then repeats axl_json_string_step
+until the next byte is the quote. stringStepRows exports the step over five
+input families (driver.c); bytes after the input are '0' (48) and 0x80 so that
+a missing length check shows up as a step longer than avail. -/
 
-inductive Piece | raw (k : Nat) | esc | bmp (cp : Nat) | pair
+/-- The input splits into the units strEnd steps over: a byte other than the
+quote or backslash, or a backslash and the byte after it. -/
+def chunked : List Nat → Bool
+  | [] => true
+  | [c] => c != 34 && c != 92
+  | c :: x :: rest => if c = 34 then false else if c = 92 then chunked rest else chunked (x :: rest)
 
-def consumed : Piece → Nat | .raw k => k | .esc => 2 | .bmp _ => 6 | .pair => 12
-def produced : Piece → Nat | .raw k => k | .esc => 1 | .bmp cp => putLen cp | .pair => 4
-def wellFormed : Piece → Prop | .raw k => 1 ≤ k ∧ k ≤ 4 | .bmp cp => cp < 0x10000 | _ => True
+def pad12 (s : List Nat) : List Nat := s ++ List.replicate (12 - s.length) 48
+def contB (d : Nat) : Nat := if d = 0 then 0x80 else if d = 1 then 34 else 92
+def hexB : List Nat := [48, 68, 67, 70, 103]  -- 0 D C F g
+/-- A row's 12 input bytes: bytes 0..7 and 8..11, little-endian. -/
+def bytesOf (lo hi : Nat) : List Nat :=
+  (List.range 8).map (fun k => lo / 256 ^ k % 256) ++ (List.range 4).map (fun k => hi / 256 ^ k % 256)
+def stepDomain : List (List Nat) :=
+  ((List.range 256).filter (· ≠ 34)).map (fun b0 => 4 :: pad12 [b0, 0x80, 0x80, 0x80]) ++
+  [0x41, 0xC3, 0xE2, 0xED, 0xF0, 0xF4].flatMap (fun l => (List.range 4).flatMap fun a =>
+    (List.range 27).map fun code =>
+      (a + 1) :: pad12 [l, contB (code % 3), contB (code / 3 % 3), contB (code / 9)]) ++
+  [1 :: pad12 [92, 110]] ++
+  (List.range 256).map (fun b1 => 2 :: pad12 [92, b1]) ++
+  (List.range 625).map (fun code =>
+    6 :: pad12 ([92, 117] ++ (List.range 4).map fun k => hexB[code / 5 ^ k % 5]!)) ++
+  (List.range 4).map (fun a => (a + 2) :: pad12 [92, 117]) ++
+  [[68, 56, 48, 48], [68, 66, 70, 70]].flatMap (fun h => [11, 12].flatMap fun a =>
+    [[92, 117], [92, 34], [34, 117]].flatMap fun m =>
+      [[68, 67, 48, 48], [68, 70, 70, 70], [68, 66, 70, 70], [48, 48, 52, 49], [68, 56, 48, 48],
+        [103, 48, 48, 48], [68, 67, 48, 34], [69, 48, 48, 48]].map fun l =>
+        a :: ([92, 117] ++ h ++ m ++ l))
 
-/-- The decoded length never exceeds the body length, so the bytes and the
-terminating NUL (written at the decoded length) fit the allocation. -/
-theorem decode_fits (ps : List Piece) (h : ∀ p ∈ ps, wellFormed p) :
-    (ps.map produced).sum < (ps.map consumed).sum + 1 := by
-  suffices (ps.map produced).sum ≤ (ps.map consumed).sum by omega
-  induction ps with
+/-- A successful step reads 1..avail bytes, writes at most as many (and at
+most 4), and its bytes are whole strEnd units: it ends neither inside an
+escape nor past an unescaped quote. Row: avail, bytes (two numbers),
+status, consumed, produced. -/
+def stepGood (r : List Nat) : Bool :=
+  r.length == 6 && (r[3]! != 0 || (decide (1 ≤ r[4]!) && decide (r[4]! ≤ r[0]!) &&
+    decide (r[5]! ≤ r[4]!) && decide (r[5]! ≤ 4) && chunked ((bytesOf r[1]! r[2]!).take r[4]!)))
+
+theorem stringStepCoverage :
+    stringStepRows.map (fun r => r[0]! :: bytesOf r[1]! r[2]!) = stepDomain := by decide
+theorem stringStepTable : stringStepRows.all stepGood = true := by decide
+
+/-- Whole units in front do not change where the scan stops after them. -/
+theorem chunked_append : ∀ (n : Nat) (a b : List Nat), a.length ≤ n → chunked a = true →
+    strEnd (a ++ b) = a.length + strEnd b := by
+  intro n
+  induction n with
+  | zero => intro a b h _; cases a with
+    | nil => simp
+    | cons _ _ => simp at h
+  | succ n ih =>
+    intro a b h hc
+    match a with
+    | [] => simp
+    | [c] =>
+      simp only [chunked, Bool.and_eq_true, bne_iff_ne, ne_eq] at hc
+      cases b with
+      | nil => simp [strEnd, hc.1]
+      | cons x rest => simp [strEnd, hc.1, hc.2]; omega
+    | c :: x :: rest =>
+      simp only [List.length_cons] at h
+      simp only [chunked] at hc
+      by_cases h34 : c = 34
+      · simp [h34] at hc
+      · by_cases h92 : c = 92
+        · rw [if_neg h34, if_pos h92] at hc
+          have := ih rest b (by omega) hc
+          simp only [List.cons_append, strEnd, List.length_cons]
+          rw [if_neg h34, if_pos h92, this]; omega
+        · rw [if_neg h34, if_neg h92] at hc
+          have := ih (x :: rest) b (by simp only [List.length_cons]; omega) hc
+          simp only [List.cons_append, strEnd, List.length_cons] at this ⊢
+          rw [if_neg h34, if_neg h92, this]; omega
+
+/-- Whole units concatenate to whole units. -/
+theorem chunked_concat : ∀ (n : Nat) (a b : List Nat), a.length ≤ n → chunked a = true →
+    chunked b = true → chunked (a ++ b) = true := by
+  intro n
+  induction n with
+  | zero => intro a b h _ hb; cases a with
+    | nil => simpa using hb
+    | cons _ _ => simp at h
+  | succ n ih =>
+    intro a b h ha hb
+    match a with
+    | [] => simpa using hb
+    | [c] =>
+      simp only [chunked, Bool.and_eq_true, bne_iff_ne, ne_eq] at ha
+      cases b with
+      | nil => simp [chunked, ha.1, ha.2]
+      | cons x rest => simp [chunked, ha.1, ha.2, hb]
+    | c :: x :: rest =>
+      simp only [List.length_cons] at h
+      simp only [chunked] at ha
+      by_cases h34 : c = 34
+      · simp [h34] at ha
+      · by_cases h92 : c = 92
+        · rw [if_neg h34, if_pos h92] at ha
+          have := ih rest b (by omega) ha hb
+          simp only [List.cons_append, chunked]
+          rw [if_neg h34, if_pos h92]; exact this
+        · rw [if_neg h34, if_neg h92] at ha
+          have := ih (x :: rest) b (by simp only [List.length_cons]; omega) ha hb
+          simp only [List.cons_append, chunked] at this ⊢
+          rw [if_neg h34, if_neg h92]; exact this
+
+theorem chunked_flatten (ss : List (List Nat)) (h : ∀ s ∈ ss, chunked s = true) :
+    chunked ss.flatten = true := by
+  induction ss with
+  | nil => rfl
+  | cons s ss ih =>
+    simp only [List.flatten_cons]
+    exact chunked_concat _ s _ (Nat.le_refl _) (h s (List.mem_cons_self ..))
+      (ih fun x hx => h x (List.mem_cons_of_mem _ hx))
+
+/-- Steps that write at most what they read write at most the total read. -/
+theorem written_le (steps : List (List Nat × Nat)) (h : ∀ st ∈ steps, st.2 ≤ st.1.length) :
+    (steps.map Prod.snd).sum ≤ (steps.map fun st => st.1.length).sum := by
+  induction steps with
   | nil => simp
-  | cons p ps ih =>
+  | cons st sts ih =>
     simp only [List.map_cons, List.sum_cons]
-    have hp := h p (List.mem_cons_self ..)
-    have := ih (fun x hx => h x (List.mem_cons_of_mem _ hx))
-    cases p with
-    | raw k => simp only [produced, consumed]; omega
-    | esc => simp only [produced, consumed]; omega
-    | bmp cp => have := putLen_bmp cp hp; simp only [produced, consumed]; omega
-    | pair => simp only [produced, consumed]; omega
+    have h1 := h st (List.mem_cons_self ..)
+    have h2 := ih fun x hx => h x (List.mem_cons_of_mem _ hx)
+    omega
+
+/-- parse_string_raw's loop. Each step consumes a chunk of the remaining body
+and writes at most its length (stringStepTable). However the body continues
+after the steps taken so far, every byte read lies before the closing quote
+strEnd found, and the bytes written plus the terminating NUL fit the
+strEnd + 1 bytes allocated. -/
+theorem decode_within (steps : List (List Nat × Nat)) (rest : List Nat)
+    (h : ∀ st ∈ steps, chunked st.1 = true ∧ st.2 ≤ st.1.length) :
+    (steps.map fun st => st.1.length).sum ≤ strEnd ((steps.map Prod.fst).flatten ++ rest) ∧
+    (steps.map Prod.snd).sum + 1 ≤ strEnd ((steps.map Prod.fst).flatten ++ rest) + 1 := by
+  have hc : chunked (steps.map Prod.fst).flatten = true :=
+    chunked_flatten _ fun s hs => by
+      obtain ⟨st, hst, rfl⟩ := List.mem_map.mp hs
+      exact (h st hst).1
+  have he := chunked_append _ _ rest (Nat.le_refl _) hc
+  have hlen : (steps.map Prod.fst).flatten.length = (steps.map fun st => st.1.length).sum := by
+    simp [List.length_flatten, List.map_map, Function.comp_def]
+  have hw := written_le steps fun st hst => (h st hst).2
+  constructor <;> omega
 
 /-- parse_number copies an accepted number of at most 400 bytes into a
 420-byte buffer, replacing its one '.' (the grammar admits at most one) by
@@ -200,7 +322,13 @@ theorem mul_fits (a b : Nat) (h : overflows a b = false) : a * b ≤ maxU := by
 #print axioms utf8ScanTable
 #print axioms utf8PutTable
 #print axioms putLen_bmp
-#print axioms decode_fits
+#print axioms stringStepCoverage
+#print axioms stringStepTable
+#print axioms chunked_append
+#print axioms chunked_concat
+#print axioms chunked_flatten
+#print axioms written_le
+#print axioms decode_within
 #print axioms number_fits
 #print axioms sizeBits
 #print axioms mulOverflowCoverage

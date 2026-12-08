@@ -10,7 +10,9 @@
       "utf8PutTable",
       "sizeBits",
       "mulOverflowCoverage",
-      "mulOverflowTable"
+      "mulOverflowTable",
+      "stringStepCoverage",
+      "stringStepTable"
     ],
     "theorems": [
       "stringEndCoverage",
@@ -21,7 +23,13 @@
       "utf8ScanTable",
       "utf8PutTable",
       "putLen_bmp",
-      "decode_fits",
+      "stringStepCoverage",
+      "stringStepTable",
+      "chunked_append",
+      "chunked_concat",
+      "chunked_flatten",
+      "written_le",
+      "decode_within",
       "number_fits",
       "sizeBits",
       "mulOverflowCoverage",
@@ -62,6 +70,34 @@
       "theorem": "mulOverflowTable",
       "from": "if (size && count > SIZE_MAX / size)",
       "to": "if (0)"
+    },
+    {
+      "name": "step-past-avail",
+      "file": "src/core/bounds.c",
+      "theorem": "stringStepTable",
+      "from": "if (avail < 6 || !hex4(p + 2, &cp))",
+      "to": "if (!hex4(p + 2, &cp))"
+    },
+    {
+      "name": "pair-past-avail",
+      "file": "src/core/bounds.c",
+      "theorem": "stringStepTable",
+      "from": "if (avail < 12 || p[6] != '\\\\'",
+      "to": "if (p[6] != '\\\\'"
+    },
+    {
+      "name": "escape-half-consumed",
+      "file": "src/core/bounds.c",
+      "theorem": "stringStepTable",
+      "from": "*consumed = 2, *produced = 1;",
+      "to": "*consumed = 1, *produced = 1;"
+    },
+    {
+      "name": "utf8-writes-more",
+      "file": "src/core/bounds.c",
+      "theorem": "stringStepTable",
+      "from": "*consumed = *produced = k;",
+      "to": "*consumed = k, *produced = k + 1;"
     }
   ],
   "tlc": []

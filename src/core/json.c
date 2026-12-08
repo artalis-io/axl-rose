@@ -45,27 +45,21 @@ static axl_json *node(parser *ps, axl_json_kind kind) {
     return v;
 }
 
-static int hex4(const unsigned char *p, unsigned *out) {
-    unsigned v = 0;
-    for (int i = 0; i < 4; i++) {
-        unsigned c = p[i], d;
-        if (c >= '0' && c <= '9')
-            d = c - '0';
-        else if (c >= 'a' && c <= 'f')
-            d = c - 'a' + 10;
-        else if (c >= 'A' && c <= 'F')
-            d = c - 'A' + 10;
-        else
-            return 0;
-        v = v << 4 | d;
-    }
-    *out = v;
-    return 1;
-}
-
 /* Parses a string starting after the opening quote. Decoded output is never
- * longer than the encoded input, so one allocation of the raw span suffices. */
+ * longer than the encoded input, so one allocation of the raw span suffices:
+ * each axl_json_string_step consumes at least the bytes it writes and never
+ * crosses the closing quote that axl_json_string_end found (formal/json). */
 static int parse_string_raw(parser *ps, const char **out, size_t *out_len) {
+    static const char *const why[] = {
+        "",
+        "control character in string",
+        "truncated escape",
+        "bad \\u escape",
+        "unpaired low surrogate",
+        "unpaired high surrogate",
+        "invalid escape",
+        "invalid UTF-8 in string",
+    };
     const unsigned char *s = ps->p;
     const unsigned char *q = s + axl_json_string_end(s, (size_t)(ps->end - s));
     if (q == ps->end)
@@ -75,68 +69,12 @@ static int parse_string_raw(parser *ps, const char **out, size_t *out_len) {
         return oom(ps), 0;
     size_t n = 0;
     while (ps->p < ps->end && *ps->p != '"') {
-        unsigned c = *ps->p;
-        if (c < 0x20)
-            return fail(ps, "control character in string"), 0;
-        if (c == '\\') {
-            if (ps->end - ps->p < 2)
-                return fail(ps, "truncated escape"), 0;
-            unsigned e = ps->p[1];
-            ps->p += 2;
-            switch (e) {
-            case '"':
-                buf[n++] = '"';
-                break;
-            case '\\':
-                buf[n++] = '\\';
-                break;
-            case '/':
-                buf[n++] = '/';
-                break;
-            case 'b':
-                buf[n++] = '\b';
-                break;
-            case 'f':
-                buf[n++] = '\f';
-                break;
-            case 'n':
-                buf[n++] = '\n';
-                break;
-            case 'r':
-                buf[n++] = '\r';
-                break;
-            case 't':
-                buf[n++] = '\t';
-                break;
-            case 'u': {
-                unsigned cp;
-                if (ps->end - ps->p < 4 || !hex4(ps->p, &cp))
-                    return fail(ps, "bad \\u escape"), 0;
-                ps->p += 4;
-                if (cp >= 0xDC00 && cp <= 0xDFFF)
-                    return fail(ps, "unpaired low surrogate"), 0;
-                if (cp >= 0xD800 && cp <= 0xDBFF) {
-                    unsigned lo;
-                    if (ps->end - ps->p < 6 || ps->p[0] != '\\' || ps->p[1] != 'u' ||
-                        !hex4(ps->p + 2, &lo) || lo < 0xDC00 || lo > 0xDFFF)
-                        return fail(ps, "unpaired high surrogate"), 0;
-                    ps->p += 6;
-                    cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                }
-                n += axl_utf8_put(buf + n, cp);
-                break;
-            }
-            default:
-                return fail(ps, "invalid escape"), 0;
-            }
-            continue;
-        }
-        size_t k = axl_utf8_valid(ps->p, (size_t)(ps->end - ps->p));
-        if (!k)
-            return fail(ps, "invalid UTF-8 in string"), 0;
-        memcpy(buf + n, ps->p, k);
-        n += k;
-        ps->p += k;
+        size_t used, made;
+        int e = axl_json_string_step(ps->p, (size_t)(ps->end - ps->p), buf + n, &used, &made);
+        if (e != AXL_JSON_STR_OK)
+            return fail(ps, why[e]), 0;
+        n += made;
+        ps->p += used;
     }
     ps->p++; /* closing quote */
     buf[n] = 0;

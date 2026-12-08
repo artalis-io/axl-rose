@@ -11,7 +11,7 @@ evidence. Numerics and qualification evidence already meet that standard.
 | E1 | CI and lint | **Done** |
 | E2 | Dated C and axis audits, with fixes and follow-ups | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)); multi-GPU test pending |
 | E3 | Release engineering | **Done** ([release.md](release.md)) |
-| E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets, parser bounds, tokenizer settling; CRust run recorded) |
+| E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets, parser bounds, JSON string decoder, tokenizer settling and its marking walk; CRust run recorded) |
 | E5 | Windows | **Done** (Win32 pool; MinGW-w64, MSVC and clang-cl builds and DLLs in CI on x64 and ARM64; model-backed suite and CUDA on edge) |
 | E6 | GPU evidence | **Started** (RTX 3090 Ti qualified; CUDA failure tests; [evidence matrix](evidence.md)); RTX PRO 6000 and two GPUs pending |
 | E7 | Agent conventions (`AGENTS.md`, `CLAUDE.md`, audit skills) | **Done** |
@@ -110,13 +110,25 @@ and Lean 4.19.0, pinned by checksum. See [formal/README.md](../formal/README.md)
   vectors, safetensors parser and model lifecycle are outside CRust's
   current profile.
 
+- `formal/json`, the string decoder (2026-12-09,
+  [receipt](validation/e4-part2-2026-12-09.md)):
+  - `parse_string_raw` is a loop over `axl_json_string_step`, which is
+    exported from the C code.
+  - Lean proves that the loop never reads past the closing quote and never
+    outgrows its buffer.
+  - This replaces the hand model of the escape byte counts.
+- `formal/settle`, the marking walk (2026-12-09, same receipt): settle's
+  `a0` is proved to lie on every backtrace in the window, and is composed
+  with `settle_sound`.
+
 See the [E4 receipt](validation/e4-formal-2026-12-08.md).
 
 **Next:**
-- The marking walk, unknown runs and checkpoint mode of the tokenizer: a
-  model of the C loop, beyond the checked build.
-- The parsers' control flow (that each pointer is formed only after its
-  check), for example by moving more of the parsers into checked functions.
+- Unknown runs and checkpoint mode of the tokenizer: a model of the C loop,
+  beyond the checked build and the differential tests.
+- The rest of the parsers' control flow, that each pointer is formed only
+  after its check. `parse_number` is still a hand model; the string decoder
+  and the safetensors checks are exported from the C code.
 - CRust: revisit when it supports allocator descriptors passed by `const`
   pointer, arenas and field-projected allocators; or wrap the loader in
   shapes it admits.

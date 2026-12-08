@@ -1,8 +1,8 @@
 {
-  "scope": "Json.lean: axl_json_string_end, axl_utf8_valid and axl_utf8_put (src/core/bounds.c) and axl_mul_overflow (src/core/foundation.c) as exported by formal/json/driver.c, and the hand model of parse_string_raw and parse_number (src/core/json.c): the per-escape byte counts and the number grammar.",
+  "scope": "Json.lean: axl_json_string_end, axl_utf8_valid, axl_utf8_put and axl_json_string_step (src/core/bounds.c) and axl_mul_overflow (src/core/foundation.c) as exported by formal/json/driver.c; parse_string_raw (src/core/json.c) as a loop of axl_json_string_step over the body axl_json_string_end delimits; the hand model of parse_number's grammar and buffer.",
   "files": {
-    "src/core/bounds.c": "74161bb87c71c394f41ff94dc362912a5c1c8036fca15064b7a27f90c7d38b0b",
-    "src/core/json.c": "23df60651bcce8096023f91d71ed5e4a48655ab8dad91d5c0169f7886adc733f",
+    "src/core/bounds.c": "9389cfcb1a7d68f65ebcb04ff233423f26a09ecf60ed541694d24a54c8a69bd6",
+    "src/core/json.c": "0ea7f42e7d7455afa7646a11edee5b683fe869a27963ff388851e04362b5010b",
     "src/core/foundation.c": "7c8d039bdc1f3dcc633fb9e5c711822fe6f551b093e82c786ff78ed9a44d3013"
   }
 }

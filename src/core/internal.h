@@ -104,6 +104,24 @@ size_t axl_utf8_valid(const unsigned char *p, size_t avail);
 /* Writes the UTF-8 encoding of cp (<= 0x10FFFF) to o and returns its length. */
 size_t axl_utf8_put(unsigned char *o, uint32_t cp);
 
+/* One step of decoding a JSON string body at p, with avail >= 1 bytes and
+ * *p != '"': one character, one escape, or one surrogate pair of escapes.
+ * Returns AXL_JSON_STR_OK with *consumed in 1..avail bytes read and
+ * *produced <= *consumed (at most 4) bytes written to out, or an error. */
+enum {
+    AXL_JSON_STR_OK,
+    AXL_JSON_STR_CONTROL,          /* control character */
+    AXL_JSON_STR_TRUNCATED_ESCAPE, /* backslash at the end */
+    AXL_JSON_STR_BAD_U,            /* \u without four hex digits */
+    AXL_JSON_STR_LOW_SURROGATE,    /* unpaired low surrogate */
+    AXL_JSON_STR_HIGH_SURROGATE,   /* high surrogate without a low one */
+    AXL_JSON_STR_BAD_ESCAPE,       /* unknown escape */
+    AXL_JSON_STR_BAD_UTF8          /* ill-formed UTF-8 */
+};
+
+int axl_json_string_step(const unsigned char *p, size_t avail, unsigned char out[4],
+                         size_t *consumed, size_t *produced);
+
 /* ---- internal thread pool (src/engine/pool.c) -------------------------------
  * POSIX threads or Win32. `workers` threads besides the caller, which also
  * works. axl_pool_for(pool, n, fn, arg) runs fn over [0, n) in chunks and

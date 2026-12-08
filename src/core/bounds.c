@@ -5,6 +5,8 @@
  * side effects so the exported tables are the code the parsers run.
  * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
  */
+#include <string.h>
+
 #include "internal.h"
 
 bool axl_u64_mul_ok(uint64_t a, uint64_t b) {
@@ -66,6 +68,66 @@ size_t axl_utf8_valid(const unsigned char *p, size_t avail) {
     if (cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
         return 0;
     return n;
+}
+
+static int hex4(const unsigned char *p, unsigned *out) {
+    unsigned v = 0;
+    for (int i = 0; i < 4; i++) {
+        unsigned c = p[i], d;
+        if (c >= '0' && c <= '9')
+            d = c - '0';
+        else if (c >= 'a' && c <= 'f')
+            d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F')
+            d = c - 'A' + 10;
+        else
+            return 0;
+        v = v << 4 | d;
+    }
+    *out = v;
+    return 1;
+}
+
+int axl_json_string_step(const unsigned char *p, size_t avail, unsigned char out[4],
+                         size_t *consumed, size_t *produced) {
+    unsigned c = p[0];
+    if (c < 0x20)
+        return AXL_JSON_STR_CONTROL;
+    if (c != '\\') {
+        size_t k = axl_utf8_valid(p, avail);
+        if (!k)
+            return AXL_JSON_STR_BAD_UTF8;
+        memcpy(out, p, k);
+        *consumed = *produced = k;
+        return AXL_JSON_STR_OK;
+    }
+    if (avail < 2)
+        return AXL_JSON_STR_TRUNCATED_ESCAPE;
+    static const char simple[] = "\"\\/bfnrt", value[] = "\"\\/\b\f\n\r\t";
+    const char *e = p[1] ? strchr(simple, p[1]) : NULL;
+    if (e) {
+        out[0] = (unsigned char)value[e - simple];
+        *consumed = 2, *produced = 1;
+        return AXL_JSON_STR_OK;
+    }
+    if (p[1] != 'u')
+        return AXL_JSON_STR_BAD_ESCAPE;
+    unsigned cp, lo;
+    if (avail < 6 || !hex4(p + 2, &cp))
+        return AXL_JSON_STR_BAD_U;
+    size_t used = 6;
+    if (cp >= 0xDC00 && cp <= 0xDFFF)
+        return AXL_JSON_STR_LOW_SURROGATE;
+    if (cp >= 0xD800 && cp <= 0xDBFF) {
+        if (avail < 12 || p[6] != '\\' || p[7] != 'u' || !hex4(p + 8, &lo) || lo < 0xDC00 ||
+            lo > 0xDFFF)
+            return AXL_JSON_STR_HIGH_SURROGATE;
+        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+        used = 12;
+    }
+    *consumed = used;
+    *produced = axl_utf8_put(out, cp);
+    return AXL_JSON_STR_OK;
 }
 
 size_t axl_utf8_put(unsigned char *o, uint32_t cp) {

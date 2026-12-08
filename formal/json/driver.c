@@ -115,6 +115,77 @@ int main(void) {
             start = cp, run_len = len, run_ok = ok;
         }
     }
+    /* One decoding step of parse_string_raw (axl_json_string_step), over five
+     * input families; the 12-byte buffer is padded with '0' (a hex digit) and
+     * 0x80 continuation bytes, so a missing avail check would show as a step
+     * that consumes more than avail. Row: avail, bytes 0..7 and 8..11 as
+     * little-endian numbers, status, consumed, produced (0, 0 on error). */
+    table("stringStepRows");
+    {
+        static const unsigned char cont[3] = {0x80, '"', '\\'};
+        static const unsigned char leads[6] = {0x41, 0xC3, 0xE2, 0xED, 0xF0, 0xF4};
+        static const unsigned char hexes[5] = {'0', 'D', 'C', 'F', 'g'};
+        static const char *highs[2] = {"D800", "DBFF"};
+        static const char *mids[3] = {"\\u", "\\\"", "\"u"};
+        static const char *lows[8] = {"DC00", "DFFF", "DBFF",  "0041",
+                                      "D800", "g000", "DC0\"", "E000"};
+#define STEP_ROW(avail, bytes)                                                                     \
+    do {                                                                                           \
+        unsigned char out_[4] = {0};                                                               \
+        size_t used_ = 0, made_ = 0;                                                               \
+        int st_ = axl_json_string_step(bytes, avail, out_, &used_, &made_);                        \
+        uint64_t r_[6] = {avail, 0, 0, (uint64_t)st_, st_ ? 0 : used_, st_ ? 0 : made_};           \
+        for (int k_ = 11; k_ >= 0; k_--)                                                           \
+            r_[k_ < 8 ? 1 : 2] = r_[k_ < 8 ? 1 : 2] << 8 | (bytes)[k_];                            \
+        row(6, r_);                                                                                \
+    } while (0)
+        unsigned char b[12];
+        /* A: every first byte but the quote, then continuation bytes. */
+        for (unsigned b0 = 0; b0 < 256; b0++) {
+            if (b0 == '"')
+                continue;
+            memset(b, '0', 12), b[0] = (unsigned char)b0, b[1] = b[2] = b[3] = 0x80;
+            STEP_ROW(4, b);
+        }
+        /* B: multibyte leads, 1..4 bytes available, continuations or ASCII after. */
+        for (int l = 0; l < 6; l++)
+            for (size_t avail = 1; avail <= 4; avail++)
+                for (int code = 0; code < 27; code++) {
+                    memset(b, '0', 12), b[0] = leads[l];
+                    b[1] = cont[code % 3], b[2] = cont[code / 3 % 3], b[3] = cont[code / 9];
+                    STEP_ROW(avail, b);
+                }
+        /* C: a backslash alone, and a backslash before every byte. */
+        memset(b, '0', 12), b[0] = '\\', b[1] = 'n';
+        STEP_ROW(1, b);
+        for (unsigned b1 = 0; b1 < 256; b1++) {
+            memset(b, '0', 12), b[0] = '\\', b[1] = (unsigned char)b1;
+            STEP_ROW(2, b);
+        }
+        /* D: \uXXXX over hex and non-hex digits; truncated after 2..5 bytes. */
+        for (int code = 0; code < 5 * 5 * 5 * 5; code++) {
+            memset(b, '0', 12), b[0] = '\\', b[1] = 'u';
+            for (int k = 0, x = code; k < 4; k++, x /= 5)
+                b[2 + k] = hexes[x % 5];
+            STEP_ROW(6, b);
+        }
+        for (size_t avail = 2; avail <= 5; avail++) {
+            memset(b, '0', 12), b[0] = '\\', b[1] = 'u';
+            STEP_ROW(avail, b);
+        }
+        /* E: a high surrogate, then a second escape or not, whole or truncated. */
+        for (int h = 0; h < 2; h++)
+            for (size_t avail = 11; avail <= 12; avail++)
+                for (int m = 0; m < 3; m++)
+                    for (int l = 0; l < 8; l++) {
+                        b[0] = '\\', b[1] = 'u';
+                        memcpy(b + 2, highs[h], 4);
+                        memcpy(b + 6, mids[m], 2);
+                        memcpy(b + 8, lows[l], 4);
+                        STEP_ROW(avail, b);
+                    }
+#undef STEP_ROW
+    }
     /* axl_mul_overflow (size_t): small values and edges at SIZE_MAX. Row:
      * a, b, overflow, product when not overflowing (else 0). */
     table("mulOverflowRows");

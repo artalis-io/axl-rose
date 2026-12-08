@@ -15,6 +15,7 @@
 | [E2 tokenizer receipt](validation/e2-tokenizer-stream-2026-12-07.md) | Streaming tokenizer (bounded memory, early stop) and floating-point environment independence: M0 gate rerun, differential and hostile-input results |
 | [Hardware receipt, 2026-12-08](validation/hardware-2026-12-08.md) | `8573a27` and the `e225420` baseline on spark-7468 (restored `hu_512`) and edge (x86-64, native Windows): golden gates and byte-identity with arm64; the two-GPU test still pending |
 | [E4 formal receipt, 2026-12-08](validation/e4-formal-2026-12-08.md) | Parser bounds lemmas (safetensors, JSON), tokenizer settling proof and checked build, CRust run on the loader |
+| [E4 receipt, part 2, 2026-12-09](validation/e4-part2-2026-12-09.md) | JSON string decoder as a loop of an exported step, proved to stay before the closing quote and within its buffer; settle's marking walk proved to find a common ancestor |
 | [E5 Windows receipt, 2026-12-08](validation/e5-windows-pool-2026-12-08.md) | Win32 thread pool, the MinGW `FE_DFL_ENV` fix, Windows test harness; model-backed suite on edge with GCC and clang |
 | [E5 receipt, part 2, 2026-12-08](validation/e5-windows-msvc-cuda-2026-12-08.md) | MSVC and clang-cl builds (byte-identical to arm64), Windows DLL and import library for four toolchains, CUDA on Windows (RTX 3090 Ti tolerance gates, memcheck) |
 | [E5 receipt, part 3, 2026-12-08](validation/e5-windows-arm64-2026-12-08.md) | Windows on ARM64 (three toolchains); the canonical digest checked on every host; floating-point guard fix; CUDA builds for sm_120 and Windows in CI |
