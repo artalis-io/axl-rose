@@ -80,7 +80,7 @@ $(BUILD)/example_%: examples/%.c $(BUILD)/libaxl.a
 	$(CC) -Iinclude $(HARDEN_CPPFLAGS) $(WARN) $(PROGRAM_CFLAGS) $(HARDEN_CFLAGS) $(CFLAGS) $< $(LINK) -o $@
 
 # Tests
-$(BUILD)/test_%: test/test_%.c $(BUILD)/libaxl.a
+$(BUILD)/test_%: test/test_%.c $(wildcard test/*.h) $(BUILD)/libaxl.a
 	$(PROGRAM) $(FPFLAGS) $< $(LINK) -o $@
 
 # Streaming tokenizer test: tokenizer.c rebuilt without settling or checkpoints

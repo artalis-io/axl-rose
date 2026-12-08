@@ -95,7 +95,7 @@ environment.
 | --- | --- |
 | `test_api`: serial, pool (created on the perturbed thread) and caller sessions | Embeddings bit-identical to the default environment. The caller's and executor threads' environments are restored. |
 | `test_rerank`: serial, pool and caller sessions | Scores bit-identical, environment restored. The caller executor on the rerank path is now tested. |
-| Mutants | Entry guard disabled: `test_api` fails. Caller-task guard disabled: `test_api` and `test_rerank` fail. Pool-worker reset removed: not caught on macOS, whose new threads start in the default environment rather than inheriting it. It applies where threads inherit the creator's environment (Linux); a Linux run is pending. |
+| Mutants | Entry guard disabled: `test_api` fails. Caller-task guard disabled: `test_api` and `test_rerank` fail. Pool-worker reset removed: `test_api` fails on Linux, where new threads inherit the creator's environment. Not caught on macOS, whose new threads start in the default environment. |
 
 ## Tests executed
 
@@ -106,9 +106,18 @@ M1 Max, Apple clang 17:
   `fuzz_tokenizer` under ASan and UBSan with Homebrew clang 22. Apple's
   toolchain does not run ASan here; Homebrew's does.
 
+spark-7468 (GB10, aarch64 Linux, GCC 13.3), run on 2026-12-08 against
+`5746815`:
+- `test_tokenizer`, `test_tokenizer_stream`, `test_api` and `test_rerank`
+  pass. The text-limit peaks match the Mac (periodic `a`: 3.99 MiB).
+- `abi-check`, `install-check` and `harden-check` pass.
+- ThreadSanitizer on `test_api` and `test_rerank` (with `setarch -R`) is
+  clean. Its first run reported races in the test executor itself: its
+  threads wrote a shared flag. Those were fixed in `test/test_exec.h`, and the
+  Makefile now rebuilds tests when a test header changes.
+- The pool-worker mutant described above.
+
 **Not executed:**
-- **Linux (spark-7468):** unreachable, because its Cloudflare Access login
-  had expired. That leaves the pool-worker environment reset on Linux and
-  TSan on the new caller shim.
+- `test_encoder` on the Spark: its fixture set lacks `hu_512`, as before.
 - **x86-64:** MXCSR handling. `core` is busy, and CI runs no model-backed
   tests.

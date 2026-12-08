@@ -17,22 +17,23 @@ typedef struct {
     axl_task_fn fn;
     void *arg;
     size_t b, e;
+    int restored; /* the task left the thread's environment as it found it */
 } test_slice;
 
 static int caller_calls;
+/* Written by the calling thread only: before pthread_create, after join. */
 static int test_perturb_workers;
-static void perturb_fpenv(void);
-static int fpenv_perturbed(void);
 static int test_worker_restored = 1;
+static void set_perturbed_fpenv(void);
+static int fpenv_perturbed(void);
 
 static void *test_slice_main(void *p) {
     test_slice *s = p;
     if (test_perturb_workers)
-        perturb_fpenv();
+        set_perturbed_fpenv();
     if (s->b < s->e)
         s->fn(s->arg, s->b, s->e);
-    if (test_perturb_workers && !fpenv_perturbed())
-        test_worker_restored = 0; /* written by every worker alike: benign */
+    s->restored = !test_perturb_workers || fpenv_perturbed();
     return NULL;
 }
 
@@ -45,11 +46,14 @@ static void caller_for(void *context, size_t n, axl_task_fn fn, void *arg) {
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 1u << 20);
     for (size_t i = 0; i < t; i++) {
-        sl[i] = (test_slice){fn, arg, n * i / t, n * (i + 1) / t};
+        sl[i] = (test_slice){fn, arg, n * i / t, n * (i + 1) / t, 1};
         pthread_create(&th[i], &attr, test_slice_main, &sl[i]);
     }
-    for (size_t i = 0; i < t; i++)
+    for (size_t i = 0; i < t; i++) {
         pthread_join(th[i], NULL);
+        if (!sl[i].restored)
+            test_worker_restored = 0;
+    }
     pthread_attr_destroy(&attr);
 }
 
@@ -77,9 +81,15 @@ static void test_set_fpcr(uint64_t v) {
 #define TEST_FTZ_IS_ON() 1
 #endif
 
-static void perturb_fpenv(void) {
+static void set_perturbed_fpenv(void) {
     fesetround(FE_UPWARD);
     TEST_FTZ_ON();
+}
+
+/* Calling thread only: perturbs its environment and that of the executor
+ * threads it starts from now on. */
+static void perturb_fpenv(void) {
+    set_perturbed_fpenv();
     test_perturb_workers = 1;
 }
 
