@@ -846,7 +846,7 @@ static int run_refs(const char *src, const char *refs, const char *diff_path, in
         fprintf(stderr, "%s\n", axl_last_error());
         return 2;
     }
-    FILE *diffs = diff_path ? fopen(diff_path, "w") : NULL;
+    FILE *diffs = diff_path ? fopen(diff_path, "wb") : NULL;
     size_t gate = 0, gate_ok = 0, lit = 0, lit_ok = 0, lit_vs_split = 0, lit_ctrl = 0, trunc_ok = 0,
            trunc = 0;
     size_t off_tok = 0, off_tok_ok = 0, off_rec = 0, off_rec_ok = 0, total_tokens = 0, reported = 0;

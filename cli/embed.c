@@ -60,7 +60,7 @@ int main(int argc, char **argv) {
     snprintf(path, sizeof path, "%s.dense.f32", argv[3]);
     FILE *fd = fopen(path, "wb");
     snprintf(path, sizeof path, "%s.sparse.jsonl", argv[3]);
-    FILE *fs = fopen(path, "w");
+    FILE *fs = fopen(path, "wb"); /* binary: LF line ends on every platform */
     if (!fd || !fs) {
         fprintf(stderr, "cannot write %s.*\n", argv[3]);
         return 1;

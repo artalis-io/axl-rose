@@ -3,9 +3,6 @@
  * workspace, and the BGE-M3 embedding entry point.
  * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
  */
-#if !defined(_WIN32)
-#define _POSIX_C_SOURCE 200809L
-#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,164 +10,6 @@
 #include "internal.h"
 #ifdef AXL_HAVE_CUDA
 #include "axl_cuda.h"
-#endif
-
-/* The internal pool uses POSIX threads. Without them (Windows, for now) the
- * library still builds: AXL_EXEC_SERIAL and AXL_EXEC_CALLER work, and
- * AXL_EXEC_POOL fails at session creation. */
-#if defined(_WIN32)
-#define AXL_HAVE_POOL 0
-#else
-#define AXL_HAVE_POOL 1
-#include <pthread.h>
-#endif
-
-#if AXL_HAVE_POOL
-
-/* ---- bounded thread pool --------------------------------------------------------
- * Workers and the calling thread claim chunks of the current job under a
- * mutex. A generation counter wakes idle workers for each job; the caller
- * returns once every index has been processed. */
-
-typedef struct {
-    pthread_t *threads;
-    size_t count, started;
-    pthread_mutex_t mu;
-    pthread_cond_t work_cv, done_cv;
-    axl_task_fn fn;
-    void *arg;
-    size_t total, next, chunk, done;
-    unsigned long generation;
-    int stop;
-} pool;
-
-static void pool_work(pool *p) {
-    for (;;) {
-        pthread_mutex_lock(&p->mu);
-        if (p->next >= p->total) {
-            pthread_mutex_unlock(&p->mu);
-            return;
-        }
-        size_t b = p->next, e = axl_pool_claim_end(b, p->total, p->chunk);
-        p->next = e;
-        axl_task_fn fn = p->fn;
-        void *arg = p->arg;
-        pthread_mutex_unlock(&p->mu);
-        fn(arg, b, e);
-        pthread_mutex_lock(&p->mu);
-        p->done += e - b;
-        if (p->done == p->total)
-            pthread_cond_broadcast(&p->done_cv);
-        pthread_mutex_unlock(&p->mu);
-    }
-}
-
-static void *pool_main(void *arg) {
-    pool *p = arg;
-    unsigned long seen = 0;
-    fesetenv(FE_DFL_ENV); /* library-owned thread: canonical numerics */
-    pthread_mutex_lock(&p->mu);
-    for (;;) {
-        while (!p->stop && p->generation == seen)
-            pthread_cond_wait(&p->work_cv, &p->mu);
-        if (p->stop)
-            break;
-        seen = p->generation;
-        pthread_mutex_unlock(&p->mu);
-        pool_work(p);
-        pthread_mutex_lock(&p->mu);
-    }
-    pthread_mutex_unlock(&p->mu);
-    return NULL;
-}
-
-static void pool_for(void *context, size_t n, axl_task_fn fn, void *arg) {
-    pool *p = context;
-    if (!n)
-        return;
-    pthread_mutex_lock(&p->mu);
-    p->fn = fn;
-    p->arg = arg;
-    p->total = n;
-    p->next = 0;
-    p->done = 0;
-    p->chunk = axl_pool_chunk(n, p->count + 1);
-    p->generation++;
-    pthread_cond_broadcast(&p->work_cv);
-    pthread_mutex_unlock(&p->mu);
-    pool_work(p);
-    pthread_mutex_lock(&p->mu);
-    while (p->done < p->total)
-        pthread_cond_wait(&p->done_cv, &p->mu);
-    pthread_mutex_unlock(&p->mu);
-}
-
-static void pool_destroy(pool *p, const axl_alloc *a) {
-    if (!p)
-        return;
-    pthread_mutex_lock(&p->mu);
-    p->stop = 1;
-    pthread_cond_broadcast(&p->work_cv);
-    pthread_mutex_unlock(&p->mu);
-    for (size_t i = 0; i < p->started; i++)
-        pthread_join(p->threads[i], NULL);
-    pthread_cond_destroy(&p->work_cv);
-    pthread_cond_destroy(&p->done_cv);
-    pthread_mutex_destroy(&p->mu);
-    axl_free(a, p->threads);
-    axl_free(a, p);
-}
-
-/* `workers` additional threads; the calling thread also works. */
-static axl_status pool_create(const axl_alloc *a, size_t workers, pool **out) {
-    *out = NULL;
-    pool *p = axl_calloc(a, 1, sizeof *p);
-    if (!p)
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "session: out of memory");
-    p->count = workers;
-    if (pthread_mutex_init(&p->mu, NULL) || pthread_cond_init(&p->work_cv, NULL) ||
-        pthread_cond_init(&p->done_cv, NULL)) {
-        axl_free(a, p);
-        return axl_fail(AXL_ERROR_INTERNAL, "session: cannot initialise pool synchronisation");
-    }
-    p->threads = axl_calloc(a, workers ? workers : 1, sizeof *p->threads);
-    if (!p->threads) {
-        pool_destroy(p, a);
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "session: out of memory");
-    }
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr,
-                              1u << 20); /* attention keeps a 32 KiB score row on the stack */
-    for (size_t i = 0; i < workers; i++) {
-        if (pthread_create(&p->threads[i], &attr, pool_main, p)) {
-            pthread_attr_destroy(&attr);
-            pool_destroy(p, a);
-            return axl_fail(AXL_ERROR_INTERNAL, "session: cannot start worker thread %zu", i);
-        }
-        p->started++;
-    }
-    pthread_attr_destroy(&attr);
-    *out = p;
-    return AXL_OK;
-}
-#else
-typedef struct pool pool;
-
-static void pool_for(void *context, size_t n, axl_task_fn fn, void *arg) {
-    (void)context, (void)n, (void)fn, (void)arg;
-}
-
-static void pool_destroy(pool *p, const axl_alloc *a) {
-    (void)p, (void)a;
-}
-
-static axl_status pool_create(const axl_alloc *a, size_t workers, pool **out) {
-    (void)a, (void)workers;
-    *out = NULL;
-    return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "AXL_EXEC_POOL is not available on this platform "
-                                                "yet; use AXL_EXEC_SERIAL or AXL_EXEC_CALLER");
-}
 #endif
 
 /* ---- sessions --------------------------------------------------------------------- */
@@ -182,7 +21,7 @@ struct axl_session {
     /* AXL_EXEC_CALLER: the caller's executor, reached through caller_for. */
     void *caller_context;
     axl_parallel_for_fn caller_parallel_for;
-    pool *pool;
+    axl_pool *pool;
     axl_workspace ws;
     size_t max_tokens;
     float *token_weights; /* max_tokens */
@@ -276,9 +115,9 @@ axl_status axl_session_create(const axl_model *model, const axl_session_options 
                           "axl_session_options.threads must be 1..256 for a pool");
             break;
         }
-        st = pool_create(a, o.threads - 1, &s->pool);
+        st = axl_pool_create(a, o.threads - 1, &s->pool);
         if (!st)
-            s->exec = (axl_exec){s->pool, pool_for, o.threads, NULL};
+            s->exec = (axl_exec){s->pool, axl_pool_for, o.threads, NULL};
         break;
     case AXL_EXEC_CALLER:
         if (!o.parallel_for) {
@@ -336,7 +175,7 @@ void axl_session_free(axl_session *s) {
     axl_cuda_free(s->cuda);
     axl_free(s->alloc, s->hidden);
 #endif
-    pool_destroy(s->pool, s->alloc);
+    axl_pool_destroy(s->pool, s->alloc);
     axl_workspace_free(&s->ws, s->alloc);
     axl_free(s->alloc, s->token_weights);
     axl_free(s->alloc, s);

@@ -12,7 +12,7 @@ evidence. Numerics and qualification evidence already meet that standard.
 | E2 | Dated C and axis audits, with fixes and follow-ups | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)); multi-GPU test pending |
 | E3 | Release engineering | **Done** ([release.md](release.md)) |
 | E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets, parser bounds, tokenizer settling; CRust run recorded) |
-| E5 | Windows | Started (cross-build in CI) |
+| E5 | Windows | **Started** (Win32 pool; native MinGW-w64 CI; model-backed suite passes on edge; MSVC open) |
 | E6 | GPU evidence | Planned |
 | E7 | Agent conventions (`AGENTS.md`, `CLAUDE.md`, audit skills) | **Done** |
 
@@ -57,8 +57,10 @@ Inkleberry does. Follow-ups they raised:
 - **Done (2026-12-08):** `test_encoder` with the restored `hu_512` fixture on
   spark-7468. Model-backed checks on x86-64 (edge, native Windows): the AVX2
   and scalar tiers match the M1 Max NEON output byte for byte. Open: the
-  floating-point environment test on x86-64, which needs a Linux x86-64
-  host or the Windows pool.
+  floating-point environment test on x86-64 Linux with the model. On Windows
+  x86-64 it passes since E5 ([E5 receipt](validation/e5-windows-pool-2026-12-08.md)),
+  which also found and fixed a Windows hole in it: with MinGW-w64 on UCRT,
+  `fesetenv(FE_DFL_ENV)` is a no-op.
 
 ## E3. Release engineering
 
@@ -121,20 +123,26 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
 
 ## E5. Windows
 
-The library and examples already cross-compile for Windows (MinGW-w64, CI),
-and file mapping has a Windows implementation. Still to do: a Windows thread
-pool (`AXL_EXEC_POOL` currently fails at session creation there), MSVC and
-clang-cl builds, and running the tests on Windows. This also enables GPU tests
-on edge (RTX 3090 Ti).
+**Done (2026-12-08, [receipt](validation/e5-windows-pool-2026-12-08.md)):**
+- The internal pool runs on Win32 threads (`src/engine/pool.c`: SRW lock,
+  condition variables, `_beginthreadex`). The protocol is the one
+  `formal/pool` model-checks.
+- The floating-point reset no longer relies on `fesetenv(FE_DFL_ENV)`, which
+  is a no-op with MinGW-w64 on UCRT. It sets MXCSR (x86) and FPCR (arm64)
+  explicitly.
+- The test-harness defects found on edge are fixed: temporary files, the
+  libm accuracy reference, and binary-mode outputs.
+- The model-free `test_pool` runs on every platform.
+- CI runs a `windows-native` job (MSYS2 UCRT64, gcc and clang) next to the
+  cross-build.
+- On edge (native Windows x86-64), the model-backed `make check` passes with
+  GCC and clang. Pool outputs are byte-identical to macOS arm64.
 
-Native MinGW-w64 on edge (2026-12-08,
-[hardware receipt](validation/hardware-2026-12-08.md)) builds cleanly. Its
-canonical results are byte-identical to macOS arm64. The test harness has
-four Windows defects to fix with the pool:
-- `test_foundation` writes to a hard-coded `/tmp`;
-- `test_api` and `test_rerank` need pool sessions;
-- `test_encoder`'s accuracy reference is the host libm (MinGW `erff`, 3 ulp);
-- the CLIs write CRLF.
+**Open:**
+- MSVC and clang-cl builds: the Makefile, the AVX2 tier (target attributes)
+  and the tests' threads.
+- A Windows DLL and import library (with E3).
+- CUDA on Windows, for GPU tests on edge's RTX 3090 Ti (E6).
 
 ## E6. GPU evidence
 

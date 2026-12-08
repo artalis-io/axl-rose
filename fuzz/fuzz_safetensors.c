@@ -1,9 +1,8 @@
 /* safetensors header validation on arbitrary files (written to a temp file and mapped). */
 #include "fuzz_driver.h" /* first: defines _POSIX_C_SOURCE before any system header */
 
-#include <unistd.h>
-
 #include "internal.h"
+#include "../test/test_platform.h"
 
 int axl_fuzz_setup(int argc, char **argv) {
     (void)argc, (void)argv;
@@ -11,16 +10,16 @@ int axl_fuzz_setup(int argc, char **argv) {
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-    char path[] = "/tmp/axl-fuzz-st-XXXXXX";
-    int fd = mkstemp(path);
+    char path[AXL_TEST_PATH_MAX];
+    int fd = axl_test_temp(path, sizeof path);
     if (fd < 0)
         return 0;
-    if (write(fd, data, size) != (ssize_t)size) {
-        close(fd);
-        unlink(path);
+    if (axl_test_write(fd, data, size) != (int)size) {
+        axl_test_close(fd);
+        axl_test_remove(path);
         return 0;
     }
-    close(fd);
+    axl_test_close(fd);
     axl_mapping m;
     if (axl_map_file(path, &m) == AXL_OK) {
         axl_alloc a;
@@ -38,6 +37,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         axl_arena_free(&ar);
         axl_unmap(&m);
     }
-    unlink(path);
+    axl_test_remove(path);
     return 0;
 }

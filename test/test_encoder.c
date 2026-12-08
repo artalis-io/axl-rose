@@ -71,7 +71,10 @@ static void threads_for(void *context, size_t n, axl_task_fn fn, void *arg) {
  * default stack via an attribute-less create on platforms where the default
  * is >= 512 KiB (macOS secondary threads: 512 KiB; Linux: 8 MiB). */
 
-/* ---- kernel accuracy vs libm ------------------------------------------------- */
+/* ---- kernel accuracy ---------------------------------------------------------
+ * The reference is the double-precision libm result rounded to float, which is
+ * correctly rounded in practice on every platform. Single-precision libm varies
+ * by platform (MinGW's erff is 3 ulp from it) and is only printed. */
 
 static double ulps(float a, float b) {
     if (a == b)
@@ -84,17 +87,25 @@ static double ulps(float a, float b) {
 }
 
 static void test_kernels(void) {
-    double e_exp = 0, e_erf = 0, e_tanh = 0;
+    double e_exp = 0, e_erf = 0, e_tanh = 0, l_exp = 0, l_erf = 0, l_tanh = 0, d;
     for (float x = -30.0f; x <= 30.0f; x += 0.00731f) {
-        double u;
-        if ((u = ulps(axl_expf(x), expf(x))) > e_exp)
-            e_exp = u;
-        if ((u = ulps(axl_erff(x), erff(x))) > e_erf)
-            e_erf = u;
-        if ((u = ulps(axl_tanhf(x), tanhf(x))) > e_tanh)
-            e_tanh = u;
+        if ((d = ulps(axl_expf(x), (float)exp((double)x))) > e_exp)
+            e_exp = d;
+        if ((d = ulps(axl_erff(x), (float)erf((double)x))) > e_erf)
+            e_erf = d;
+        if ((d = ulps(axl_tanhf(x), (float)tanh((double)x))) > e_tanh)
+            e_tanh = d;
+        if ((d = ulps(axl_expf(x), expf(x))) > l_exp)
+            l_exp = d;
+        if ((d = ulps(axl_erff(x), erff(x))) > l_erf)
+            l_erf = d;
+        if ((d = ulps(axl_tanhf(x), tanhf(x))) > l_tanh)
+            l_tanh = d;
     }
-    printf("kernels: max ulp vs libm: expf %.1f, erff %.1f, tanhf %.1f\n", e_exp, e_erf, e_tanh);
+    printf("kernels: max ulp vs rounded double libm: expf %.1f, erff %.1f, tanhf %.1f\n", e_exp,
+           e_erf, e_tanh);
+    printf("kernels: max ulp vs float libm (information): expf %.1f, erff %.1f, tanhf %.1f\n",
+           l_exp, l_erf, l_tanh);
 
     /* Vector expf/erff/gelu must equal the scalar functions bit for bit: sweep
      * 2^32 / 509 float bit patterns (every exponent, signs, subnormals, inf, nan). */

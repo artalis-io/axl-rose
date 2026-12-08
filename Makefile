@@ -104,7 +104,7 @@ $(BUILD)/test_tokenizer_stream: test/test_tokenizer_stream.c $(BUILD)/tokenizer_
 ifeq ($(FUZZ),libfuzzer)
 FUZZ_FLAGS = -DAXL_LIBFUZZER -fsanitize=fuzzer,address,undefined
 endif
-$(BUILD)/fuzz_%: fuzz/fuzz_%.c $(BUILD)/libaxl.a
+$(BUILD)/fuzz_%: fuzz/fuzz_%.c $(wildcard fuzz/*.h test/*.h) $(BUILD)/libaxl.a
 	$(PROGRAM) $(FUZZ_FLAGS) $< $(LINK) -o $@
 
 $(BUILD):
@@ -115,6 +115,7 @@ $(BUILD):
 # (tools/golden_rerank.py). Model-backed tests skip without them.
 check: $(addprefix $(BUILD)/,$(AXL_TESTS) $(AXL_FUZZ))
 	$(BUILD)/test_foundation $(AXL_ARTEFACTS)
+	$(BUILD)/test_pool
 	$(BUILD)/test_grapheme test/data/GraphemeBreakTest.txt
 	$(BUILD)/test_tokenizer $(AXL_ARTEFACTS)
 	$(BUILD)/test_tokenizer_stream $(AXL_ARTEFACTS)

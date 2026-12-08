@@ -13,7 +13,8 @@ AR ?= ar
 
 # Target platform, from the compiler (cross-builds included): linux, darwin, windows.
 AXL_TARGET := $(shell $(CC) -dumpmachine 2>/dev/null)
-ifneq (,$(findstring mingw,$(AXL_TARGET)))
+# GCC reports x86_64-w64-mingw32, clang x86_64-w64-windows-gnu.
+ifneq (,$(findstring mingw,$(AXL_TARGET))$(findstring windows,$(AXL_TARGET)))
 AXL_OS = windows
 else ifneq (,$(findstring darwin,$(AXL_TARGET)))
 AXL_OS = darwin

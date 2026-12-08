@@ -1,7 +1,9 @@
 ------------------------------- MODULE Pool -------------------------------
-\* The internal thread pool of src/engine/session.c: pool_for, pool_work,
-\* pool_main and pool_destroy. One mutex, two condition variables with
-\* broadcast and (optionally) spurious wakeups, a generation counter, chunk
+\* The internal thread pool of src/engine/pool.c: axl_pool_for, pool_work,
+\* pool_main and axl_pool_destroy, the same protocol on POSIX threads and on
+\* Win32 (SRW lock and condition variables, which may also wake spuriously).
+\* One mutex, two condition variables with broadcast and (optionally)
+\* spurious wakeups, a generation counter, chunk
 \* claiming and shutdown. The caller runs Jobs jobs in sequence, works on
 \* each itself, then destroys the pool. Task execution has a start and an
 \* end so that work in flight is visible. Not a C11 memory-model proof: the

@@ -87,8 +87,12 @@ static void set_perturbed_fpenv(void) {
 }
 
 /* Calling thread only: perturbs its environment and that of the executor
- * threads it starts from now on. */
+ * threads it starts from now on. reset_fpenv restores the saved one
+ * (fesetenv(FE_DFL_ENV) is a no-op with MinGW-w64 on UCRT). */
+static fenv_t test_saved_fpenv;
+
 static void perturb_fpenv(void) {
+    fegetenv(&test_saved_fpenv);
     set_perturbed_fpenv();
     test_perturb_workers = 1;
 }
@@ -98,7 +102,7 @@ static int fpenv_perturbed(void) {
 }
 
 static void reset_fpenv(void) {
-    fesetenv(FE_DFL_ENV);
+    fesetenv(&test_saved_fpenv);
     test_perturb_workers = 0;
 }
 

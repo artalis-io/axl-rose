@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
     axl_alloc A;
     axl_alloc_init(&A, NULL);
     axl_mapping in;
-    FILE *out = fopen(argv[3], "w");
+    FILE *out = fopen(argv[3], "wb"); /* binary: LF line ends on every platform */
     if (axl_map_file(argv[2], &in) || !out) {
         fprintf(stderr, "cannot open input or output\n");
         return 1;

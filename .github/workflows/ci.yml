@@ -64,10 +64,32 @@ jobs:
       - run: pipx install clang-format==18.1.8
       - run: make lint CLANG_FORMAT=clang-format
 
+  windows-native:
+    # Native MinGW-w64 (MSYS2 UCRT64) build and the model-free tests on a
+    # Windows runner, including the internal pool on Win32 threads (test_pool).
+    # Set-up borrowed from Inkleberry Finn's windows-native job; MSVC and
+    # clang-cl builds are still open (docs/roadmap.md, E5).
+    name: Windows native (${{ matrix.cc }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
+        with:
+          msystem: UCRT64
+          release: false
+          install: make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-clang
+      - run: make -j4 CC=${{ matrix.cc }} check
+
   windows-cross:
     # MinGW-w64 build of the library and examples; compile and link only.
-    # The internal pool needs POSIX threads, so on Windows AXL_EXEC_POOL fails at
-    # session creation until the Windows pool lands (docs/roadmap.md, E5).
+    # Cross-compiled from Linux; windows-native runs the tests.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

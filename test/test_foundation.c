@@ -7,9 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "internal.h"
+#include "test_platform.h"
 
 static int failures;
 #define CHECK(c)                                                                                   \
@@ -111,23 +111,30 @@ static void test_json(void) {
     }
 }
 
-/* Writes a synthetic safetensors file and returns the parse status. */
+/* Writes a synthetic safetensors file and returns the parse status. A file
+ * that cannot be written counts in st_io_errors, which must stay 0: otherwise
+ * every "must be rejected" case would pass without parsing anything. */
+static int st_io_errors;
+
 static axl_status st_case(const char *header, size_t data_bytes) {
-    char path[] = "/tmp/axl-st-XXXXXX";
-    int fd = mkstemp(path);
+    char path[AXL_TEST_PATH_MAX];
+    int fd = axl_test_temp(path, sizeof path);
+    if (fd < 0)
+        return st_io_errors++, AXL_ERROR_IO;
     size_t hl = strlen(header), pad = (8 - (8 + hl) % 8) % 8;
     uint8_t len[8];
     for (int i = 0; i < 8; i++)
         len[i] = (uint8_t)((hl + pad) >> (8 * i));
-    if (write(fd, len, 8) != 8 || write(fd, header, hl) != (ssize_t)hl)
-        return AXL_ERROR_IO;
-    for (size_t i = 0; i < pad; i++)
-        if (write(fd, " ", 1) != 1)
-            return AXL_ERROR_IO;
-    for (size_t i = 0; i < data_bytes; i++)
-        if (write(fd, "\0", 1) != 1)
-            return AXL_ERROR_IO;
-    close(fd);
+    int ok = axl_test_write(fd, len, 8) == 8 && axl_test_write(fd, header, hl) == (int)hl;
+    for (size_t i = 0; ok && i < pad; i++)
+        ok = axl_test_write(fd, " ", 1) == 1;
+    for (size_t i = 0; ok && i < data_bytes; i++)
+        ok = axl_test_write(fd, "\0", 1) == 1;
+    axl_test_close(fd);
+    if (!ok) {
+        axl_test_remove(path);
+        return st_io_errors++, AXL_ERROR_IO;
+    }
     axl_mapping m;
     axl_status s = axl_map_file(path, &m);
     if (!s) {
@@ -138,7 +145,7 @@ static axl_status st_case(const char *header, size_t data_bytes) {
         axl_arena_free(&ar);
         axl_unmap(&m);
     }
-    unlink(path);
+    axl_test_remove(path);
     return s;
 }
 
@@ -180,6 +187,7 @@ static void test_safetensors_synthetic(void) {
         CHECK(st_case(h, 0) == AXL_ERROR_MODEL);
         free(h);
     }
+    CHECK(st_io_errors == 0); /* every case was written and parsed */
 }
 
 static void test_artefact(const char *dir, const char *model, size_t tensors) {

@@ -120,7 +120,8 @@ make check      # unit, grapheme, tokenizer and fuzz tests; model-backed tests n
 make install    # PREFIX=/usr/local: axl.h, libraries, axl.pc, tools (docs/release.md)
 ```
 
-A C11 compiler, `libm` and POSIX threads are enough. The build uses
+A C11 compiler, `libm` and threads (POSIX, or Win32 with MinGW-w64) are
+enough. The build uses
 `-ffp-contract=off` because the scalar kernels define canonical bits. Model-backed
 tests take two directories:
 

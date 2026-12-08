@@ -76,6 +76,9 @@ typedef struct {
 
 void axl_fpenv_enter(axl_fpenv *e);
 void axl_fpenv_leave(const axl_fpenv *e);
+/* Puts the calling thread in that environment. fesetenv(FE_DFL_ENV) alone is
+ * not enough: with MinGW-w64 on UCRT it changes nothing. */
+void axl_fpenv_default(void);
 
 /* ---- parser bounds checks (bounds.c) ---------------------------------------
  * Pure functions, exported and proved by formal/safetensors and formal/json. */
@@ -97,6 +100,16 @@ size_t axl_json_string_end(const unsigned char *s, size_t n);
 size_t axl_utf8_valid(const unsigned char *p, size_t avail);
 /* Writes the UTF-8 encoding of cp (<= 0x10FFFF) to o and returns its length. */
 size_t axl_utf8_put(unsigned char *o, uint32_t cp);
+
+/* ---- internal thread pool (src/engine/pool.c) -------------------------------
+ * POSIX threads or Win32. `workers` threads besides the caller, which also
+ * works. axl_pool_for(pool, n, fn, arg) runs fn over [0, n) in chunks and
+ * returns when every index has run exactly once (formal/pool). One job at a
+ * time. Workers start in the default floating-point environment. */
+typedef struct axl_pool axl_pool;
+axl_status axl_pool_create(const axl_alloc *a, size_t workers, axl_pool **out);
+void axl_pool_for(void *pool, size_t n, axl_task_fn fn, void *arg);
+void axl_pool_destroy(axl_pool *pool, const axl_alloc *a); /* NULL is a no-op */
 
 /* ---- budgets and scheduling (plan.c) -------------------------------------
  * Pure arithmetic; formal/budget and formal/pool prove its properties. */

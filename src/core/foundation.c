@@ -384,9 +384,29 @@ void axl_log(const axl_logger *logger, axl_log_level level, const char *fmt, ...
 
 /* ---- floating-point environment ----------------------------------------- */
 
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+#include <xmmintrin.h>
+#define AXL_FP_X86 1
+#elif defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+#define AXL_FP_ARM64 1
+#endif
+
+void axl_fpenv_default(void) {
+    fesetenv(FE_DFL_ENV);     /* resets everything where the C library implements it */
+    fesetround(FE_TONEAREST); /* x87 and SSE where FE_DFL_ENV is a no-op (MinGW UCRT) */
+#if defined(AXL_FP_X86)
+    _mm_setcsr(0x1F80); /* SSE: round to nearest, exceptions masked, no FTZ or DAZ */
+#elif defined(AXL_FP_ARM64)
+    uint64_t fpcr;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+    fpcr &= ~((UINT64_C(3) << 22) | (UINT64_C(1) << 24) | (UINT64_C(1) << 25)); /* RMode, FZ, DN */
+    __asm__ volatile("msr fpcr, %0" : : "r"(fpcr));
+#endif
+}
+
 void axl_fpenv_enter(axl_fpenv *e) {
     fegetenv(&e->saved);
-    fesetenv(FE_DFL_ENV);
+    axl_fpenv_default();
 }
 
 void axl_fpenv_leave(const axl_fpenv *e) {
