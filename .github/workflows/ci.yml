@@ -123,11 +123,43 @@ jobs:
           AXL_JAVA: java  # the runner image's default JDK on PATH
 
   cuda-build:
-    # Compilation and linking only; not a GPU qualification.
+    # Compilation and linking only; not a GPU qualification. sm_121: GB10;
+    # sm_120: RTX PRO 6000 Blackwell; sm_86: RTX 3090 Ti (docs/evidence.md).
+    name: CUDA build (Linux, sm_${{ matrix.arch }})
     runs-on: ubuntu-24.04
     container: nvidia/cuda:13.0.0-devel-ubuntu24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [121, 120, 86]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - run: apt-get update && apt-get install -y make
-      - run: make -j4 CUDA=1 CUDA_ARCH=121 all build/test_cuda build/test_cuda_fault
-      - run: make clean && make -j4 CUDA=1 CUDA_ARCH=86 all build/test_cuda build/test_cuda_fault
+      - run: make -j4 CUDA=1 CUDA_ARCH=${{ matrix.arch }} all build/test_cuda build/test_cuda_fault
+
+  windows-cuda-build:
+    # The MSVC + nvcc build of the library, DLL, tools and CUDA tests; compile
+    # and link only (the runner has no GPU). Edge runs them on an RTX 3090 Ti.
+    name: CUDA build (Windows, cl, sm_86)
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: Jimver/cuda-toolkit@b8bf9c6c28f8a92fbb04dcfcaee872e60c57462d # v0.2.36
+        with:
+          cuda: '13.3.0'
+          method: network
+          # CUDA 13 splits nvcc's headers (crt) and NVVM into their own packages.
+          sub-packages: '["nvcc", "crt", "nvvm", "cudart", "cublas", "cublas_dev"]'
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2.33.0
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          release: false
+          install: make
+      - name: Build with cl and nvcc
+        run: |
+          source tools/msvc-env.sh
+          make -j4 CC=cl CUDA=1 CUDA_ARCH=86 PYTHON=python all build/test_cuda build/test_cuda_fault
