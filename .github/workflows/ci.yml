@@ -142,8 +142,8 @@ jobs:
           build-mingw/libaxl.a build-mingw/example_embed build-mingw/example_rerank
 
   formal:
-    # TLC model checking and Lean proofs (formal/README.md), with the tool
-    # versions and checksums pinned in formal/tools.json.
+    # TLC model checking, Lean proofs and CBMC (formal/README.md), with the
+    # tool versions and checksums pinned in formal/tools.json.
     runs-on: ubuntu-24.04
     # Every C mutant reruns its area's driver and Lean check (formal/json: ~10 min).
     timeout-minutes: 45

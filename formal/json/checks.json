@@ -144,5 +144,125 @@
       "to": "    case AXL_JSON_NUM_ESIGN:\n        return AXL_JSON_NUM_OK;"
     }
   ],
-  "tlc": []
+  "tlc": [],
+  "cbmc": {
+    "harness": "harness.c",
+    "defines": {
+      "AXL_CBMC_LEN": "3"
+    },
+    "sources": {
+      "src/core/foundation.c": [
+        "-Daxl_fail=axl_fail_library"
+      ]
+    },
+    "flags": [
+      "--bounds-check",
+      "--pointer-check",
+      "--pointer-overflow-check",
+      "--unsigned-overflow-check",
+      "--signed-overflow-check",
+      "--pointer-primitive-check",
+      "--memory-leak-check",
+      "--unwinding-assertions",
+      "--no-standard-checks",
+      "--drop-unused-functions",
+      "--arrays-uf-always"
+    ],
+    "unwind": 5,
+    "unwindset": "strlen.0:11",
+    "checks": [
+      {
+        "function": "check_skip_ws"
+      },
+      {
+        "function": "check_take"
+      },
+      {
+        "function": "check_literal"
+      },
+      {
+        "function": "check_vec"
+      },
+      {
+        "function": "check_string"
+      },
+      {
+        "function": "check_number"
+      },
+      {
+        "function": "check_value",
+        "replace": [
+          "parse_object:contract_container",
+          "parse_array:contract_container",
+          "parse_string_raw:contract_string",
+          "parse_number:contract_number"
+        ]
+      },
+      {
+        "function": "check_parse",
+        "replace": [
+          "parse_value:contract_value"
+        ]
+      }
+    ],
+    "cursor": {
+      "file": "src/core/json.c",
+      "pattern": "\\bps(->|\\.)p\\b",
+      "functions": [
+        "fail",
+        "skip_ws",
+        "at_end",
+        "take",
+        "parse_string_raw",
+        "parse_number",
+        "literal",
+        "parse_value",
+        "axl_json_parse"
+      ]
+    },
+    "mutants": [
+      {
+        "name": "take-unchecked",
+        "file": "src/core/json.c",
+        "from": "if (ps->p < ps->end && *ps->p == c) {",
+        "to": "if (*ps->p == c) {",
+        "check": "check_take"
+      },
+      {
+        "name": "ws-past-end",
+        "file": "src/core/json.c",
+        "from": "while (ps->p < ps->end && (*ps->p == ' '",
+        "to": "while (ps->p <= ps->end && (*ps->p == ' '",
+        "check": "check_skip_ws"
+      },
+      {
+        "name": "literal-unchecked",
+        "file": "src/core/json.c",
+        "from": "if ((size_t)(ps->end - ps->p) < n || memcmp(ps->p, lit, n))",
+        "to": "if (memcmp(ps->p, lit, n))",
+        "check": "check_literal"
+      },
+      {
+        "name": "string-unterminated",
+        "file": "src/core/json.c",
+        "from": "    if (q == ps->end)\n        return fail(ps, \"unterminated string\"), 0;\n",
+        "to": "",
+        "check": "check_string"
+      },
+      {
+        "name": "vec-full",
+        "file": "src/core/json.c",
+        "from": "if (v->count == v->cap) {",
+        "to": "if (v->count > v->cap) {",
+        "check": "check_vec"
+      },
+      {
+        "name": "array-moves-cursor",
+        "file": "src/core/json.c",
+        "from": "    take(ps, '[');\n",
+        "to": "    ps->p++;\n",
+        "check": "cursor"
+      }
+    ]
+  }
 }

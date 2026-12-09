@@ -2,7 +2,7 @@
   "scope": "Json.lean: axl_json_string_end, axl_utf8_valid, axl_utf8_put, axl_json_string_step and the number grammar axl_json_number_next, axl_json_number_status and axl_json_number_scan (src/core/bounds.c), and axl_mul_overflow (src/core/foundation.c), as exported by formal/json/driver.c; parse_string_raw (src/core/json.c) as a loop of axl_json_string_step over the body axl_json_string_end delimits; parse_number's copy of the scanned number into its 420-byte buffer.",
   "files": {
     "src/core/bounds.c": "1693e2ce36e957f23cb679c50273dfce358d8d0459532a551e8fcd0496b6aebc",
-    "src/core/json.c": "04c4712924eb4b88bda19373c1d97c661e7eb2766d6030c00a98fae790779997",
+    "src/core/json.c": "8c4bdad2141ff01ad00858bd6e3d471698c8ab504ad31eae31542b6048efbad9",
     "src/core/foundation.c": "7c8d039bdc1f3dcc633fb9e5c711822fe6f551b093e82c786ff78ed9a44d3013"
   }
 }

@@ -25,8 +25,14 @@ versions and checksums must match formal/tools.json. For each area:
 4. TLC checks every configuration in checks.json: "ok" ones completely,
    including liveness; buggy and witness ones must be violated on the named
    invariant ("temporal" for liveness), through the listed events in order.
+5. CBMC ("cbmc" in checks.json) checks each entry of the area's harness
+   against the library sources: every property must hold and every loop be
+   fully unwound. Each CBMC mutant edits a copy of the sources and must make
+   its named check fail. A cursor rule lists the only functions of a file
+   that may name the parser cursor; a mutant of it must be refused.
 A JSON report with tool, input and source hashes is written to the output
-directory.
+directory. CBMC comes from AXL_CBMC (default: cbmc on PATH), with goto-cc and
+goto-instrument beside it; its version must match formal/tools.json.
 """
 import argparse
 import hashlib
@@ -100,6 +106,18 @@ def fetch(directory):
             fail('cannot extract Lean (tar needs zstd support)', result.stdout + result.stderr)
     print('AXL_TLA_JAR=%s' % (d / 'tla2tools.jar'))
     print('AXL_LEAN=%s' % (d / host['dir'] / 'bin' / 'lean'))
+    cbmc = p['cbmc'].get(lean_host())
+    if cbmc:  # elsewhere: install CBMC p['cbmc']['version'] and set AXL_CBMC
+        path = d / 'cbmc.deb'
+        if not path.exists() or sha256(path) != cbmc['sha256']:
+            with urllib.request.urlopen(cbmc['url'], timeout=300) as r, open(path, 'wb') as f:
+                shutil.copyfileobj(r, f)
+        if sha256(path) != cbmc['sha256']:
+            fail('checksum mismatch for cbmc.deb')
+        result = run(['dpkg-deb', '-x', path, d / 'cbmc'])
+        if result.returncode:
+            fail('cannot extract CBMC', result.stdout + result.stderr)
+        print('AXL_CBMC=%s' % (d / 'cbmc' / 'usr' / 'bin' / 'cbmc'))
 
 
 def areas():
@@ -287,6 +305,115 @@ def check_c_mutants(area, cfg, lean, output, record):
     return results
 
 
+def cursor_offenders(text, rule):
+    """Functions outside rule['functions'] that name the cursor."""
+    current, bad = None, set()
+    for line in text.splitlines():
+        m = re.match(r'^[A-Za-z_][\w \*]*?\b(\w+)\([^;]*$', line)
+        if m and not line.startswith(' '):
+            current = m.group(1)
+        if re.search(rule['pattern'], line) and current not in rule['functions']:
+            bad.add(current)
+    return sorted(bad, key=str)
+
+
+def cbmc_tools():
+    cbmc = Path(os.environ.get('AXL_CBMC') or shutil.which('cbmc') or
+                fail('set AXL_CBMC (tools/formal.py --fetch DIR, or install CBMC)'))
+    return cbmc, cbmc.parent / 'goto-cc', cbmc.parent / 'goto-instrument'
+
+
+def cbmc_build(area, cfg, src_root, output, record, tag):
+    """The area's harness and sources, from the tree at src_root, as one goto
+    program."""
+    _, goto_cc, _ = cbmc_tools()
+    c = cfg['cbmc']
+    includes = ['-D_FORTIFY_SOURCE=0', '-I', src_root / 'include', '-I', src_root / 'src/core',
+                '-I', src_root / 'src/model']
+    objects = []
+    units = [(FORMAL / area / c['harness'], ['-D%s=%s' % kv for kv in c.get('defines', {}).items()])]
+    units += [(src_root / f, flags) for f, flags in c['sources'].items()]
+    for i, (source, flags) in enumerate(units):
+        obj = output / ('%s-%d.o' % (tag, i))
+        result = record('cbmc-%s-cc-%d' % (tag, i), [goto_cc] + includes + flags + ['-c', source, '-o', obj])
+        if result.returncode:
+            fail('%s: goto-cc failed on %s' % (area, source), result.stdout + result.stderr)
+        objects.append(obj)
+    program = output / (tag + '.gb')
+    result = record('cbmc-%s-link' % tag, [goto_cc] + objects + ['-o', program])
+    if result.returncode:
+        fail('%s: goto-cc link failed' % area, result.stdout + result.stderr)
+    return program
+
+
+def cbmc_run(area, cfg, program, check, output, record, tag):
+    cbmc, _, goto_instrument = cbmc_tools()
+    c = cfg['cbmc']
+    target = program
+    if check.get('replace'):
+        target = output / ('%s-%s.gb' % (tag, check['function']))
+        swaps = [x for r in check['replace'] for x in ('--replace-calls', r)]
+        result = record('cbmc-%s-%s-instrument' % (tag, check['function']),
+                        [goto_instrument] + swaps + [program, target])
+        if result.returncode:
+            fail('%s: goto-instrument failed for %s' % (area, check['function']),
+                 result.stdout + result.stderr)
+    result = record('cbmc-%s-%s' % (tag, check['function']),
+                    [cbmc, target, '--function', check['function']] + c['flags'] +
+                    ['--unwind', str(c['unwind']), '--unwindset', c['unwindset']], timeout=3600)
+    log = result.stdout + result.stderr
+    counts = re.search(r'\*\* (\d+) of (\d+) failed', log)
+    return result.returncode, log, (int(counts.group(2)) if counts else None)
+
+
+def check_cbmc(area, cfg, output, record):
+    cbmc, _, _ = cbmc_tools()
+    want = pins()['cbmc']['version']
+    version = run([cbmc, '--version'])
+    if version.returncode or not version.stdout.startswith(want + ' '):
+        fail('CBMC is not version ' + want, version.stdout + version.stderr)
+    c = cfg['cbmc']
+    rule = c['cursor']
+    text = (ROOT / rule['file']).read_text(encoding='utf-8')
+    bad = cursor_offenders(text, rule)
+    if bad:
+        fail('%s: %s names the cursor outside the checked functions: %s' % (area, rule['file'], bad))
+    program = cbmc_build(area, cfg, ROOT, output, record, 'tree')
+    results = {'version': version.stdout.strip(), 'length': c['defines'].get('AXL_CBMC_LEN'),
+               'checks': [], 'mutants': []}
+    for check in c['checks']:
+        start = time.monotonic()
+        code, log, total = cbmc_run(area, cfg, program, check, output, record, 'tree')
+        if code or 'VERIFICATION SUCCESSFUL' not in log:
+            fail('%s: CBMC check %s failed' % (area, check['function']), log)
+        results['checks'].append({'function': check['function'], 'properties': total,
+                                  'seconds': round(time.monotonic() - start, 1)})
+        print('  CBMC %s: %s properties hold' % (check['function'], total))
+    for m in c.get('mutants', []):
+        d = output / ('cbmc-mutant-' + m['name'])
+        shutil.copytree(ROOT / 'src', d / 'src')
+        shutil.copytree(ROOT / 'include', d / 'include')
+        target = d / m['file']
+        source = target.read_text(encoding='utf-8')
+        if source.count(m['from']) != 1:
+            fail('%s: CBMC mutant %s does not apply exactly once to %s' % (area, m['name'], m['file']))
+        source = source.replace(m['from'], m['to'])
+        target.write_text(source, encoding='utf-8', newline='\n')
+        if m['check'] == 'cursor':
+            if not cursor_offenders(source, rule):
+                fail('%s: the cursor rule accepted mutant %s' % (area, m['name']))
+            print('  CBMC mutant %s: refused by the cursor rule' % m['name'])
+        else:
+            mutant = cbmc_build(area, cfg, d, d, record, 'mutant-' + m['name'])
+            check = next(x for x in c['checks'] if x['function'] == m['check'])
+            code, log, _ = cbmc_run(area, cfg, mutant, check, d, record, 'mutant-' + m['name'])
+            if 'VERIFICATION FAILED' not in log:
+                fail('%s: CBMC did not reject mutant %s in %s' % (area, m['name'], m['check']), log)
+            print('  CBMC mutant %s: rejected by %s' % (m['name'], m['check']))
+        results['mutants'].append({'name': m['name'], 'file': m['file'], 'check': m['check']})
+    return results
+
+
 def check_tlc(area, spec, cases, java, jar, output, record):
     model = FORMAL / area
     results = []
@@ -387,6 +514,8 @@ def main():
             entry['c_mutants'] = check_c_mutants(area, cfg, lean_command(lean), out, record)
         if cfg.get('tlc'):
             entry['tlc'] = check_tlc(area, cfg['tla'], cfg['tlc'], java, jar, out, record)
+        if cfg.get('cbmc'):
+            entry['cbmc'] = check_cbmc(area, cfg, out, record)
         report['areas'][area] = entry
     report['passed'] = True
     (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')

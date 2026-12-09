@@ -36,6 +36,21 @@ static void skip_ws(parser *ps) {
         ps->p++;
 }
 
+/* The containers move and read the cursor only through at_end and take,
+ * which formal/json checks with the leaf parsers (harness.c). */
+static int at_end(const parser *ps) {
+    return ps->p >= ps->end;
+}
+
+/* Consumes c at the cursor if it is there. */
+static int take(parser *ps, unsigned char c) {
+    if (ps->p < ps->end && *ps->p == c) {
+        ps->p++;
+        return 1;
+    }
+    return 0;
+}
+
 static axl_json *node(parser *ps, axl_json_kind kind) {
     axl_json *v = axl_arena_alloc(ps->arena, sizeof *v, _Alignof(axl_json));
     if (!v)
@@ -160,33 +175,27 @@ static void *vec_finish(parser *ps, vec *v) {
 }
 
 static axl_json *parse_array(parser *ps) {
-    ps->p++;
+    take(ps, '[');
     axl_json *a = node(ps, AXL_JSON_ARRAY);
     if (!a)
         return NULL;
     vec v = {NULL, 0, 0, sizeof(axl_json *)};
     skip_ws(ps);
-    if (ps->p < ps->end && *ps->p == ']') {
-        ps->p++;
+    if (take(ps, ']'))
         return a;
-    }
     for (;;) {
         axl_json *item = parse_value(ps);
         if (!item || !vec_push(ps, &v, &item))
             goto err;
         skip_ws(ps);
-        if (ps->p >= ps->end) {
+        if (at_end(ps)) {
             fail(ps, "unterminated array");
             goto err;
         }
-        if (*ps->p == ',') {
-            ps->p++;
+        if (take(ps, ','))
             continue;
-        }
-        if (*ps->p == ']') {
-            ps->p++;
+        if (take(ps, ']'))
             break;
-        }
         fail(ps, "expected ',' or ']'");
         goto err;
     }
@@ -206,48 +215,40 @@ static int key_cmp(const void *a, const void *b) {
 }
 
 static axl_json *parse_object(parser *ps) {
-    ps->p++;
+    take(ps, '{');
     axl_json *o = node(ps, AXL_JSON_OBJECT);
     if (!o)
         return NULL;
     vec v = {NULL, 0, 0, sizeof(axl_json_member)};
     skip_ws(ps);
-    if (ps->p < ps->end && *ps->p == '}') {
-        ps->p++;
+    if (take(ps, '}'))
         return o;
-    }
     for (;;) {
         skip_ws(ps);
-        if (ps->p >= ps->end || *ps->p != '"') {
+        if (!take(ps, '"')) {
             fail(ps, "expected object key");
             goto err;
         }
-        ps->p++;
         axl_json_member m;
         if (!parse_string_raw(ps, &m.key, &m.key_length))
             goto err;
         skip_ws(ps);
-        if (ps->p >= ps->end || *ps->p != ':') {
+        if (!take(ps, ':')) {
             fail(ps, "expected ':'");
             goto err;
         }
-        ps->p++;
         m.value = parse_value(ps);
         if (!m.value || !vec_push(ps, &v, &m))
             goto err;
         skip_ws(ps);
-        if (ps->p >= ps->end) {
+        if (at_end(ps)) {
             fail(ps, "unterminated object");
             goto err;
         }
-        if (*ps->p == ',') {
-            ps->p++;
+        if (take(ps, ','))
             continue;
-        }
-        if (*ps->p == '}') {
-            ps->p++;
+        if (take(ps, '}'))
             break;
-        }
         fail(ps, "expected ',' or '}'");
         goto err;
     }
@@ -299,7 +300,7 @@ static axl_json *parse_value(parser *ps) {
         v = parse_array(ps);
         break;
     case '"': {
-        ps->p++;
+        take(ps, '"');
         v = node(ps, AXL_JSON_STRING);
         if (v && !parse_string_raw(ps, &v->u.string.data, &v->u.string.length))
             v = NULL;

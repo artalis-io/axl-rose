@@ -132,12 +132,21 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
     with the carried run, checkpoint replay and the restart from base are
     proved on models of the C loops.
 
+- Checkpoint replay checked at run time, and JSON control flow by CBMC
+  (2026-12-09, [receipt](validation/e4-part4-2026-12-09.md)):
+  - the checked build tests `checkpoint_replay`'s premises and the
+    conclusions of `checkpoint_replay` and `restart_same` on every replayed
+    segment (172,383 per run, 0 violations);
+  - CBMC 6.11.0 checks json.c function by function on every input of up to
+    3 bytes. The array and object parsers move the cursor only through the
+    checked `take` and `at_end`.
+
 **Next:**
-- Run-time checks of checkpoint replay's premises (`Local`, earlier relaxes
-  within the saved window) in the checked build; today they rest on review,
-  and the differential tests cover checkpoint mode end to end.
-- The rest of the parsers' control flow, that each pointer is formed only
-  after its check, beyond the exported checks.
+- Safetensors control flow: CBMC exceeded 6 GB on it. Export its per-entry
+  checks to `bounds.c` and prove them in Lean, as parts 1–3 did, or try
+  another verifier.
+- JSON control flow beyond 3-byte inputs, and `parse_array` and
+  `parse_object` under a verifier.
 - CRust: revisit when it supports allocator descriptors passed by `const`
   pointer, arenas and field-projected allocators; or wrap the loader in
   shapes it admits.

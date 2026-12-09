@@ -13,7 +13,7 @@ parser bounds with Lean. It follows Inkleberry Finn's layout: one directory per 
 | [`pool`](pool) | `Pool.tla` (TLC) | The internal thread pool of `src/engine/pool.c` (`axl_pool_for`, `pool_work`, `pool_main`, `axl_pool_destroy`), the same protocol on POSIX threads and Win32, with one mutex, two condition variables, broadcast, spurious wakeups, generations, chunk claiming and shutdown. Clean configurations: 1–3 workers, 2–3 jobs, chunks of 1 and 2, up to 3.1 million states. They satisfy: no index runs twice; when `pool_for` returns, every index has run exactly once; no task of a job is still running after its `pool_for` returned; every job returns and shutdown terminates (liveness, under per-thread strong fairness). Five buggy variants must be rejected: no done-broadcast, early return, a racy claim, `if` instead of `while` around the wait, and no stop-broadcast. Three witnesses show that a worker still inside `pool_work` can join the next job, that spurious wakeups occur, and that the caller can finish a job alone. |
 | | `Pool.lean` | The chunk arithmetic (`axl_pool_chunk`, `axl_pool_claim_end`) for 1–160 indices and 1–9 threads, exported from the C functions: chunks are never empty, claims cover `[0, n)` contiguously, there are `ceil(n / chunk)` of them, and at most 8 per thread. Proved for all naturals: chunks are at least 1, and claims are non-empty and partition the job. |
 | [`safetensors`](safetensors) | `Safetensors.lean` | The loader's bounds checks in `src/core/bounds.c`, as `axl_safetensors_parse` calls them. Tables cover `axl_st_header_ok`, `axl_u64_mul_ok`, `axl_st_range_ok` and `axl_st_tile`: exhaustive small domains plus edge values at the uint64 and 4 MiB limits. One edge row is 2^62 + 2 elements of 4 bytes, which is 8 bytes modulo 2^64. Proved for all values, with C's uint64 wraparound modelled: an accepted header lies inside the file; an accepted product does not wrap; an accepted tensor range lies inside the data section and holds exactly its shape's bytes; so every tensor lies inside the mapped file. Further, an accepted shape's element count is the true product, and ranges that pass the tiling loop partition the data section in order, without overlap. Four C mutants must fail the named table theorem: no header-in-file check, no overflow guard, no end-of-data check, and a tiling check that admits overlap. |
-| [`json`](json) | `Json.lean` | The JSON parser's bounds (`src/core/bounds.c`, `json.c`, and `axl_mul_overflow` in `foundation.c`). The closing-quote scan (`axl_json_string_end`) is exported for every string of length ≤ 6 over `"`, `\` and `a`; it is proved never to pass the end of its input and to stop only at a quote. UTF-8 validation is scanned exhaustively by the driver over every input of 1–4 bytes; Lean checks the summary equals Unicode's Table 3-7 and that the result never exceeds the bytes available. UTF-8 encoding is scanned over every code point, and its lengths and round trip are checked. `parse_string_raw` is a loop over `axl_json_string_step`. The step is exported over five input families (`stringStepRows`), and every successful step reads 1..avail bytes, writes no more than it reads (at most 4), and covers whole units of the closing-quote scan. From that, `decode_within` proves the loop never reads past the closing quote and the decoded string and its NUL fit the allocation. `parse_number` scans with `axl_json_number_scan`, a loop over `axl_json_number_next`. The transition function is exported for every state and byte and proved equal to RFC 8259's grammar (`numNextTable`); the loop is checked against the C scan on every input of up to 4 bytes over `-07.e+x` (`numScanTable`). `number_dots` proves an accepted number holds at most one '.', so `number_copy_fits` proves its copy fits the 420-byte buffer. `axl_mul_overflow`: exported at the `SIZE_MAX` edges and proved exact when it reports no overflow. Twelve C mutants must fail the named theorem. Four come from part 1: the original scan that stepped past the end, accepting surrogates, ignoring the bytes available, and no overflow guard. Four target the step: reading `\uXXXX` or a surrogate pair past avail, a half-consumed escape, and writing more than was read. Four target the number grammar: digits after a leading zero, a second '.', a scan past avail, and an exponent without digits. |
+| [`json`](json) | `Json.lean` | The JSON parser's bounds (`src/core/bounds.c`, `json.c`, and `axl_mul_overflow` in `foundation.c`). The closing-quote scan (`axl_json_string_end`) is exported for every string of length ≤ 6 over `"`, `\` and `a`; it is proved never to pass the end of its input and to stop only at a quote. UTF-8 validation is scanned exhaustively by the driver over every input of 1–4 bytes; Lean checks the summary equals Unicode's Table 3-7 and that the result never exceeds the bytes available. UTF-8 encoding is scanned over every code point, and its lengths and round trip are checked. `parse_string_raw` is a loop over `axl_json_string_step`. The step is exported over five input families (`stringStepRows`), and every successful step reads 1..avail bytes, writes no more than it reads (at most 4), and covers whole units of the closing-quote scan. From that, `decode_within` proves the loop never reads past the closing quote and the decoded string and its NUL fit the allocation. `parse_number` scans with `axl_json_number_scan`, a loop over `axl_json_number_next`. The transition function is exported for every state and byte and proved equal to RFC 8259's grammar (`numNextTable`); the loop is checked against the C scan on every input of up to 4 bytes over `-07.e+x` (`numScanTable`). `number_dots` proves an accepted number holds at most one '.', so `number_copy_fits` proves its copy fits the 420-byte buffer. `axl_mul_overflow`: exported at the `SIZE_MAX` edges and proved exact when it reports no overflow. Twelve C mutants must fail the named theorem. Four come from part 1: the original scan that stepped past the end, accepting surrogates, ignoring the bytes available, and no overflow guard. Four target the step: reading `\uXXXX` or a surrogate pair past avail, a half-consumed escape, and writing more than was read. Four target the number grammar: digits after a leading zero, a second '.', a scan past avail, and an exponent without digits. CBMC (`harness.c`) checks json.c's control flow one function at a time on every input of up to 3 bytes, from any cursor, with every allocation free to fail: whitespace, `take`/`at_end`, literals, the string and number parsers, value dispatch, the top-level parse and the vectors. Every pointer formed stays within its object or one past it, every access is in bounds, nothing wraps or leaks, and the cursor only moves forward within the input. The bounds.c helpers are stubs that do anything the Lean theorems above allow; recursive calls are replaced by stubs that do anything the cursor contract allows. `parse_array` and `parse_object` touch the cursor only through `take` and `at_end`, which a source rule enforces. Five C mutants must fail their CBMC check, and one must be refused by the source rule. |
 | [`settle`](settle) | `Settle.lean` | The settling rule of the streaming tokenizer on an abstract Viterbi lattice. Premises: no edge is longer than span, and positions up to the front are final. If c lies on the backtrace of every reached position in (front − span, front], then the final best path ends with c's backtrace, so emitting it early is exact. A counterexample shows a window one position narrower is unsound. The marking walk that settle uses to find c (`a0`) is modelled as `walk` and proved to return a node on every backtrace in the window (`walk_sound`). `settle_walk_sound` composes the two. Unknown runs (`AxlFuse`): trace's last-first loop with a carried run gives Unigram's fused tokens (`trace_fuse`); emitting up to a node after a piece emits the first tokens of the whole path (`fuse_cut`); a dropped run longer than max_piece, kept as origins only, merges into what follows as the whole path would (`run_emit_built`); checkpoint segments traced with the carry passed back give the whole path's tokens (`trace_segments`). Checkpoint mode (`AxlReplay`, `AxlRestart`): a segment replayed from its saved window holds the whole-word lattice on everything trace reads (`checkpoint_replay`), and the first segment, replayed from base alone, keeps every backtrace through base (`restart_same`). Twelve Lean mutants must fail their theorem: a narrower window, edges longer than span, and the front not final (`settle_sound`); a walk that stops at two marks, and one that drops the parent mark (`walk_sound`); a flush that drops the carried run, the wrong end for a merged run, a cut after an unknown, a short checkpoint window, a replay short of limit, a lower saved score and non-monotone addition. The C code is tied to the theorems by a checked build (below) and by review against `source-map.json`, not by extraction. |
 | [`budget`](budget) | `Budget.lean` | Longest-first pair truncation (`axl_pair_truncation`, as Hugging Face tokenizers): exported table over lengths 0–9 and budgets 0–11. Proved for all naturals: it never lengthens a text, changes nothing within the budget, fills the budget exactly when over it, keeps the shorter text whole while it fits in half, and leaves the two cut lengths within one token of each other. Rerank defaults (`axl_rerank_defaults`): exported table, and a proof that on any session of at least 6 tokens they pass validation. Passage policy: the room is at least one token, the pair fits, and the `truncated` flag is exact. Packed batches (`axl_pack_batch`): exported table over every count sequence of length ≤ 3, and a proof that packing always progresses. |
 
@@ -40,14 +40,22 @@ parser bounds with Lean. It follows Inkleberry Finn's layout: one directory per 
 - **Checked build.** `test_tokenizer_stream` builds the tokenizer with
   `AXL_TOKENIZER_CHECK`. On every settle, the build counts violations of
   `Settle.lean`'s premises and of its conclusion for the position settle
-  emits up to. About 968,000 settles per run; the test requires zero
-  violations. Two C mutants were run once (see the E4 receipt):
+  emits up to. On every replayed checkpoint segment it checks
+  `checkpoint_replay`'s premises (lo ≤ f, every earlier relaxation within
+  the saved window, regenerated bytes equal to the forward pass's) and the
+  conclusions of `checkpoint_replay` and `restart_same` against the forward
+  pass's recorded lattice. About 968,000 settles and 172,000 segments per
+  run; the test requires zero violations. Two C mutants were run once (see the E4 receipt):
   - a window one position narrower: 15,387 violations, though every
     differential comparison still passed;
   - span = 4: 14.3 million violations, and 3,181 differential failures.
 - **General theorems.** These are about the Lean specifications, for all
   naturals, using only `propext`, `Quot.sound` and `Classical.choice`. The
   tables tie the specifications to the C code on their domains.
+- **CBMC.** Bounded model checking of the C code itself, per function, on
+  inputs of a fixed size (`formal/json`: 3 bytes). It complements the Lean
+  proofs, which hold for every length but cover the exported pieces only.
+  CBMC 6.11.0 is pinned in `formal/tools.json`.
 - **TLA+.** `Pool.tla` is a hand model of the pool. `source-map.json` pins the
   reviewed hash of every C file a model stands for. Any change to those files
   fails `make formal-check` until someone reviews the model against the new
@@ -65,8 +73,9 @@ parser bounds with Lean. It follows Inkleberry Finn's layout: one directory per 
 - **The streaming tokenizer's C loops.** The marking walk, trace's loop,
   settle's run handling and the forward pass are hand models (`walk`,
   `traceStep`, `emitRun`, `runAdd`, `Viterbi`, `Frame`/`Local`), pinned by
-  `source-map.json`. The checked build tests the settling premises on every
-  settle, not those of checkpoint replay. The differential tests
+  `source-map.json`. The checked build tests the premises and conclusions of
+  settling and checkpoint replay at run time, except `Local`, which rests on
+  review of `relax`. The differential tests
   (`test_tokenizer_stream`, the E2 receipt) cover the C code end to end;
   token IDs against Hugging Face are the M0 gate.
   User-supplied special-token strings stay literal text (architecture
@@ -74,10 +83,12 @@ parser bounds with Lean. It follows Inkleberry Finn's layout: one directory per 
   change this.
 - **Parser control flow.** The lemmas cover the bounds checks and the
   arithmetic of the buffers. The JSON string decoder's loop is proved over
-  the exported step (`decode_within`). Elsewhere, the order in which the
-  parsers apply their checks before forming pointers is reviewed against
-  `source-map.json`, not proved: in `parse_number`'s copy and call to
-  `strtod`, and in the safetensors parser's use of its checks.
+  the exported step (`decode_within`). JSON's control flow is checked by
+  CBMC on inputs of up to 3 bytes, not for every length; that the per-function
+  results compose rests on the cursor contract, stated in `harness.c`.
+  `strtod`, `localeconv` and `qsort` are modelled. The safetensors parser's
+  use of its checks is reviewed against `source-map.json`, not checked:
+  CBMC exceeded 6 GB on it even for 16-byte files with a stubbed JSON tree.
   The tokenizer's own UTF-8 check of user text (`tokenizer.c`) is not the
   proved `axl_utf8_valid`.
 - **Ownership.** [CRust](crust/README.md) verified only `std_release`, the
@@ -94,7 +105,11 @@ make formal-check                      # report: build/formal-report/report.json
 ```
 
 The JSON driver scans every 1–4-byte input and takes about 20 s; each of its
-C mutants repeats the scan.
+C mutants repeats the scan. The JSON CBMC checks take about 75 s on macOS
+arm64.
+
+On Linux x86-64, `--fetch` also downloads CBMC; elsewhere install CBMC
+6.11.0 (for example `brew install cbmc`) and set `AXL_CBMC`.
 
 `--fetch` downloads TLC 1.7.4 and Lean 4.19.0 for Linux x86-64 or macOS
 arm64 and checks their SHA-256 against `formal/tools.json`; these are the

@@ -1,0 +1,336 @@
+/*
+ * CBMC harnesses for json.c's control flow, one function at a time.
+ *
+ * Each check_* entry runs one parser function on an input of at most
+ * AXL_CBMC_LEN nondeterministic bytes, from a nondeterministic cursor and
+ * with every allocation free to fail. CBMC checks that every pointer the
+ * function forms stays within its object or one past it, that every read and
+ * write is in bounds, that no arithmetic wraps, that every allocation it
+ * does not hand over is released, and that loops and recursion are fully
+ * unwound. Each entry then asserts the parser contract:
+ *
+ *   on return begin <= old p <= p <= end, and a NULL (or 0) result has set
+ *   ps->status while a non-NULL one has left it AXL_OK.
+ *
+ * The functions that form or read the cursor are checked here: skip_ws,
+ * at_end, take, literal, parse_string_raw, parse_number, parse_value and
+ * axl_json_parse (and fail, which reads it in each). parse_array and
+ * parse_object touch the cursor only through at_end and take, and call
+ * parse_value, parse_string_raw, vec_push and vec_finish (check_vec);
+ * tools/formal.py checks that no other function of json.c names ps->p.
+ * Recursive calls are replaced (goto-instrument --replace-calls) by
+ * contract_value and contract_container, which do anything the contract
+ * allows, and check_value replaces parse_string_raw and parse_number,
+ * checked on their own, the same way.
+ *
+ * json.c, the arena and the allocator wrappers (foundation.c) are the
+ * library's code. The three functions of bounds.c that json.c calls are
+ * stubs returning anything the Lean proofs of formal/json allow (strEnd_le,
+ * strEnd_quote, stringStepTable, decode_within, scan_le, number_dots). The C
+ * library calls (localeconv, strtod, qsort) and axl_fail's message
+ * formatting are modelled.
+ * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
+ */
+#include <math.h>
+/* glibc's isfinite is __builtin_isfinite, which CBMC 6.11 does not model;
+ * json.c's include of math.h is guarded, so this definition stays. */
+#undef isfinite
+#define isfinite(x) __CPROVER_isfinited(x)
+#include "json.c"
+
+#ifndef AXL_CBMC_LEN
+#define AXL_CBMC_LEN 3
+#endif
+
+size_t nondet_size(void);
+int nondet_int(void);
+unsigned char nondet_uchar(void);
+double nondet_double(void);
+_Bool nondet_bool(void);
+
+/* ---- bounds.c, as formal/json proves it ---------------------------------- */
+
+/* The closing quote of the string being decoded. */
+static const unsigned char *closing;
+
+/* strEnd_le: at most n. strEnd_quote: below n, the byte there is '"'. */
+size_t axl_json_string_end(const unsigned char *s, size_t n) {
+    size_t k = nondet_size();
+    __CPROVER_assume(k <= n);
+    if (k < n)
+        __CPROVER_assume(s[k] == '"');
+    closing = s + k;
+    return k;
+}
+
+/* Any status. On success: 1 <= used <= avail, made <= used and made <= 4
+ * (stringStepTable), and the step does not cross the closing quote
+ * (decode_within: the steps' bytes sum to at most strEnd). */
+int axl_json_string_step(const unsigned char *p, size_t avail, unsigned char out[4], size_t *used,
+                         size_t *made) {
+    int e = nondet_int();
+    __CPROVER_assume(e >= AXL_JSON_STR_OK && e <= AXL_JSON_STR_BAD_UTF8);
+    if (e != AXL_JSON_STR_OK)
+        return e;
+    size_t u = nondet_size(), m = nondet_size();
+    __CPROVER_assume(u >= 1 && u <= avail && m <= u && m <= 4);
+    __CPROVER_assume(p <= closing && u <= (size_t)(closing - p));
+    for (size_t i = 0; i < m; i++)
+        out[i] = nondet_uchar();
+    *used = u;
+    *made = m;
+    return e;
+}
+
+/* Any status and length with scan_le (len <= avail) and number_dots (at
+ * most one '.' among the first len bytes). */
+int axl_json_number_scan(const unsigned char *p, size_t avail, size_t *len) {
+    int st = nondet_int();
+    __CPROVER_assume(st >= AXL_JSON_NUM_OK && st <= AXL_JSON_NUM_BAD_EXPONENT);
+    size_t k = nondet_size(), dots = 0;
+    __CPROVER_assume(k <= avail);
+    for (size_t i = 0; i < k; i++)
+        dots += p[i] == '.';
+    __CPROVER_assume(dots <= 1);
+    *len = k;
+    return st;
+}
+
+/* ---- foundation.c's axl_fail (compiled under another name) --------------- */
+
+axl_status axl_fail(axl_status status, const char *fmt, ...) {
+    (void)fmt;
+    return status;
+}
+
+/* ---- the C library ------------------------------------------------------- */
+
+static void *cb_allocate(void *c, size_t n) {
+    (void)c;
+    return nondet_bool() ? NULL : malloc(n ? n : 1);
+}
+
+static void *cb_reallocate(void *c, void *p, size_t n) {
+    (void)c;
+    return nondet_bool() ? NULL : realloc(p, n ? n : 1);
+}
+
+static void cb_release(void *c, void *p) {
+    (void)c;
+    free(p);
+}
+
+/* The decimal point: none, empty, one byte, two (U+066B), eight (the limit)
+ * or nine bytes: every branch of parse_number's copy and its 8-byte limit. */
+static struct lconv conv;
+
+struct lconv *localeconv(void) {
+    static char *const points[] = {NULL, "", ",", "\xd9\xab", "12345678", "123456789"};
+    int k = nondet_int();
+    __CPROVER_assume(k >= 0 && k < 6);
+    conv.decimal_point = points[k];
+    return &conv;
+}
+
+/* strtod stops anywhere within its argument's object. */
+double strtod(const char *s, char **end) {
+    size_t k = nondet_size();
+    __CPROVER_assume(k < 4096 && __CPROVER_r_ok(s, k + 1));
+    *end = (char *)s + k;
+    return nondet_double();
+}
+
+/* qsort compares and moves only elements of the array. */
+void qsort(void *base, size_t count, size_t size, int (*cmp)(const void *, const void *)) {
+    unsigned char *b = base, tmp[64];
+    __CPROVER_assert(size <= sizeof tmp, "qsort element fits the model");
+    for (size_t i = 1; i < count; i++)
+        for (size_t j = i; j > 0 && cmp(b + (j - 1) * size, b + j * size) > 0; j--) {
+            memcpy(tmp, b + j * size, size);
+            memcpy(b + j * size, b + (j - 1) * size, size);
+            memcpy(b + (j - 1) * size, tmp, size);
+        }
+}
+
+/* ---- the parser contract ------------------------------------------------ */
+
+static axl_alloc alloc = {NULL, cb_allocate, cb_reallocate, cb_release};
+static axl_arena arena;
+static const unsigned char *text;
+static size_t length;
+
+/* A parser over a fresh input of at most AXL_CBMC_LEN bytes, its cursor
+ * anywhere in [begin, end]. */
+static parser start(void) {
+    length = nondet_size();
+    __CPROVER_assume(length <= AXL_CBMC_LEN);
+    unsigned char *t = malloc(length);
+    for (size_t i = 0; i < length; i++)
+        t[i] = nondet_uchar();
+    text = t;
+    axl_arena_init(&arena, &alloc, 256);
+    size_t at = nondet_size();
+    __CPROVER_assume(at <= length);
+    int depth = nondet_int();
+    __CPROVER_assume(depth >= 0 && depth <= AXL_JSON_MAX_DEPTH);
+    parser ps = {&arena, t + at, t, t + length, "harness", depth, AXL_OK};
+    return ps;
+}
+
+static void finish(const parser *ps, const unsigned char *old, int ok) {
+    __CPROVER_assert(ps->begin == text && ps->end == text + length, "input unchanged");
+    __CPROVER_assert(old <= ps->p && ps->p <= ps->end, "cursor moves forward within the input");
+    __CPROVER_assert(ok ? ps->status == AXL_OK : ps->status != AXL_OK, "status agrees");
+    axl_arena_free(&arena);
+    free((void *)text);
+}
+
+/* What parse_value may do: move the cursor anywhere forward within the
+ * input, leave the depth as it was, and return a node (status untouched) or
+ * NULL with an error status. */
+axl_json *contract_value(parser *ps);
+
+axl_json *contract_value(parser *ps) {
+    size_t k = nondet_size();
+    __CPROVER_assume(k <= (size_t)(ps->end - ps->p));
+    ps->p += k;
+    if (nondet_bool()) {
+        axl_status e = (axl_status)nondet_int();
+        __CPROVER_assume(e != AXL_OK);
+        ps->status = e;
+        return NULL;
+    }
+    /* One node stands for every value: what a caller does with the pointer
+     * does not depend on which node it is. */
+    static axl_json leaf;
+    return &leaf;
+}
+
+/* parse_array and parse_object, entered on '[' or '{': the same. */
+axl_json *contract_container(parser *ps);
+
+axl_json *contract_container(parser *ps) {
+    return contract_value(ps);
+}
+
+/* What parse_string_raw may do (check_string): move the cursor forward
+ * within the input and return a terminated string from the arena, or fail
+ * with an error status. */
+int contract_string(parser *ps, const char **out, size_t *out_len);
+
+int contract_string(parser *ps, const char **out, size_t *out_len) {
+    size_t k = nondet_size();
+    __CPROVER_assume(k <= (size_t)(ps->end - ps->p));
+    ps->p += k;
+    size_t n = nondet_size();
+    __CPROVER_assume(n <= k);
+    char *buf = nondet_bool() ? NULL : axl_arena_alloc(ps->arena, n + 1, 1);
+    if (!buf || nondet_bool()) {
+        axl_status e = (axl_status)nondet_int();
+        __CPROVER_assume(e != AXL_OK);
+        ps->status = e;
+        return 0;
+    }
+    buf[n] = 0;
+    *out = buf;
+    *out_len = n;
+    return 1;
+}
+
+/* parse_number (check_number): the same as a value. */
+axl_json *contract_number(parser *ps);
+
+axl_json *contract_number(parser *ps) {
+    return contract_value(ps);
+}
+
+/* vec_push and vec_finish: up to three pushes of pointers or members. */
+void check_vec(void) {
+    parser ps = start();
+    int members = nondet_bool();
+    vec v = {NULL, 0, 0, members ? sizeof(axl_json_member) : sizeof(axl_json *)};
+    axl_json_member item;
+    memset(&item, 0, sizeof item);
+    size_t pushes = nondet_size();
+    __CPROVER_assume(pushes <= AXL_CBMC_LEN);
+    int ok = 1;
+    for (size_t i = 0; i < pushes && ok; i++)
+        ok = vec_push(&ps, &v, &item);
+    if (!ok) {
+        axl_free(ps.arena->alloc, v.items);
+    } else {
+        void *out = vec_finish(&ps, &v);
+        __CPROVER_assert(v.items == NULL, "scratch released");
+        __CPROVER_assert(!v.count || out || ps.status != AXL_OK, "copied or failed");
+    }
+    __CPROVER_assert(ok || ps.status != AXL_OK, "a failed push sets the status");
+    axl_arena_free(&arena);
+    free((void *)text);
+}
+
+void check_skip_ws(void) {
+    parser ps = start();
+    const unsigned char *old = ps.p;
+    skip_ws(&ps);
+    finish(&ps, old, 1);
+}
+
+/* take and at_end, through which parse_array and parse_object move and read
+ * the cursor. */
+void check_take(void) {
+    parser ps = start();
+    const unsigned char *old = ps.p;
+    int end = at_end(&ps);
+    __CPROVER_assert(end == (ps.p == ps.end), "at_end");
+    int r = take(&ps, nondet_uchar());
+    __CPROVER_assert(r ? !end && ps.p == old + 1 : ps.p == old, "take moves one byte or none");
+    finish(&ps, old, 1);
+}
+
+void check_literal(void) {
+    parser ps = start();
+    const unsigned char *old = ps.p;
+    int r = literal(&ps, nondet_bool() ? "true" : nondet_bool() ? "false" : "null");
+    __CPROVER_assert(r || ps.p == old, "a failed literal does not move");
+    finish(&ps, old, 1);
+}
+
+/* Entered after the opening quote. */
+void check_string(void) {
+    parser ps = start();
+    const unsigned char *old = ps.p;
+    const char *out = NULL;
+    size_t n = 0;
+    int r = parse_string_raw(&ps, &out, &n);
+    if (r)
+        __CPROVER_assert(out[n] == 0, "decoded string is terminated in its buffer");
+    finish(&ps, old, r);
+}
+
+void check_number(void) {
+    parser ps = start();
+    const unsigned char *old = ps.p;
+    finish(&ps, old, parse_number(&ps) != NULL);
+}
+
+/* parse_value with its containers replaced by the contract. */
+void check_value(void) {
+    parser ps = start();
+    const unsigned char *old = ps.p;
+    int depth = ps.depth;
+    axl_json *v = parse_value(&ps);
+    /* A failure ("nesting too deep") may leave the depth raised: every
+     * caller then abandons the parse. */
+    __CPROVER_assert(!v || ps.depth == depth, "depth restored on success");
+    finish(&ps, old, v != NULL);
+}
+
+/* axl_json_parse with parse_value by the contract. */
+void check_parse(void) {
+    parser ps = start();
+    axl_json *out = (axl_json *)&arena;
+    axl_status s = axl_json_parse(&arena, (const char *)ps.begin, length, "harness", &out);
+    __CPROVER_assert((s == AXL_OK) == (out != NULL), "status agrees with the result");
+    axl_arena_free(&arena);
+    free((void *)text);
+}

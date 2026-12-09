@@ -133,7 +133,8 @@ $(BUILD)/tokenizer_small.o: src/model/tokenizer.c $(HEADERS) | $(BUILD)
 	$(call tokenizer_variant,small) -DAXL_TOKENIZER_SETTLE=16 -DAXL_TOKENIZER_WORD_LIMIT=512 \
 	    -DAXL_TOKENIZER_SEGMENT=100 -DAXL_TOKENIZER_CHECK \
 	    -Daxl_tokenizer_check_failures=small_tokenizer_check_failures \
-	    -Daxl_tokenizer_check_settles=small_tokenizer_check_settles
+	    -Daxl_tokenizer_check_settles=small_tokenizer_check_settles \
+	    -Daxl_tokenizer_check_replays=small_tokenizer_check_replays
 $(BUILD)/test_tokenizer_stream: test/test_tokenizer_stream.c $(BUILD)/tokenizer_ref.o $(BUILD)/tokenizer_small.o $(STATIC)
 	$(call exe_prep,$@) $(PROGRAM) $(FPFLAGS) $< $(BUILD)/tokenizer_ref.o $(BUILD)/tokenizer_small.o $(call exe_out,$@) $(LINK)
 
