@@ -122,6 +122,35 @@ enum {
 int axl_json_string_step(const unsigned char *p, size_t avail, unsigned char out[4],
                          size_t *consumed, size_t *produced);
 
+/* The JSON number grammar (RFC 8259) as a transition function over states
+ * AXL_JSON_NUM_START..AXL_JSON_NUM_EXP; AXL_JSON_NUM_STOP when c cannot
+ * extend the number. axl_json_number_scan runs it over at most avail bytes:
+ * *len is the longest prefix it accepts, and the status says whether that
+ * prefix is a number (AXL_JSON_NUM_OK) or which part is missing. */
+enum {
+    AXL_JSON_NUM_START,
+    AXL_JSON_NUM_MINUS, /* '-' */
+    AXL_JSON_NUM_ZERO,  /* integer part "0" */
+    AXL_JSON_NUM_INT,   /* integer part [1-9][0-9]* */
+    AXL_JSON_NUM_DOT,   /* '.' without a digit after it */
+    AXL_JSON_NUM_FRAC,  /* fraction digits */
+    AXL_JSON_NUM_E,     /* 'e' or 'E' */
+    AXL_JSON_NUM_ESIGN, /* exponent sign */
+    AXL_JSON_NUM_EXP,   /* exponent digits */
+    AXL_JSON_NUM_STOP
+};
+
+enum {
+    AXL_JSON_NUM_OK,
+    AXL_JSON_NUM_BAD_NUMBER,   /* no integer part */
+    AXL_JSON_NUM_BAD_FRACTION, /* '.' without digits */
+    AXL_JSON_NUM_BAD_EXPONENT  /* exponent without digits */
+};
+
+int axl_json_number_next(int state, unsigned char c);
+int axl_json_number_status(int state);
+int axl_json_number_scan(const unsigned char *p, size_t avail, size_t *len);
+
 /* ---- internal thread pool (src/engine/pool.c) -------------------------------
  * POSIX threads or Win32. `workers` threads besides the caller, which also
  * works. axl_pool_for(pool, n, fn, arg) runs fn over [0, n) in chunks and

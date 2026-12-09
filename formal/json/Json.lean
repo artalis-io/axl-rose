@@ -11,9 +11,11 @@ size guard axl_mul_overflow (src/core/foundation.c).
 * General theorems: the scan never passes the end of its input; the
   decoding loop of parse_string_raw, built from the exported step
   (axl_json_string_step), never reads past the closing quote and never
-  outgrows the buffer it allocates; the number buffer of parse_number holds
-  the longest accepted number. The number grammar is a hand model of json.c,
-  pinned by source-map.json.
+  outgrows the buffer it allocates. parse_number's grammar is the exported
+  transition function (axl_json_number_next), checked against RFC 8259 for
+  every state and byte; its scan loop is modelled and checked against the
+  exported scans; an accepted number holds at most one '.', so its copy fits
+  the 420-byte buffer. The copy loop itself is pinned by source-map.json.
 -/
 import JsonData
 set_option maxRecDepth 100000
@@ -283,13 +285,152 @@ theorem decode_within (steps : List (List Nat × Nat)) (rest : List Nat)
   have hw := written_le steps fun st hst => (h st hst).2
   constructor <;> omega
 
+/-! The number grammar of parse_number: axl_json_number_next (exported for
+every state and byte), axl_json_number_status, and the scan loop
+axl_json_number_scan. States: 0 start, 1 '-', 2 integer "0", 3 integer
+[1-9][0-9]*, 4 '.', 5 fraction digits, 6 'e' or 'E', 7 exponent sign,
+8 exponent digits; 9 stops. Bytes: 43 '+', 45 '-', 46 '.', 48..57 digits,
+69 'E', 101 'e'. -/
+
+def isDigit (c : Nat) : Bool := 48 ≤ c && c ≤ 57
+def isE (c : Nat) : Bool := c == 101 || c == 69
+
+/-- RFC 8259 section 6: number = [ minus ] int [ frac ] [ exp ];
+int = zero / ( digit1-9 *DIGIT ); frac = decimal-point 1*DIGIT;
+exp = e [ minus / plus ] 1*DIGIT. -/
+def specNext (s c : Nat) : Nat :=
+  match s with
+  | 0 => if c == 45 then 1 else if c == 48 then 2 else if isDigit c then 3 else 9
+  | 1 => if c == 48 then 2 else if isDigit c then 3 else 9
+  | 2 => if c == 46 then 4 else if isE c then 6 else 9
+  | 3 => if isDigit c then 3 else if c == 46 then 4 else if isE c then 6 else 9
+  | 4 => if isDigit c then 5 else 9
+  | 5 => if isDigit c then 5 else if isE c then 6 else 9
+  | 6 => if c == 43 || c == 45 then 7 else if isDigit c then 8 else 9
+  | 7 => if isDigit c then 8 else 9
+  | 8 => if isDigit c then 8 else 9
+  | _ => 9
+
+/-- 0 a number; 1 no integer part; 2 '.' without digits; 3 exponent without digits. -/
+def specStatus (s : Nat) : Nat :=
+  if s = 2 ∨ s = 3 ∨ s = 5 ∨ s = 8 then 0 else if s = 4 then 2 else if s = 6 ∨ s = 7 then 3 else 1
+
+/-- axl_json_number_scan: run the transition function until it stops or the
+input ends. Result: length accepted, final state. -/
+def scan (s : Nat) : List Nat → Nat × Nat
+  | [] => (0, s)
+  | c :: cs => if specNext s c = 9 then (0, s) else ((scan (specNext s c) cs).1 + 1, (scan (specNext s c) cs).2)
+
+def bytes8 (lo : Nat) : List Nat := (List.range 8).map fun k => lo / 256 ^ k % 256
+def numAlpha : List Nat := [45, 48, 55, 46, 101, 43, 120]  -- - 0 7 . e + x
+def numScanDomain : List (List Nat) :=
+  (List.range 5).flatMap fun a => (List.range (7 ^ a)).map fun code =>
+    a :: ((List.range a).map (fun k => numAlpha[code / 7 ^ k % 7]!) ++ List.replicate (8 - a) 49)
+
+theorem numNextTable : numNextRows = (List.range 9).map fun s => (List.range 256).map (specNext s) := by
+  decide
+theorem numStatusTable : numStatusRows = (List.range 10).map fun s => [s, specStatus s] := by decide
+theorem numScanCoverage : numScanRows.map (fun r => r[0]! :: bytes8 r[1]!) = numScanDomain := by decide
+/-- The C loop agrees with scan; the bytes after avail are '1', so a loop
+that read past avail would report a longer number than scan. -/
+theorem numScanTable : numScanRows.all (fun r => r.length == 4 &&
+    r[2]! == specStatus (scan 0 ((bytes8 r[1]!).take r[0]!)).2 &&
+    r[3]! == (scan 0 ((bytes8 r[1]!).take r[0]!)).1) = true := by decide
+
+/-- The grammar's examples: a whole number, a leading zero that stops, and
+each kind of missing digits. -/
+theorem numExamples :
+    scan 0 [45, 48, 46, 53, 101, 43, 51] = (7, 8) ∧ scan 0 [48, 49] = (1, 2) ∧
+    specStatus (scan 0 [49, 46]).2 = 2 ∧ specStatus (scan 0 [49, 69, 45]).2 = 3 ∧
+    specStatus (scan 0 [45, 46]).2 = 1 := by decide
+
+theorem scan_le : ∀ (xs : List Nat) (s : Nat), (scan s xs).1 ≤ xs.length
+  | [], _ => by simp [scan]
+  | c :: cs, s => by
+    simp only [scan]
+    split
+    · simp
+    · have := scan_le cs (specNext s c); simp only [List.length_cons]; omega
+
+/-- The dots a number can hold on reaching state s: none before the
+fraction (0..3), at most one from the '.' on (4..8, the exponent states
+being reachable with or without a fraction). -/
+def dotsMax (s : Nat) : Nat := if 4 ≤ s then 1 else 0
+
+/-- A '.' moves from a state allowing none to one allowing one; any other
+byte keeps or raises the bound. -/
+theorem stepDots : (List.range 9).all (fun s => (List.range 256).all fun c =>
+    decide (specNext s c ≤ 9) && (specNext s c == 9 ||
+      if c == 46 then dotsMax s == 0 && dotsMax (specNext s c) == 1
+      else decide (dotsMax s ≤ dotsMax (specNext s c)))) = true := by decide
+
+theorem step_dots (s c : Nat) (hs : s < 9) (hc : c < 256) : specNext s c ≤ 9 ∧
+    (specNext s c = 9 ∨ (c = 46 ∧ dotsMax s = 0 ∧ dotsMax (specNext s c) = 1) ∨
+      (c ≠ 46 ∧ dotsMax s ≤ dotsMax (specNext s c))) := by
+  have h := stepDots
+  simp only [List.all_eq_true, List.mem_range, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨h1, h2⟩ := h s hs c hc
+  refine ⟨h1, ?_⟩
+  by_cases h46 : c = 46
+  · subst h46
+    simp only [Bool.or_eq_true, beq_iff_eq, if_true, Bool.and_eq_true] at h2
+    rcases h2 with h2 | h2
+    · exact Or.inl h2
+    · exact Or.inr (Or.inl ⟨rfl, h2⟩)
+  · have hne : (c == 46) = false := by simp [h46]
+    simp only [hne, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at h2
+    rcases h2 with h2 | h2
+    · exact Or.inl h2
+    · exact Or.inr (Or.inr ⟨h46, by simpa using h2⟩)
+
+/-- Starting with k dots within the bound of state s, the dots after the
+bytes the scan accepts stay within the bound of its final state. -/
+theorem scan_dots : ∀ (xs : List Nat) (s k : Nat), s < 9 → k ≤ dotsMax s → (∀ c ∈ xs, c < 256) →
+    k + (xs.take (scan s xs).1).count 46 ≤ dotsMax (scan s xs).2 ∧ (scan s xs).2 < 9
+  | [], s, k, hs, hk, _ => by simp [scan, hs, hk]
+  | c :: cs, s, k, hs, hk, hb => by
+    have hc := hb c (List.mem_cons_self ..)
+    obtain ⟨hle, hd⟩ := step_dots s c hs hc
+    by_cases h9 : specNext s c = 9
+    · simp [scan, h9, hs, hk]
+    · simp only [scan, if_neg h9, List.take_succ_cons, List.count_cons, beq_iff_eq]
+      rcases hd with hd | ⟨h46, h0, h1⟩ | ⟨h46, hm⟩
+      · exact absurd hd h9
+      · subst h46
+        have ih := scan_dots cs (specNext s 46) (k + 1) (by omega) (by omega)
+          (fun x hx => hb x (List.mem_cons_of_mem _ hx))
+        simp only [if_true]
+        exact ⟨by omega, ih.2⟩
+      · have ih := scan_dots cs (specNext s c) k (by omega) (by omega)
+          (fun x hx => hb x (List.mem_cons_of_mem _ hx))
+        simp only [h46, if_false]
+        exact ⟨by omega, ih.2⟩
+
+/-- An accepted number holds at most one '.'. -/
+theorem number_dots (xs : List Nat) (hb : ∀ c ∈ xs, c < 256) :
+    (xs.take (scan 0 xs).1).count 46 ≤ 1 := by
+  have h := (scan_dots xs 0 0 (by decide) (by decide) hb).1
+  have : dotsMax (scan 0 xs).2 ≤ 1 := by unfold dotsMax; split <;> omega
+  omega
+
 /-- parse_number copies an accepted number of at most 400 bytes into a
-420-byte buffer, replacing its one '.' (the grammar admits at most one) by
-the locale's decimal point of at most 8 bytes, then writes a NUL. -/
+420-byte buffer, replacing each '.' by the locale's decimal point of at
+most 8 bytes, then writes a NUL. -/
 theorem number_fits (len dots dpl : Nat) (hlen : len ≤ 400) (hdots : dots ≤ 1) (hin : dots ≤ len)
     (hdpl : dpl ≤ 8) : len - dots + dots * dpl + 1 ≤ 420 := by
   have : dots = 0 ∨ dots = 1 := by omega
   rcases this with h | h <;> subst h <;> omega
+
+/-- The copy of whatever axl_json_number_scan accepts fits the buffer. -/
+theorem number_copy_fits (xs : List Nat) (dpl : Nat) (hb : ∀ c ∈ xs, c < 256)
+    (hlen : (scan 0 xs).1 ≤ 400) (hdpl : dpl ≤ 8) :
+    (scan 0 xs).1 - (xs.take (scan 0 xs).1).count 46 + (xs.take (scan 0 xs).1).count 46 * dpl + 1
+      ≤ 420 := by
+  have hin : (xs.take (scan 0 xs).1).count 46 ≤ (scan 0 xs).1 := by
+    have := List.count_le_length (a := 46) (l := xs.take (scan 0 xs).1)
+    have := List.length_take_le (scan 0 xs).1 xs
+    omega
+  exact number_fits _ _ _ hlen (number_dots xs hb) hin hdpl
 
 /-! axl_mul_overflow (size_t count * size), the guard of axl_calloc and of
 the parser's growable vectors. -/
@@ -329,7 +470,17 @@ theorem mul_fits (a b : Nat) (h : overflows a b = false) : a * b ≤ maxU := by
 #print axioms chunked_flatten
 #print axioms written_le
 #print axioms decode_within
+#print axioms numNextTable
+#print axioms numStatusTable
+#print axioms numScanCoverage
+#print axioms numScanTable
+#print axioms numExamples
+#print axioms scan_le
+#print axioms stepDots
+#print axioms scan_dots
+#print axioms number_dots
 #print axioms number_fits
+#print axioms number_copy_fits
 #print axioms sizeBits
 #print axioms mulOverflowCoverage
 #print axioms mulOverflowTable

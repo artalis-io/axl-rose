@@ -84,39 +84,17 @@ static int parse_string_raw(parser *ps, const char **out, size_t *out_len) {
 }
 
 static axl_json *parse_number(parser *ps) {
-    const unsigned char *s = ps->p, *q = s;
-    if (q < ps->end && *q == '-')
-        q++;
-    if (q >= ps->end)
-        return fail(ps, "bad number");
-    if (*q == '0')
-        q++;
-    else if (*q >= '1' && *q <= '9')
-        while (q < ps->end && *q >= '0' && *q <= '9')
-            q++;
-    else
-        return fail(ps, "bad number");
-    if (q < ps->end && *q == '.') {
-        q++;
-        if (q >= ps->end || *q < '0' || *q > '9')
-            return fail(ps, "bad fraction");
-        while (q < ps->end && *q >= '0' && *q <= '9')
-            q++;
-    }
-    if (q < ps->end && (*q == 'e' || *q == 'E')) {
-        q++;
-        if (q < ps->end && (*q == '+' || *q == '-'))
-            q++;
-        if (q >= ps->end || *q < '0' || *q > '9')
-            return fail(ps, "bad exponent");
-        while (q < ps->end && *q >= '0' && *q <= '9')
-            q++;
-    }
-    size_t len = (size_t)(q - s);
+    static const char *const why[] = {"", "bad number", "bad fraction", "bad exponent"};
+    const unsigned char *s = ps->p;
+    size_t len;
+    int st = axl_json_number_scan(s, (size_t)(ps->end - s), &len);
+    if (st != AXL_JSON_NUM_OK)
+        return fail(ps, why[st]);
+    const unsigned char *q = s + len;
     if (len > 400)
         return fail(ps, "number too long");
     /* strtod honours LC_NUMERIC; substitute the current decimal point so the
-     * result is locale-independent (the grammar above already validated it). */
+     * result is locale-independent (axl_json_number_scan validated it). */
     char buf[420];
     const char *dp = localeconv()->decimal_point;
     size_t dpl = dp && *dp ? strlen(dp) : 1, n = 0;

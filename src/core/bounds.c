@@ -145,3 +145,65 @@ size_t axl_utf8_put(unsigned char *o, uint32_t cp) {
     o[3] = (unsigned char)(0x80 | (cp & 63));
     return 4;
 }
+
+int axl_json_number_next(int state, unsigned char c) {
+    bool digit = c >= '0' && c <= '9', e = c == 'e' || c == 'E';
+    switch (state) {
+    case AXL_JSON_NUM_START:
+        if (c == '-')
+            return AXL_JSON_NUM_MINUS;
+        return c == '0' ? AXL_JSON_NUM_ZERO : digit ? AXL_JSON_NUM_INT : AXL_JSON_NUM_STOP;
+    case AXL_JSON_NUM_MINUS:
+        return c == '0' ? AXL_JSON_NUM_ZERO : digit ? AXL_JSON_NUM_INT : AXL_JSON_NUM_STOP;
+    case AXL_JSON_NUM_ZERO:
+        return c == '.' ? AXL_JSON_NUM_DOT : e ? AXL_JSON_NUM_E : AXL_JSON_NUM_STOP;
+    case AXL_JSON_NUM_INT:
+        return digit      ? AXL_JSON_NUM_INT
+               : c == '.' ? AXL_JSON_NUM_DOT
+               : e        ? AXL_JSON_NUM_E
+                          : AXL_JSON_NUM_STOP;
+    case AXL_JSON_NUM_DOT:
+        return digit ? AXL_JSON_NUM_FRAC : AXL_JSON_NUM_STOP;
+    case AXL_JSON_NUM_FRAC:
+        return digit ? AXL_JSON_NUM_FRAC : e ? AXL_JSON_NUM_E : AXL_JSON_NUM_STOP;
+    case AXL_JSON_NUM_E:
+        if (c == '+' || c == '-')
+            return AXL_JSON_NUM_ESIGN;
+        return digit ? AXL_JSON_NUM_EXP : AXL_JSON_NUM_STOP;
+    case AXL_JSON_NUM_ESIGN:
+    case AXL_JSON_NUM_EXP:
+        return digit ? AXL_JSON_NUM_EXP : AXL_JSON_NUM_STOP;
+    default:
+        return AXL_JSON_NUM_STOP;
+    }
+}
+
+int axl_json_number_status(int state) {
+    switch (state) {
+    case AXL_JSON_NUM_ZERO:
+    case AXL_JSON_NUM_INT:
+    case AXL_JSON_NUM_FRAC:
+    case AXL_JSON_NUM_EXP:
+        return AXL_JSON_NUM_OK;
+    case AXL_JSON_NUM_DOT:
+        return AXL_JSON_NUM_BAD_FRACTION;
+    case AXL_JSON_NUM_E:
+    case AXL_JSON_NUM_ESIGN:
+        return AXL_JSON_NUM_BAD_EXPONENT;
+    default:
+        return AXL_JSON_NUM_BAD_NUMBER;
+    }
+}
+
+int axl_json_number_scan(const unsigned char *p, size_t avail, size_t *len) {
+    int state = AXL_JSON_NUM_START;
+    size_t i = 0;
+    for (; i < avail; i++) {
+        int next = axl_json_number_next(state, p[i]);
+        if (next == AXL_JSON_NUM_STOP)
+            break;
+        state = next;
+    }
+    *len = i;
+    return axl_json_number_status(state);
+}

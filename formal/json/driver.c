@@ -2,7 +2,8 @@
  * src/core/json.c calls them) and axl_mul_overflow (src/core/foundation.c)
  * as JSON for formal/json/Json.lean (tools/formal.py regenerates
  * JsonData.lean). The UTF-8 tables summarise exhaustive scans: every byte
- * string of 1 to 4 bytes is decoded, so the summary rows are exact. */
+ * string of 1 to 4 bytes is decoded, so the summary rows are exact. The
+ * number grammar's transition function is exported for every state and byte. */
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -185,6 +186,44 @@ int main(void) {
                         STEP_ROW(avail, b);
                     }
 #undef STEP_ROW
+    }
+    /* The number grammar's transition function (axl_json_number_next),
+     * exhaustively: one row per state, the next state for every byte. */
+    table("numNextRows");
+    for (int st = AXL_JSON_NUM_START; st < AXL_JSON_NUM_STOP; st++) {
+        uint64_t v[256];
+        for (unsigned c = 0; c < 256; c++)
+            v[c] = (uint64_t)axl_json_number_next(st, (unsigned char)c);
+        row(256, v);
+    }
+    /* Status of the scan ending in each state (axl_json_number_status). */
+    table("numStatusRows");
+    for (int st = AXL_JSON_NUM_START; st <= AXL_JSON_NUM_STOP; st++)
+        row(2, (uint64_t[]){(uint64_t)st, (uint64_t)axl_json_number_status(st)});
+    /* The scan loop (axl_json_number_scan) over every input of 0..4 bytes
+     * from "-07.e+x"; the 8-byte buffer is padded with '1', a digit, so a
+     * scan past avail would show as a longer number. Row: avail, bytes 0..7
+     * as a little-endian number, status, length. */
+    table("numScanRows");
+    {
+        static const unsigned char digits7[7] = {'-', '0', '7', '.', 'e', '+', 'x'};
+        for (size_t avail = 0; avail <= 4; avail++) {
+            size_t total = 1;
+            for (size_t k = 0; k < avail; k++)
+                total *= 7;
+            for (size_t code = 0; code < total; code++) {
+                unsigned char b[8];
+                memset(b, '1', sizeof b);
+                size_t x = code, len = 0;
+                for (size_t k = 0; k < avail; k++, x /= 7)
+                    b[k] = digits7[x % 7];
+                int st = axl_json_number_scan(b, avail, &len);
+                uint64_t packed = 0;
+                for (int k = 7; k >= 0; k--)
+                    packed = packed << 8 | b[k];
+                row(4, (uint64_t[]){avail, packed, (uint64_t)st, len});
+            }
+        }
     }
     /* axl_mul_overflow (size_t): small values and edges at SIZE_MAX. Row:
      * a, b, overflow, product when not overflowing (else 0). */

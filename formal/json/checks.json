@@ -12,7 +12,13 @@
       "mulOverflowCoverage",
       "mulOverflowTable",
       "stringStepCoverage",
-      "stringStepTable"
+      "stringStepTable",
+      "numNextTable",
+      "numStatusTable",
+      "numScanCoverage",
+      "numScanTable",
+      "numExamples",
+      "stepDots"
     ],
     "theorems": [
       "stringEndCoverage",
@@ -30,7 +36,17 @@
       "chunked_flatten",
       "written_le",
       "decode_within",
+      "numNextTable",
+      "numStatusTable",
+      "numScanCoverage",
+      "numScanTable",
+      "numExamples",
+      "scan_le",
+      "stepDots",
+      "scan_dots",
+      "number_dots",
       "number_fits",
+      "number_copy_fits",
       "sizeBits",
       "mulOverflowCoverage",
       "mulOverflowTable",
@@ -98,6 +114,34 @@
       "theorem": "stringStepTable",
       "from": "*consumed = *produced = k;",
       "to": "*consumed = k, *produced = k + 1;"
+    },
+    {
+      "name": "zero-takes-digits",
+      "file": "src/core/bounds.c",
+      "theorem": "numNextTable",
+      "from": "return c == '.' ? AXL_JSON_NUM_DOT : e ? AXL_JSON_NUM_E : AXL_JSON_NUM_STOP;",
+      "to": "return digit ? AXL_JSON_NUM_INT : c == '.' ? AXL_JSON_NUM_DOT : e ? AXL_JSON_NUM_E : AXL_JSON_NUM_STOP;"
+    },
+    {
+      "name": "fraction-second-dot",
+      "file": "src/core/bounds.c",
+      "theorem": "numNextTable",
+      "from": "return digit ? AXL_JSON_NUM_FRAC : e ? AXL_JSON_NUM_E : AXL_JSON_NUM_STOP;",
+      "to": "return digit ? AXL_JSON_NUM_FRAC : e ? AXL_JSON_NUM_E : c == '.' ? AXL_JSON_NUM_DOT : AXL_JSON_NUM_STOP;"
+    },
+    {
+      "name": "number-past-avail",
+      "file": "src/core/bounds.c",
+      "theorem": "numScanTable",
+      "from": "for (; i < avail; i++) {",
+      "to": "for (; i <= avail; i++) {"
+    },
+    {
+      "name": "empty-exponent-accepted",
+      "file": "src/core/bounds.c",
+      "theorem": "numStatusTable",
+      "from": "    case AXL_JSON_NUM_ESIGN:\n        return AXL_JSON_NUM_BAD_EXPONENT;",
+      "to": "    case AXL_JSON_NUM_ESIGN:\n        return AXL_JSON_NUM_OK;"
     }
   ],
   "tlc": []

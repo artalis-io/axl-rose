@@ -123,12 +123,21 @@ and Lean 4.19.0, pinned by checksum. See [formal/README.md](../formal/README.md)
 
 See the [E4 receipt](validation/e4-formal-2026-12-08.md).
 
+- `formal/json`, the number grammar, and `formal/settle`, unknown runs and
+  checkpoint mode (2026-12-09, [receipt](validation/e4-part3-2026-12-09.md)):
+  - `parse_number` scans with an exported transition function, proved equal
+    to RFC 8259's grammar; an accepted number has at most one '.', so its
+    copy fits the buffer. No hand model of the grammar is left.
+  - trace's fusing of unknowns, settle's dropped runs, checkpoint tracing
+    with the carried run, checkpoint replay and the restart from base are
+    proved on models of the C loops.
+
 **Next:**
-- Unknown runs and checkpoint mode of the tokenizer: a model of the C loop,
-  beyond the checked build and the differential tests.
+- Run-time checks of checkpoint replay's premises (`Local`, earlier relaxes
+  within the saved window) in the checked build; today they rest on review,
+  and the differential tests cover checkpoint mode end to end.
 - The rest of the parsers' control flow, that each pointer is formed only
-  after its check. `parse_number` is still a hand model; the string decoder
-  and the safetensors checks are exported from the C code.
+  after its check, beyond the exported checks.
 - CRust: revisit when it supports allocator descriptors passed by `const`
   pointer, arenas and field-projected allocators; or wrap the loader in
   shapes it admits.
