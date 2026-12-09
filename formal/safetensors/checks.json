@@ -13,7 +13,13 @@
       "headerTable",
       "mulTable",
       "rangeTable",
-      "tileTable"
+      "tileTable",
+      "shapeCoverage",
+      "shapeEdgeCoverage",
+      "tilesCoverage",
+      "tilesEdgeCoverage",
+      "shapeTable",
+      "tilesTable"
     ],
     "theorems": [
       "headerCoverage",
@@ -32,7 +38,17 @@
       "range_bounds",
       "tensor_in_file",
       "shape_exact",
-      "tiles_exact"
+      "tiles_exact",
+      "shapeCoverage",
+      "shapeEdgeCoverage",
+      "tilesCoverage",
+      "tilesEdgeCoverage",
+      "shapeTable",
+      "tilesTable",
+      "shape_elems",
+      "tiles_accept",
+      "tiles_partition",
+      "entry_bytes"
     ],
     "mutation": "drop the first row of headerEdgeRows"
   },
@@ -67,6 +83,34 @@
       "theorem": "tileTable",
       "from": "if (begin != *cursor)",
       "to": "if (begin > *cursor)"
+    },
+    {
+      "name": "shape-unguarded",
+      "file": "src/core/bounds.c",
+      "theorem": "shapeTable",
+      "from": "        if (!axl_u64_mul_ok(p, dims[d]))\n            return false;\n",
+      "to": ""
+    },
+    {
+      "name": "shape-skips-last",
+      "file": "src/core/bounds.c",
+      "theorem": "shapeTable",
+      "from": "for (uint32_t d = 0; d < rank; d++) {",
+      "to": "for (uint32_t d = 0; d + 1 < rank; d++) {"
+    },
+    {
+      "name": "tiles-ignores-gaps",
+      "file": "src/core/bounds.c",
+      "theorem": "tilesTable",
+      "from": "while (i < n && axl_st_tile(cursor, ranges[i].begin, ranges[i].size))",
+      "to": "while (i < n && (axl_st_tile(cursor, ranges[i].begin, ranges[i].size) || 1))"
+    },
+    {
+      "name": "tiles-stops-early",
+      "file": "src/core/bounds.c",
+      "theorem": "tilesTable",
+      "from": "while (i < n && axl_st_tile(",
+      "to": "while (i + 1 < n && axl_st_tile("
     }
   ],
   "tlc": []

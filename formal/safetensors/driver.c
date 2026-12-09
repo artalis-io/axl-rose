@@ -1,4 +1,4 @@
-/* Exports the safetensors bounds checks of src/core/bounds.c (as
+/* Exports the safetensors bounds checks and loops of src/core/bounds.c (as
  * axl_safetensors_parse calls them) over finite domains as JSON for
  * formal/safetensors/Safetensors.lean (tools/formal.py regenerates
  * SafetensorsData.lean). Each table has a small exhaustive part and an edge
@@ -102,6 +102,65 @@ int main(void) {
                 uint64_t ok = axl_st_tile(&cur, b, s);
                 row(5, (uint64_t[]){c, b, s, ok, cur});
             }
+    /* Shape product: rank 0..4 over dimensions 0..3 (padded with 0 to four
+     * dimensions; C reads only dims[0, rank)). Row: rank, d0..d3, accepted,
+     * element count (0 when rejected). */
+    table("shapeRows");
+    for (uint32_t rank = 0; rank <= 4; rank++) {
+        uint64_t total = 1;
+        for (uint32_t i = 0; i < rank; i++)
+            total *= 4;
+        for (uint64_t k = 0; k < total; k++) {
+            uint64_t d[4] = {0, 0, 0, 0}, x = k, elems = 0;
+            for (uint32_t i = rank; i-- > 0; x /= 4)
+                d[i] = x % 4;
+            uint64_t ok = axl_st_shape(rank, d, &elems);
+            row(7, (uint64_t[]){rank, d[0], d[1], d[2], d[3], ok, elems});
+        }
+    }
+    /* At the uint64 limit: rank 2 over every pair of edge values, and rank 4
+     * over dimensions whose products cross 2^64. */
+    table("shapeEdgeRows");
+    for (size_t i = 0; i < NEDGES; i++)
+        for (size_t j = 0; j < NEDGES; j++) {
+            uint64_t d[4] = {edges[i], edges[j], 0, 0}, elems = 0;
+            uint64_t ok = axl_st_shape(2, d, &elems);
+            row(7, (uint64_t[]){2, d[0], d[1], 0, 0, ok, elems});
+        }
+    static const uint64_t big[] = {1, 1ull << 16, (1ull << 16) + 1, M};
+    for (uint64_t k = 0; k < 256; k++) {
+        uint64_t d[4] = {big[k >> 6], big[(k >> 4) & 3], big[(k >> 2) & 3], big[k & 3]}, elems = 0;
+        uint64_t ok = axl_st_shape(4, d, &elems);
+        row(7, (uint64_t[]){4, d[0], d[1], d[2], d[3], ok, elems});
+    }
+    /* Tiling walk from cursor 0: 0..3 ranges with begins and sizes 0..2
+     * (padded with 0 to three ranges). Row: n, b0, s0, b1, s1, b2, s2, index
+     * where the walk stopped, cursor there. */
+    table("tilesRows");
+    for (size_t n = 0; n <= 3; n++) {
+        uint64_t total = 1;
+        for (size_t i = 0; i < 2 * n; i++)
+            total *= 3;
+        for (uint64_t k = 0; k < total; k++) {
+            uint64_t v[6] = {0, 0, 0, 0, 0, 0}, x = k, cursor = 0;
+            for (size_t i = 2 * n; i-- > 0; x /= 3)
+                v[i] = x % 3;
+            axl_st_range r[3];
+            for (size_t i = 0; i < 3; i++)
+                r[i] = (axl_st_range){v[2 * i], v[2 * i + 1], i};
+            uint64_t stop = axl_st_tiles(r, n, &cursor);
+            row(9, (uint64_t[]){n, v[0], v[1], v[2], v[3], v[4], v[5], stop, cursor});
+        }
+    }
+    /* Two ranges at the uint64 limit, where the cursor would wrap. */
+    table("tilesEdgeRows");
+    static const uint64_t lim[] = {0, 1, M - 1, M};
+    for (uint64_t k = 0; k < 256; k++) {
+        uint64_t v[4] = {lim[k >> 6], lim[(k >> 4) & 3], lim[(k >> 2) & 3], lim[k & 3]}, cursor = 0;
+        axl_st_range r[2] = {{v[0], v[1], 0}, {v[2], v[3], 1}};
+        uint64_t stop = axl_st_tiles(r, 2, &cursor);
+        row(9, (uint64_t[]){2, v[0], v[1], v[2], v[3], 0, 0, stop, cursor});
+    }
     printf("]}\n");
     return 0;
 }

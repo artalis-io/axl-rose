@@ -97,6 +97,20 @@ bool axl_st_range_ok(uint64_t begin, uint64_t end, uint64_t data_size, uint64_t 
                      uint64_t elem_size);
 /* The next range of a tiling starts at *cursor; on success *cursor moves past it. */
 bool axl_st_tile(uint64_t *cursor, uint64_t begin, uint64_t size);
+/* The element count of a shape: the product of dims[0, rank), each step
+ * guarded by axl_u64_mul_ok. False, leaving *elems alone, if it would wrap. */
+bool axl_st_shape(uint32_t rank, const uint64_t *dims, uint64_t *elems);
+
+/* A tensor's bytes as an offset range into the data section. */
+typedef struct {
+    uint64_t begin, size;
+    size_t tensor; /* index of the tensor, for messages */
+} axl_st_range;
+
+/* Walks ranges sorted by begin with axl_st_tile from *cursor. Returns n if
+ * every range starts where the previous one ended, else the index of the
+ * first that does not; *cursor is where the walk stopped. */
+size_t axl_st_tiles(const axl_st_range *ranges, size_t n, uint64_t *cursor);
 /* Index of the closing quote of a JSON string body s[0, n) (escapes skipped), or n. */
 size_t axl_json_string_end(const unsigned char *s, size_t n);
 /* Length (1..4) of the well-formed UTF-8 sequence at p within avail bytes, or 0. */

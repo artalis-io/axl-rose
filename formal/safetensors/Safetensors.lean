@@ -10,8 +10,11 @@ axl_safetensors_parse (src/model/safetensors.c) calls it.
   wrap modulo 2^64 (`% U`), and a subtraction is only evaluated after the
   comparison that makes it exact, as in the C code.
 
-The parser's own sequencing (it calls these checks before every pointer it
-forms from a header value) is reviewed against source-map.json, not proved.
+The parser's two loops are exported too: the shape product (axl_st_shape,
+specified by `shapeFold`) and the tiling walk over the sorted ranges
+(axl_st_tiles, `tilesSpec`). What remains in axl_safetensors_parse is
+straight-line: it forms base + begin only after axl_st_range_ok, which is
+reviewed against source-map.json.
 -/
 import SafetensorsData
 set_option maxRecDepth 100000
@@ -173,6 +176,100 @@ theorem tiles_exact : ∀ (rs : List (Nat × Nat)) (c ds : Nat), ds ≤ maxU →
         have := hge x hx; omega
     · simp at h
 
+/-! The exported loops. -/
+
+/-- axl_st_shape over the first `rank` dimensions: (accepted, element count),
+the count 0 when rejected (the driver's default). -/
+def shapeSpec (rank : Nat) (ds : List Nat) : Bool × Nat :=
+  match shapeFold 1 (ds.take rank) with
+  | some p => (true, p)
+  | none => (false, 0)
+
+/-- axl_st_tiles from cursor c: (index where the walk stopped, cursor there). -/
+def tilesSpec : Nat → List (Nat × Nat) → Nat × Nat
+  | c, [] => (0, c)
+  | c, r :: rs => if r.1 = c then ((tilesSpec ((c + r.2) % U) rs).1 + 1, (tilesSpec ((c + r.2) % U) rs).2)
+    else (0, c)
+
+def pairs : List Nat → List (Nat × Nat)
+  | a :: b :: rest => (a, b) :: pairs rest
+  | _ => []
+
+/-- Every list of length n over xs, first position most significant (the
+driver's order). -/
+def wordsOf (xs : List Nat) : Nat → List (List Nat)
+  | 0 => [[]]
+  | n + 1 => xs.flatMap fun a => (wordsOf xs n).map (a :: ·)
+
+def big : List Nat := [1, 65536, 65537, maxU]
+def lim : List Nat := [0, 1, maxU - 1, maxU]
+
+theorem shapeCoverage : shapeRows.map (List.take 5) =
+    (List.range 5).flatMap fun r => (wordsOf (List.range 4) r).map fun w =>
+      r :: (w ++ List.replicate (4 - r) 0) := by decide
+theorem shapeEdgeCoverage : shapeEdgeRows.map (List.take 5) =
+    (edges.flatMap fun a => edges.map fun b => [2, a, b, 0, 0]) ++
+      (wordsOf big 4).map (4 :: ·) := by decide
+theorem tilesCoverage : tilesRows.map (List.take 7) =
+    (List.range 4).flatMap fun n => (wordsOf (List.range 3) (2 * n)).map fun w =>
+      n :: (w ++ List.replicate (6 - 2 * n) 0) := by decide
+theorem tilesEdgeCoverage : tilesEdgeRows.map (List.take 7) =
+    (wordsOf lim 4).map fun w => 2 :: (w ++ [0, 0]) := by decide
+
+theorem shapeTable : (shapeRows ++ shapeEdgeRows).all (fun r => r.length == 7 &&
+    r[5]! == b2n (shapeSpec r[0]! ((r.drop 1).take 4)).1 &&
+    r[6]! == (shapeSpec r[0]! ((r.drop 1).take 4)).2) = true := by decide
+theorem tilesTable : (tilesRows ++ tilesEdgeRows).all (fun r => r.length == 9 &&
+    r[7]! == (tilesSpec 0 ((pairs ((r.drop 1).take 6)).take r[0]!)).1 &&
+    r[8]! == (tilesSpec 0 ((pairs ((r.drop 1).take 6)).take r[0]!)).2) = true := by decide
+
+/-- An accepted shape's element count is the true product of its dimensions. -/
+theorem shape_elems (rank : Nat) (ds : List Nat) (p : Nat) (h : shapeSpec rank ds = (true, p)) :
+    p = prod (ds.take rank) ∧ p ≤ maxU := by
+  unfold shapeSpec at h
+  split at h
+  · rename_i q hq
+    simp only [Prod.mk.injEq] at h
+    obtain ⟨-, rfl⟩ := h
+    have := shape_exact (ds.take rank) 1 q (by simp [maxU]) hq
+    simpa using this
+  · simp at h
+
+/-- A walk that passes every range is the tiling loop accepting them. -/
+theorem tiles_accept : ∀ (rs : List (Nat × Nat)) (c d : Nat),
+    tilesSpec c rs = (rs.length, d) → tileRun c rs = some d := by
+  intro rs
+  induction rs with
+  | nil => intro c d h; simp only [tilesSpec, Prod.mk.injEq] at h; simp [tileRun, h.2]
+  | cons r rs ih =>
+    intro c d h
+    simp only [tilesSpec] at h
+    split at h
+    · rename_i hr
+      simp only [List.length_cons, Prod.mk.injEq, Nat.add_right_cancel_iff] at h
+      simp only [tileRun, hr, if_true]
+      exact ih _ d (Prod.ext h.1 h.2)
+    · simp at h
+
+/-- The parser's acceptance: every range passed axl_st_range_ok (inside the
+data section of ds bytes), the walk passed all of them and stopped at ds.
+Then the ranges partition the data section. -/
+theorem tiles_partition (rs : List (Nat × Nat)) (ds : Nat) (hds : ds ≤ maxU)
+    (hin : ∀ r ∈ rs, r.1 + r.2 ≤ ds) (h : tilesSpec 0 rs = (rs.length, ds)) :
+    (rs.map Prod.snd).sum = ds ∧ rs.Pairwise (fun x y => x.1 + x.2 ≤ y.1) := by
+  have := tiles_exact rs 0 ds hds hin (tiles_accept rs 0 ds h)
+  exact ⟨by simpa using this.1, this.2.2⟩
+
+/-- One entry: an accepted shape and range hold exactly the shape's bytes,
+inside the data section. -/
+theorem entry_bytes (rank : Nat) (dims : List Nat) (p b e ds es : Nat)
+    (hs : shapeSpec rank dims = (true, p)) (hr : rangeOk b e ds p es = true) :
+    e - b = prod (dims.take rank) * es ∧ b ≤ e ∧ e ≤ ds := by
+  have h1 := shape_elems rank dims p hs
+  have h2 := range_bounds b e ds p es hr
+  refine ⟨?_, h2.1, h2.2.1⟩
+  rw [h2.2.2.1, h1.1]
+
 #print axioms headerCoverage
 #print axioms headerEdgeCoverage
 #print axioms mulCoverage
@@ -190,4 +287,14 @@ theorem tiles_exact : ∀ (rs : List (Nat × Nat)) (c ds : Nat), ds ≤ maxU →
 #print axioms tensor_in_file
 #print axioms shape_exact
 #print axioms tiles_exact
+#print axioms shapeCoverage
+#print axioms shapeEdgeCoverage
+#print axioms tilesCoverage
+#print axioms tilesEdgeCoverage
+#print axioms shapeTable
+#print axioms tilesTable
+#print axioms shape_elems
+#print axioms tiles_accept
+#print axioms tiles_partition
+#print axioms entry_bytes
 end AxlSafetensors

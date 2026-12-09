@@ -141,10 +141,13 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
     3 bytes. The array and object parsers move the cursor only through the
     checked `take` and `at_end`.
 
+- `formal/safetensors`, the parser's loops (2026-12-09,
+  [receipt](validation/e4-part5-2026-12-09.md)): the shape product and the
+  tiling walk are exported from `bounds.c` (`axl_st_shape`, `axl_st_tiles`)
+  and tied to the Lean specifications; the parser's remainder is
+  straight-line.
+
 **Next:**
-- Safetensors control flow: CBMC exceeded 6 GB on it. Export its per-entry
-  checks to `bounds.c` and prove them in Lean, as parts 1–3 did, or try
-  another verifier.
 - JSON control flow beyond 3-byte inputs, and `parse_array` and
   `parse_object` under a verifier.
 - CRust: revisit when it supports allocator descriptors passed by `const`

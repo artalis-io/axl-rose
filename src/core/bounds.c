@@ -31,6 +31,24 @@ bool axl_st_tile(uint64_t *cursor, uint64_t begin, uint64_t size) {
     return true;
 }
 
+bool axl_st_shape(uint32_t rank, const uint64_t *dims, uint64_t *elems) {
+    uint64_t p = 1;
+    for (uint32_t d = 0; d < rank; d++) {
+        if (!axl_u64_mul_ok(p, dims[d]))
+            return false;
+        p *= dims[d];
+    }
+    *elems = p;
+    return true;
+}
+
+size_t axl_st_tiles(const axl_st_range *ranges, size_t n, uint64_t *cursor) {
+    size_t i = 0;
+    while (i < n && axl_st_tile(cursor, ranges[i].begin, ranges[i].size))
+        i++;
+    return i;
+}
+
 size_t axl_json_string_end(const unsigned char *s, size_t n) {
     size_t i = 0;
     while (i < n && s[i] != '"') {

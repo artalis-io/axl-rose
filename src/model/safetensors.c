@@ -20,10 +20,9 @@ static int dtype_of(const axl_json *v, axl_dtype *d, uint64_t *elem) {
 }
 
 static int by_begin(const void *a, const void *b) {
-    const axl_tensor *x = a, *y = b;
-    const uint8_t *p = x->data, *q = y->data;
-    if (p != q)
-        return (p > q) - (p < q);
+    const axl_st_range *x = a, *y = b;
+    if (x->begin != y->begin)
+        return (x->begin > y->begin) - (x->begin < y->begin);
     /* Zero-size tensors share a begin with their successor: order them first,
      * so the tiling check does not depend on the header's member order. */
     return (x->size > y->size) - (x->size < y->size);
@@ -52,6 +51,11 @@ axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_
     size_t n = root->u.object.count;
     axl_tensor *t = axl_arena_alloc(arena, (n ? n : 1) * sizeof *t, _Alignof(axl_tensor));
     if (!t)
+        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "safetensors: out of memory");
+    /* Offset ranges, from the arena (released with it on every path). */
+    axl_st_range *ranges =
+        axl_arena_alloc(arena, (n ? n : 1) * sizeof *ranges, _Alignof(axl_st_range));
+    if (!ranges)
         return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "safetensors: out of memory");
     size_t count = 0;
     for (size_t i = 0; i < n; i++) {
@@ -83,15 +87,14 @@ axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_
             return axl_fail(AXL_ERROR_MODEL, "safetensors: rank > 4 for %.*s", (int)m->key_length,
                             m->key);
         x->rank = (uint32_t)sh->u.array.count;
-        uint64_t elems = 1;
-        for (uint32_t d = 0; d < x->rank; d++) {
-            uint64_t dim;
-            if (!axl_json_u64(sh->u.array.items[d], &dim) || !axl_u64_mul_ok(elems, dim))
+        uint64_t elems;
+        for (uint32_t d = 0; d < x->rank; d++)
+            if (!axl_json_u64(sh->u.array.items[d], &x->shape[d]))
                 return axl_fail(AXL_ERROR_MODEL, "safetensors: bad shape for %.*s",
                                 (int)m->key_length, m->key);
-            x->shape[d] = dim;
-            elems *= dim;
-        }
+        if (!axl_st_shape(x->rank, x->shape, &elems))
+            return axl_fail(AXL_ERROR_MODEL, "safetensors: bad shape for %.*s", (int)m->key_length,
+                            m->key);
         uint64_t b, e;
         if (!axl_json_u64(off->u.array.items[0], &b) || !axl_json_u64(off->u.array.items[1], &e) ||
             !axl_st_range_ok(b, e, data_size, elems, elem))
@@ -103,27 +106,16 @@ axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_
         x->name = m->key;
         x->data = base + b;
         x->size = e - b;
+        ranges[count] = (axl_st_range){b, e - b, count};
         count++;
     }
     /* Ranges must tile the data section exactly: no gaps, overlaps or trailing bytes. */
-    axl_tensor *sorted = axl_calloc(arena->alloc, count ? count : 1, sizeof *sorted);
-    if (!sorted)
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "safetensors: out of memory");
-    memcpy(sorted, t, count * sizeof *t);
-    qsort(sorted, count, sizeof *sorted, by_begin);
+    qsort(ranges, count, sizeof *ranges, by_begin);
     uint64_t cursor = 0;
-    for (size_t i = 0; i < count; i++) {
-        if (!axl_st_tile(&cursor, (uint64_t)((const uint8_t *)sorted[i].data - base),
-                         sorted[i].size)) {
-            /* Format before releasing: the message reads sorted[i]. */
-            axl_status st =
-                axl_fail(AXL_ERROR_MODEL, "safetensors: tensor data has gaps or overlaps near %s",
-                         sorted[i].name);
-            axl_free(arena->alloc, sorted);
-            return st;
-        }
-    }
-    axl_free(arena->alloc, sorted);
+    size_t bad = axl_st_tiles(ranges, count, &cursor);
+    if (bad < count)
+        return axl_fail(AXL_ERROR_MODEL, "safetensors: tensor data has gaps or overlaps near %s",
+                        t[ranges[bad].tensor].name);
     if (cursor != data_size)
         return axl_fail(AXL_ERROR_MODEL, "safetensors: %llu trailing bytes after tensor data",
                         (unsigned long long)(data_size - cursor));
