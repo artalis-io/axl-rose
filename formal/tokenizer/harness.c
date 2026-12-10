@@ -41,6 +41,11 @@
  *
  * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
  */
+#include <math.h>
+/* glibc's isfinite is __builtin_isfinite, which CBMC 6.11 does not model;
+ * tokenizer.c's include of math.h is guarded, so this definition stays. */
+#undef isfinite
+#define isfinite(x) __CPROVER_isfinited(x)
 #ifndef AXL_CHARSMAP_LABELS
 #define AXL_CHARSMAP_LABELS 4
 #endif
