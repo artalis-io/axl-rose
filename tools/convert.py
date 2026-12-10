@@ -105,6 +105,26 @@ def load_reranker(src):
     return out, exp, ["model.safetensors"]
 
 
+def sort_metadata(path, hlen):
+    """Write the header's metadata keys in sorted order, so the bytes are reproducible.
+
+    safetensors serializes __metadata__ from a hash map, whose order varies
+    between runs. The sorted object has the same length, so no offset moves.
+    """
+    with open(path, "r+b") as f:
+        f.seek(8)
+        header = f.read(hlen)
+        meta = json.loads(header)["__metadata__"]
+        prefix = b'{"__metadata__":'
+        compact = {"separators": (",", ":"), "ensure_ascii": True}
+        old = prefix + json.dumps(meta, **compact).encode()
+        new = prefix + json.dumps(dict(sorted(meta.items())), **compact).encode()
+        if not header.startswith(old) or len(old) != len(new):
+            sys.exit("unexpected safetensors header layout")
+        f.seek(8)
+        f.write(new)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", required=True, choices=["bge-m3", "bge-reranker-v2-m3"])
@@ -132,6 +152,7 @@ def main():
         hlen = int.from_bytes(f.read(8), "little")
     if (8 + hlen) % 8:
         sys.exit("header not padded to 8 bytes")
+    sort_metadata(out_model, hlen)
     with safe_open(out_model, "pt") as f:
         for k in f.keys():
             if not torch.equal(f.get_tensor(k), tensors[k]):
