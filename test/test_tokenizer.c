@@ -903,8 +903,8 @@ static int file_exists(const char *p) {
 static void test_model_fenv(const char *dir) {
     axl_model_options o = AXL_MODEL_OPTIONS_INIT;
     o.flags = AXL_LOAD_SKIP_WEIGHT_HASH;
-    axl_model *near = NULL, *down = NULL;
-    CHECK(axl_model_load(dir, &o, &near) == AXL_OK);
+    axl_model *base = NULL, *down = NULL;
+    CHECK(axl_model_load(dir, &o, &base) == AXL_OK);
     fenv_t saved;
     fegetenv(&saved);
     fesetround(FE_DOWNWARD);
@@ -912,8 +912,8 @@ static void test_model_fenv(const char *dir) {
     int mode = fegetround();
     fesetenv(&saved);
     CHECK(s == AXL_OK && mode == FE_DOWNWARD);
-    if (near && down) {
-        const axl_tokenizer *a = axl_model_tokenizer(near), *b = axl_model_tokenizer(down);
+    if (base && down) {
+        const axl_tokenizer *a = axl_model_tokenizer(base), *b = axl_model_tokenizer(down);
         uint32_t n = axl_tokenizer_vocab_size(a), differ = 0;
         for (uint32_t i = 0; i <= n; i++) { /* i == n: the unknown score */
             double x = axl_tokenizer_score(a, i), y = axl_tokenizer_score(b, i);
@@ -922,7 +922,7 @@ static void test_model_fenv(const char *dir) {
         CHECK(differ == 0);
         printf("  axl_model_load under FE_DOWNWARD: %u of %u scores differ\n", differ, n + 1);
     }
-    axl_model_free(near);
+    axl_model_free(base);
     axl_model_free(down);
 }
 
