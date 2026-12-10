@@ -143,7 +143,9 @@ in all. `make formal-check FORMAL_ARGS="--area tokenizer"` (or
 `"--skip tokenizer"`; both repeat) runs a subset, and the log gives each
 area's time. CBMC checks marked `slow` in `checks.json` run only with
 `FORMAL_ARGS="--slow"` (`check_shape_metaspace`: about 19 min and 6–10 GB, and as long again for
-its mutant; the tokenizer area then takes about 53 min). CI runs `json`, `safetensors` and `tokenizer` as jobs of their
+its mutant; the tokenizer area then takes about 53 min). In CI they run on
+demand: `gh workflow run formal-slow.yml` (on ubuntu-24.04, 45 min and a
+peak of 8.6 GB). CI runs `json`, `safetensors` and `tokenizer` as jobs of their
 own and every other area in a fourth, in parallel.
 
 On Linux x86-64, `--fetch` also downloads CBMC; elsewhere install CBMC

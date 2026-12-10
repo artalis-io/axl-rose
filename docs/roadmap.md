@@ -41,7 +41,11 @@ checks every source and artefact hash, generates the golden fixtures and runs
 `make check` with them; the converted files are cached
 ([receipt](validation/e1-models-ci-2026-12-10.md): GCC and the
 floating-point environment test pass for the pinned artefacts; reranker
-worst |d| 3.8e-06 against the FP32 reference). GPU checks need
+worst |d| 3.8e-06 against the FP32 reference). The `models-more` jobs
+restore that cache and run the same suite with clang on x86-64, GCC on
+arm64 Linux and under ThreadSanitizer (pool and caller executor with the
+model). arm64 gives the same canonical forward digest and the same
+3.81e-06 reranker delta as x86-64. GPU checks need
 hardware, so receipts in `docs/validation/` record them.
 
 ## E2. Audits
