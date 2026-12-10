@@ -112,10 +112,13 @@ parser bounds with Lean, and checks the parsers' C code with CBMC. It follows In
   long again, so it is marked `slow`: CI leaves it out, and
   `tools/formal.py --slow` runs it.
   The other shape checks (`check_added_tokens`, `check_normalizer`,
-  `check_post_processor`) are stubbed: their trees exceed the time and
-  memory budget. `test_tokenizer`'s layout sweep applies every single
-  deviation to them on the real files (kinds, strings, numbers, array
-  lengths, members added, removed and renamed). Where the loader indexes a JSON
+  `check_post_processor`) are stubbed and not verified: their trees exceed
+  the time and memory budget. They are covered by exhaustive single-change
+  tests on the two pinned fixtures: `test_tokenizer`'s layout sweep applies
+  every single deviation (kinds, strings, numbers, array lengths, members
+  added, removed and renamed) to the pinned `tokenizer.json` files. A
+  changed fixture needs the sweep rerun; combinations of deviations are not
+  covered. Where the loader indexes a JSON
   array, it reads `u.array.items` into a local first: written as one
   expression, CBMC 6.11 loses the pointer and reports a NULL dereference.
 - **Ownership.** [CRust](crust/README.md) verified only `std_release`, the

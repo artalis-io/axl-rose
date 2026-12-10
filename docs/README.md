@@ -21,6 +21,7 @@
 | [E4 receipt, part 5, 2026-12-09](validation/e4-part5-2026-12-09.md) | The safetensors parser's shape product and tiling walk exported from the C code and tied to the Lean specifications |
 | [E4 receipt, part 6, 2026-12-09](validation/e4-part6-2026-12-09.md) | JSON containers and the safetensors parser's straight-line code under CBMC; metadata no longer left set on a failed parse |
 | [E4 receipt, part 7, 2026-12-10](validation/e4-part7-2026-12-10.md) | The tokenizer.json loader under CBMC: base64, charsmap validation, vocabulary trie, vocabulary loop and build |
+| [E1 receipt, 2026-12-10](validation/e1-models-ci-2026-12-10.md) | Model-backed tests in CI (x86-64 Linux, GCC) on the pinned artefacts: golden encoder, reranker worst 3.8e-06 against FP32, floating-point environment test |
 | [E4 receipt, part 8, 2026-12-10](validation/e4-part8-2026-12-10.md) | check_metaspace under CBMC against an independent pattern; the other tokenizer.json layout checks swept deviation by deviation on the real files |
 | [E5 Windows receipt, 2026-12-08](validation/e5-windows-pool-2026-12-08.md) | Win32 thread pool, the MinGW `FE_DFL_ENV` fix, Windows test harness; model-backed suite on edge with GCC and clang |
 | [E5 receipt, part 2, 2026-12-08](validation/e5-windows-msvc-cuda-2026-12-08.md) | MSVC and clang-cl builds (byte-identical to arm64), Windows DLL and import library for four toolchains, CUDA on Windows (RTX 3090 Ti tolerance gates, memcheck) |

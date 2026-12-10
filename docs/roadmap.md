@@ -38,7 +38,10 @@ Model-backed checks run in CI since 2026-12-10: the `models` job (Linux
 x86-64, GCC) downloads both models at pinned revisions (`tools/models.json`),
 converts them with pinned Python packages (`tools/requirements-models.txt`),
 checks every source and artefact hash, generates the golden fixtures and runs
-`make check` with them; the converted files are cached. GPU checks need
+`make check` with them; the converted files are cached
+([receipt](validation/e1-models-ci-2026-12-10.md): GCC and the
+floating-point environment test pass for the pinned artefacts; reranker
+worst |d| 3.8e-06 against the FP32 reference). GPU checks need
 hardware, so receipts in `docs/validation/` record them.
 
 ## E2. Audits
@@ -170,16 +173,25 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
   trie, the vocabulary loop and `axl_tokenizer_build`, function by function
   on small inputs.
 
-- The JSON layout of tokenizer.json (2026-12-10): CBMC checks
-  `check_metaspace` against an independent pattern on every perturbation of
-  the Metaspace object (`check_shape_metaspace`: about 19 min and more than 6 GB, so it
-  runs locally with `tools/formal.py --slow` rather than in CI;
-  [receipt](validation/e4-part8-2026-12-10.md)). The other three shape
-  checks (`check_added_tokens`, `check_normalizer`, `check_post_processor`)
-  exceed the time and memory budget under CBMC; `test_tokenizer`'s layout
-  sweep applies every single deviation to the real files instead (1,063 for
-  bge-m3, 1,101 for the reranker) and requires each to be rejected, or
-  accepted where the layout allows it.
+- The JSON layout of tokenizer.json (2026-12-10,
+  [receipt](validation/e4-part8-2026-12-10.md)). The two kinds of evidence
+  differ, and the difference matters when a tokenizer fixture changes:
+  - **`check_metaspace`: CBMC-verified locally, within the checked bounds.**
+    It is checked against an independent pattern on every perturbation of
+    the Metaspace object: any kinds, strings up to one byte longer than
+    expected, any member subset plus one unknown member. The check
+    (`check_shape_metaspace`) takes about 19 min and more than 6 GB, so it
+    runs locally with `tools/formal.py --slow`, not in CI. It does not
+    depend on the fixtures.
+  - **`check_added_tokens`, `check_normalizer`, `check_post_processor`:
+    covered by exhaustive single-change tests on the two pinned fixtures,
+    not verified.** CBMC exceeded the time and memory budget on them.
+    `test_tokenizer`'s layout sweep applies every single deviation to the
+    pinned `tokenizer.json` files (1,063 for bge-m3, 1,101 for the
+    reranker) and requires each to be rejected, or accepted where the
+    layout allows it; a planted bug was caught. The coverage is of those
+    two files: a changed or added fixture needs the sweep rerun on it, and
+    combinations of two or more deviations are not covered.
 
 **Next:**
 - CRust: revisit when it supports allocator descriptors passed by `const`
