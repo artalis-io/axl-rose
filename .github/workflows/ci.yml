@@ -9,9 +9,10 @@ permissions:
   contents: read
 
 # Host checks. The model-backed tests (golden encoder, API, reranker) run in
-# the models job on x86-64 Linux; on every other host, and for every GPU
-# check, they run explicitly on reserved hardware and are recorded in
-# docs/validation/.
+# the models jobs on Linux (x86-64 GCC and clang, arm64 GCC, and under
+# ThreadSanitizer); on macOS and Windows, and for every GPU check, they run
+# explicitly on reserved hardware and are recorded in docs/validation/. The
+# CBMC checks marked slow run in formal-slow.yml, on demand.
 jobs:
   host:
     name: Host (${{ matrix.os }}, ${{ matrix.cc }})
@@ -63,6 +64,37 @@ jobs:
         if: steps.models.outputs.cache-hit == 'true'
         run: python3 tools/fetch_models.py --artefacts "$AXL_ARTEFACTS"
       - run: make -j4 all check
+
+  models-more:
+    # The same model-backed tests on the other Linux hosts and under
+    # ThreadSanitizer (the session pool and the caller executor with the
+    # model). They restore the models job's cache and never fetch, so every
+    # host is checked against the same artefacts and golden fixtures.
+    name: Host with models (${{ matrix.os }}, ${{ matrix.name }})
+    needs: models
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, name: clang, run: make -j4 all check CC=clang}
+          - {os: ubuntu-24.04-arm, name: gcc, run: make -j4 all check}
+          # ubuntu-22.04: TSan's shadow mapping and 24.04's mmap randomisation conflict.
+          - {os: ubuntu-22.04, name: tsan, run: make -j4 thread-sanitize CC=clang}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      AXL_ARTEFACTS: ${{ github.workspace }}/.models/artefacts
+      AXL_GOLDEN: ${{ github.workspace }}/.models/golden
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.models
+          key: models-${{ hashFiles('tools/models.json', 'tools/requirements-models.txt', 'tools/fetch_models.py', 'tools/convert.py', 'tools/golden.py', 'tools/golden_rerank.py') }}
+          fail-on-cache-miss: true
+      - name: Check the cached artefacts
+        run: python3 tools/fetch_models.py --artefacts "$AXL_ARTEFACTS"
+      - run: ${{ matrix.run }}
 
   release:
     # ELF hardening of the shipped binaries, and the source package built and

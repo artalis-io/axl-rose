@@ -1,0 +1,27 @@
+name: Formal (slow checks)
+# The CBMC checks marked "slow" in formal/*/checks.json (check_shape_metaspace:
+# about 20 min and 6-10 GB), which ci.yml leaves out. Run on demand:
+#   gh workflow run formal-slow.yml [-f args="--area tokenizer --slow"]
+on:
+  workflow_dispatch:
+    inputs:
+      args:
+        description: formal.py arguments
+        default: --area tokenizer --slow
+permissions:
+  contents: read
+
+jobs:
+  formal-slow:
+    name: formal (${{ inputs.args }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Fetch the pinned proof tools
+        run: python3 tools/formal.py --fetch "$RUNNER_TEMP/formal-tools" >> "$GITHUB_ENV"
+      - name: Check (GNU time reports the largest process's peak memory)
+        run: /usr/bin/time -v make -j4 formal-check FORMAL_ARGS="$FORMAL_ARGS"
+        env:
+          AXL_JAVA: java
+          FORMAL_ARGS: ${{ inputs.args }}
