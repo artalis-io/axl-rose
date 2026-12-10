@@ -437,8 +437,11 @@ void axl_fpenv_default(void) {
 #if defined(AXL_FP_X86)
     control_set(0x1F80); /* SSE: round to nearest, exceptions masked, no FTZ or DAZ */
 #elif defined(AXL_FP_ARM64) || defined(AXL_FP_ARM64_MSVC)
-    /* RMode (round to nearest), FZ and DN cleared */
-    control_set(control_get() & ~((UINT64_C(3) << 22) | (UINT64_C(1) << 24) | (UINT64_C(1) << 25)));
+    /* RMode (round to nearest), FZ and DN cleared, and FEAT_AFP's FIZ, AH and
+     * NEP (bits 0-2; zero where the feature is absent), which C libraries
+     * may keep across FE_DFL_ENV. */
+    control_set(control_get() &
+                ~((UINT64_C(3) << 22) | (UINT64_C(1) << 24) | (UINT64_C(1) << 25) | UINT64_C(7)));
 #endif
 }
 

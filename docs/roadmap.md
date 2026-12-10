@@ -75,7 +75,9 @@ Inkleberry does. Follow-ups they raised:
   2026-12-07 ([report](audits/2026-12-10-c-audit.md)): three low findings
   (vocabulary pieces now capped at 1,024 bytes, `axl_model_load` in the
   default floating-point environment, a documentation error), all fixed with
-  regressions.
+  regressions. Its FEAT_AFP hardening candidate was qualified on
+  spark-7468 and applied separately
+  ([receipt](validation/fpcr-afp-2026-12-10.md)).
 
 ## E3. Release engineering
 

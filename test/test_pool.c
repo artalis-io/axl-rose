@@ -148,6 +148,41 @@ static void test_fpenv_guard(void) {
     printf("fpenv: guard reaches the default environment and restores the caller's\n");
 }
 
+/* FEAT_AFP (Armv8.7): FPCR bits 0-2 are FIZ (flush subnormal inputs to zero),
+ * AH (alternate handling) and NEP (output element preservation). They are
+ * RES0 without the feature, so a write that does not stick means it is
+ * absent and the test is skipped. Where it is present: FIZ really flushes
+ * inputs outside the guard, the guard clears all three bits and keeps
+ * subnormal inputs, and axl_fpenv_leave restores the caller's bits. */
+static void test_fpenv_afp(void) {
+#if (defined(__aarch64__) || defined(_M_ARM64))
+    const uint64_t fiz = 1, afp = 7;
+    uint64_t before = axl_test_fpcr();
+    axl_test_set_fpcr(before | fiz);
+    if (!(axl_test_fpcr() & fiz)) {
+        axl_test_set_fpcr(before);
+        printf("fpenv: FEAT_AFP absent (FPCR.FIZ does not stick), AFP test skipped\n");
+        return;
+    }
+    volatile float tiny = 1e-40f, one = 1.0f; /* subnormal */
+    volatile float flushed = tiny * one;
+    axl_test_set_fpcr(before | afp);
+    CHECK((axl_test_fpcr() & afp) == afp, "AFP: FIZ, AH and NEP did not all stick");
+    axl_fpenv e;
+    axl_fpenv_enter(&e);
+    uint64_t inside = axl_test_fpcr();
+    volatile float kept = tiny * one;
+    axl_fpenv_leave(&e);
+    uint64_t after = axl_test_fpcr();
+    axl_test_set_fpcr(before);
+    CHECK(flushed == 0.0f, "AFP: FIZ set but a subnormal input was not flushed");
+    CHECK((inside & afp) == 0, "guard: FPCR bits 0-2 still %u", (unsigned)(inside & afp));
+    CHECK(kept == 1e-40f, "guard: a subnormal input was flushed (%g)", (double)kept);
+    CHECK((after & afp) == afp, "guard did not restore the caller's FIZ, AH and NEP");
+    printf("fpenv: FEAT_AFP present; guard checked against FIZ, AH and NEP\n");
+#endif
+}
+
 /* ---- allocation failure ------------------------------------------------------------ */
 
 typedef struct {
@@ -208,6 +243,7 @@ int main(void) {
     axl_alloc_init(&A, NULL);
     test_cover();
     test_fpenv_guard();
+    test_fpenv_afp();
     test_fpenv();
     test_alloc_failure();
     if (failures) {
