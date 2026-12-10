@@ -36,8 +36,8 @@ static void skip_ws(parser *ps) {
         ps->p++;
 }
 
-/* The containers move and read the cursor only through at_end and take,
- * which formal/json checks with the leaf parsers (harness.c). */
+/* The containers move and read the cursor only through at_end and take
+ * (a rule formal/json checks, with each function under CBMC). */
 static int at_end(const parser *ps) {
     return ps->p >= ps->end;
 }
@@ -214,6 +214,21 @@ static int key_cmp(const void *a, const void *b) {
     return c ? c : (x->key_length > y->key_length) - (x->key_length < y->key_length);
 }
 
+/* 1 if two of the members share a key, 0 if none do, -1 out of memory
+ * (sorted copy; member order is preserved in the tree). */
+static int duplicate_key(parser *ps, const axl_json_member *members, size_t count) {
+    axl_json_member *tmp = axl_calloc(ps->arena->alloc, count, sizeof *tmp);
+    if (!tmp)
+        return oom(ps), -1;
+    memcpy(tmp, members, count * sizeof *tmp);
+    qsort(tmp, count, sizeof *tmp, key_cmp);
+    int dup = 0;
+    for (size_t i = 1; i < count && !dup; i++)
+        dup = !key_cmp(&tmp[i - 1], &tmp[i]);
+    axl_free(ps->arena->alloc, tmp);
+    return dup;
+}
+
 static axl_json *parse_object(parser *ps) {
     take(ps, '{');
     axl_json *o = node(ps, AXL_JSON_OBJECT);
@@ -252,22 +267,12 @@ static axl_json *parse_object(parser *ps) {
         fail(ps, "expected ',' or '}'");
         goto err;
     }
-    /* Reject duplicate keys (sorted copy; member order is preserved in the tree). */
     if (v.count > 1) {
-        axl_json_member *tmp = axl_calloc(ps->arena->alloc, v.count, sizeof *tmp);
-        if (!tmp) {
-            oom(ps);
+        int dup = duplicate_key(ps, v.items, v.count);
+        if (dup > 0)
+            fail(ps, "duplicate object key");
+        if (dup)
             goto err;
-        }
-        memcpy(tmp, v.items, v.count * sizeof *tmp);
-        qsort(tmp, v.count, sizeof *tmp, key_cmp);
-        for (size_t i = 1; i < v.count; i++)
-            if (!key_cmp(&tmp[i - 1], &tmp[i])) {
-                axl_free(ps->arena->alloc, tmp);
-                fail(ps, "duplicate object key");
-                goto err;
-            }
-        axl_free(ps->arena->alloc, tmp);
     }
     o->u.object.count = v.count;
     o->u.object.members = vec_finish(ps, &v);

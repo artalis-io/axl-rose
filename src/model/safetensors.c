@@ -28,6 +28,48 @@ static int by_begin(const void *a, const void *b) {
     return (x->size > y->size) - (x->size < y->size);
 }
 
+/* One tensor entry m of the header, against the data section [base, base +
+ * data_size): its dtype, shape and data_offsets. On success fills *x and *r,
+ * the entry's byte range, as tensor index. */
+static axl_status tensor_entry(const axl_json_member *m, const uint8_t *base, uint64_t data_size,
+                               size_t index, axl_tensor *x, axl_st_range *r) {
+    const axl_json *dt = axl_json_get(m->value, "dtype"), *sh = axl_json_get(m->value, "shape"),
+                   *off = axl_json_get(m->value, "data_offsets");
+    if (!dt || !sh || !off || m->value->u.object.count != 3 || sh->kind != AXL_JSON_ARRAY ||
+        off->kind != AXL_JSON_ARRAY || off->u.array.count != 2)
+        return axl_fail(AXL_ERROR_MODEL, "safetensors: malformed entry for %.*s",
+                        (int)m->key_length, m->key);
+    uint64_t elem;
+    if (!dtype_of(dt, &x->dtype, &elem))
+        return axl_fail(AXL_ERROR_MODEL, "safetensors: unsupported dtype for %.*s",
+                        (int)m->key_length, m->key);
+    if (sh->u.array.count > 4)
+        return axl_fail(AXL_ERROR_MODEL, "safetensors: rank > 4 for %.*s", (int)m->key_length,
+                        m->key);
+    x->rank = (uint32_t)sh->u.array.count;
+    uint64_t elems;
+    for (uint32_t d = 0; d < x->rank; d++)
+        if (!axl_json_u64(sh->u.array.items[d], &x->shape[d]))
+            return axl_fail(AXL_ERROR_MODEL, "safetensors: bad shape for %.*s", (int)m->key_length,
+                            m->key);
+    if (!axl_st_shape(x->rank, x->shape, &elems))
+        return axl_fail(AXL_ERROR_MODEL, "safetensors: bad shape for %.*s", (int)m->key_length,
+                        m->key);
+    uint64_t b, e;
+    if (!axl_json_u64(off->u.array.items[0], &b) || !axl_json_u64(off->u.array.items[1], &e) ||
+        !axl_st_range_ok(b, e, data_size, elems, elem))
+        return axl_fail(AXL_ERROR_MODEL, "safetensors: bad data_offsets for %.*s",
+                        (int)m->key_length, m->key);
+    if (((uintptr_t)(base + b)) % elem)
+        return axl_fail(AXL_ERROR_MODEL, "safetensors: misaligned tensor %.*s", (int)m->key_length,
+                        m->key);
+    x->name = m->key;
+    x->data = base + b;
+    x->size = e - b;
+    *r = (axl_st_range){b, e - b, index};
+    return AXL_OK;
+}
+
 axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_safetensors *out) {
     *out = (axl_safetensors){0};
     if (file->size < 8)
@@ -57,6 +99,8 @@ axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_
         axl_arena_alloc(arena, (n ? n : 1) * sizeof *ranges, _Alignof(axl_st_range));
     if (!ranges)
         return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "safetensors: out of memory");
+    /* *out is written only on success: a failure leaves it empty. */
+    const axl_json *metadata = NULL;
     size_t count = 0;
     for (size_t i = 0; i < n; i++) {
         const axl_json_member *m = &root->u.object.members[i];
@@ -67,46 +111,14 @@ axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_
                 if (m->value->u.object.members[k].value->kind != AXL_JSON_STRING)
                     return axl_fail(AXL_ERROR_MODEL,
                                     "safetensors: __metadata__ values must be strings");
-            out->metadata = m->value;
+            metadata = m->value;
             continue;
         }
         if (m->key_length == 0 || memchr(m->key, 0, m->key_length))
             return axl_fail(AXL_ERROR_MODEL, "safetensors: invalid tensor name");
-        const axl_json *dt = axl_json_get(m->value, "dtype"), *sh = axl_json_get(m->value, "shape"),
-                       *off = axl_json_get(m->value, "data_offsets");
-        if (!dt || !sh || !off || m->value->u.object.count != 3 || sh->kind != AXL_JSON_ARRAY ||
-            off->kind != AXL_JSON_ARRAY || off->u.array.count != 2)
-            return axl_fail(AXL_ERROR_MODEL, "safetensors: malformed entry for %.*s",
-                            (int)m->key_length, m->key);
-        axl_tensor *x = &t[count];
-        uint64_t elem;
-        if (!dtype_of(dt, &x->dtype, &elem))
-            return axl_fail(AXL_ERROR_MODEL, "safetensors: unsupported dtype for %.*s",
-                            (int)m->key_length, m->key);
-        if (sh->u.array.count > 4)
-            return axl_fail(AXL_ERROR_MODEL, "safetensors: rank > 4 for %.*s", (int)m->key_length,
-                            m->key);
-        x->rank = (uint32_t)sh->u.array.count;
-        uint64_t elems;
-        for (uint32_t d = 0; d < x->rank; d++)
-            if (!axl_json_u64(sh->u.array.items[d], &x->shape[d]))
-                return axl_fail(AXL_ERROR_MODEL, "safetensors: bad shape for %.*s",
-                                (int)m->key_length, m->key);
-        if (!axl_st_shape(x->rank, x->shape, &elems))
-            return axl_fail(AXL_ERROR_MODEL, "safetensors: bad shape for %.*s", (int)m->key_length,
-                            m->key);
-        uint64_t b, e;
-        if (!axl_json_u64(off->u.array.items[0], &b) || !axl_json_u64(off->u.array.items[1], &e) ||
-            !axl_st_range_ok(b, e, data_size, elems, elem))
-            return axl_fail(AXL_ERROR_MODEL, "safetensors: bad data_offsets for %.*s",
-                            (int)m->key_length, m->key);
-        if (((uintptr_t)(base + b)) % elem)
-            return axl_fail(AXL_ERROR_MODEL, "safetensors: misaligned tensor %.*s",
-                            (int)m->key_length, m->key);
-        x->name = m->key;
-        x->data = base + b;
-        x->size = e - b;
-        ranges[count] = (axl_st_range){b, e - b, count};
+        s = tensor_entry(m, base, data_size, count, &t[count], &ranges[count]);
+        if (s)
+            return s;
         count++;
     }
     /* Ranges must tile the data section exactly: no gaps, overlaps or trailing bytes. */
@@ -121,6 +133,7 @@ axl_status axl_safetensors_parse(axl_arena *arena, const axl_mapping *file, axl_
                         (unsigned long long)(data_size - cursor));
     out->tensors = t;
     out->count = count;
+    out->metadata = metadata;
     return AXL_OK;
 }
 

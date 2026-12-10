@@ -147,9 +147,6 @@
   "tlc": [],
   "cbmc": {
     "harness": "harness.c",
-    "defines": {
-      "AXL_CBMC_LEN": "3"
-    },
     "sources": {
       "src/core/foundation.c": [
         "-Daxl_fail=axl_fail_library"
@@ -168,29 +165,35 @@
       "--drop-unused-functions",
       "--arrays-uf-always"
     ],
-    "unwind": 5,
     "unwindset": "strlen.0:11",
     "checks": [
       {
-        "function": "check_skip_ws"
+        "function": "check_skip_ws",
+        "length": 16
       },
       {
-        "function": "check_take"
+        "function": "check_take",
+        "length": 16
       },
       {
-        "function": "check_literal"
+        "function": "check_literal",
+        "length": 16
       },
       {
-        "function": "check_vec"
+        "function": "check_vec",
+        "length": 5
       },
       {
-        "function": "check_string"
+        "function": "check_string",
+        "length": 5
       },
       {
-        "function": "check_number"
+        "function": "check_number",
+        "length": 8
       },
       {
         "function": "check_value",
+        "length": 16,
         "replace": [
           "parse_object:contract_container",
           "parse_array:contract_container",
@@ -200,9 +203,36 @@
       },
       {
         "function": "check_parse",
+        "length": 16,
         "replace": [
           "parse_value:contract_value"
         ]
+      },
+      {
+        "function": "check_array",
+        "length": 16,
+        "replace": [
+          "parse_value:contract_value",
+          "vec_push:contract_push",
+          "vec_finish:contract_finish",
+          "skip_ws:contract_ws"
+        ]
+      },
+      {
+        "function": "check_object",
+        "length": 16,
+        "replace": [
+          "parse_value:contract_value",
+          "vec_push:contract_push",
+          "vec_finish:contract_finish",
+          "skip_ws:contract_ws",
+          "parse_string_raw:contract_string",
+          "duplicate_key:contract_duplicate"
+        ]
+      },
+      {
+        "function": "check_duplicate",
+        "length": 3
       }
     ],
     "cursor": {
@@ -217,7 +247,8 @@
         "parse_number",
         "literal",
         "parse_value",
-        "axl_json_parse"
+        "axl_json_parse",
+        "duplicate_key"
       ]
     },
     "mutants": [
@@ -262,6 +293,34 @@
         "from": "    take(ps, '[');\n",
         "to": "    ps->p++;\n",
         "check": "cursor"
+      },
+      {
+        "name": "vec-no-growth",
+        "file": "src/core/json.c",
+        "from": "size_t cap = v->cap ? v->cap * 2 : 8, bytes;",
+        "to": "size_t cap = v->cap ? v->cap : 8, bytes;",
+        "check": "check_vec"
+      },
+      {
+        "name": "array-keeps-scratch",
+        "file": "src/core/json.c",
+        "from": "err:\n    axl_free(ps->arena->alloc, v.items);\n    return NULL;\n}\n\nstatic int key_cmp",
+        "to": "err:\n    return NULL;\n}\n\nstatic int key_cmp",
+        "check": "check_array"
+      },
+      {
+        "name": "object-skips-pair",
+        "file": "src/core/json.c",
+        "from": "    if (v.count > 1) {\n        int dup",
+        "to": "    if (v.count > 2) {\n        int dup",
+        "check": "check_object"
+      },
+      {
+        "name": "duplicate-misses-last",
+        "file": "src/core/json.c",
+        "from": "for (size_t i = 1; i < count && !dup; i++)",
+        "to": "for (size_t i = 1; i + 1 < count && !dup; i++)",
+        "check": "check_duplicate"
       }
     ]
   }

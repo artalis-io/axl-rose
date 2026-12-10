@@ -147,9 +147,16 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
   and tied to the Lean specifications; the parser's remainder is
   straight-line.
 
+- JSON's containers and the safetensors parser's straight-line code by
+  CBMC (2026-12-09, [receipt](validation/e4-part6-2026-12-09.md)):
+  - `parse_array`, `parse_object` and the duplicate-key check are checked
+    directly, and every JSON check runs on longer inputs: 16 bytes for the
+    containers, 8 for numbers, 5 for strings;
+  - `axl_safetensors_parse` and its per-entry checks are checked on every
+    file of up to 16 bytes. CBMC found that a failed parse could leave
+    `out->metadata` set; it is now written only on success.
+
 **Next:**
-- JSON control flow beyond 3-byte inputs, and `parse_array` and
-  `parse_object` under a verifier.
 - CRust: revisit when it supports allocator descriptors passed by `const`
   pointer, arenas and field-projected allocators; or wrap the loader in
   shapes it admits.

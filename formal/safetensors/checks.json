@@ -113,5 +113,77 @@
       "to": "while (i + 1 < n && axl_st_tile("
     }
   ],
-  "tlc": []
+  "tlc": [],
+  "cbmc": {
+    "harness": "harness.c",
+    "sources": {
+      "src/core/json.c": [],
+      "src/core/bounds.c": [],
+      "src/core/foundation.c": [
+        "-Daxl_fail=axl_fail_library"
+      ]
+    },
+    "flags": [
+      "--bounds-check",
+      "--pointer-check",
+      "--pointer-overflow-check",
+      "--unsigned-overflow-check",
+      "--signed-overflow-check",
+      "--pointer-primitive-check",
+      "--memory-leak-check",
+      "--unwinding-assertions",
+      "--no-standard-checks",
+      "--drop-unused-functions"
+    ],
+    "unwindset": "strlen.0:13,memcmp.0:13,memchr.0:13",
+    "checks": [
+      {
+        "function": "check_entry",
+        "length": 16,
+        "unwind": 6,
+        "replace": [
+          "axl_json_u64:contract_u64",
+          "axl_st_shape:contract_shape",
+          "axl_st_range_ok:contract_range"
+        ]
+      },
+      {
+        "function": "check_parse",
+        "length": 16,
+        "unwind": 4,
+        "unwindset": "check_parse.0:17,check_parse.1:9,axl_safetensors_parse.0:9,strlen.0:13,memcmp.0:13,memchr.0:13",
+        "flags": [
+          "--no-array-field-sensitivity"
+        ],
+        "replace": [
+          "axl_json_parse:contract_parse",
+          "tensor_entry:contract_entry",
+          "axl_arena_alloc:contract_alloc"
+        ]
+      }
+    ],
+    "mutants": [
+      {
+        "name": "metadata-on-failure",
+        "file": "src/model/safetensors.c",
+        "from": "            metadata = m->value;\n",
+        "to": "            metadata = m->value;\n            out->metadata = metadata;\n",
+        "check": "check_parse"
+      },
+      {
+        "name": "header-unchecked",
+        "file": "src/model/safetensors.c",
+        "from": "if (!axl_st_header_ok(file->size, hlen))",
+        "to": "if (file->size < 8)",
+        "check": "check_parse"
+      },
+      {
+        "name": "range-unchecked",
+        "file": "src/model/safetensors.c",
+        "from": "        !axl_st_range_ok(b, e, data_size, elems, elem))",
+        "to": "        0)",
+        "check": "check_entry"
+      }
+    ]
+  }
 }

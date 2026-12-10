@@ -1,7 +1,7 @@
 {
-  "scope": "Safetensors.lean: axl_st_header_ok, axl_u64_mul_ok, axl_st_range_ok, axl_st_tile, and the parser's two loops axl_st_shape and axl_st_tiles (src/core/bounds.c) as exported by formal/safetensors/driver.c. axl_safetensors_parse (src/model/safetensors.c) is reviewed for the straight-line remainder: it forms base + begin only after axl_st_range_ok and walks the ranges sorted by begin, then size.",
+  "scope": "Safetensors.lean: axl_st_header_ok, axl_u64_mul_ok, axl_st_range_ok, axl_st_tile, and the parser's two loops axl_st_shape and axl_st_tiles (src/core/bounds.c) as exported by formal/safetensors/driver.c. harness.c: axl_safetensors_parse and tensor_entry (src/model/safetensors.c) under CBMC, with those helpers stubbed to the Lean theorems: every pointer formed, the allocations, the sort, the message index, and the output contract.",
   "files": {
     "src/core/bounds.c": "87459e82e6f194da1d462a1fe521d81fa976adc4c520715148e1d60b970a5aa7",
-    "src/model/safetensors.c": "067b150e243066590b1cd81582253cd7d6ac55719f7ae71add8426242c7fccfe"
+    "src/model/safetensors.c": "397c1b4d2707b1b23c9d4b37f87f1a32f39b9a8343c1466992cf7cee1339cdc8"
   }
 }

@@ -146,7 +146,8 @@ jobs:
     # tool versions and checksums pinned in formal/tools.json.
     runs-on: ubuntu-24.04
     # Every C mutant reruns its area's driver and Lean check (formal/json: ~10 min).
-    timeout-minutes: 45
+    # CBMC adds ~10 min (formal/json ~5 min of checks, each mutant reruns one).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Fetch the pinned proof tools

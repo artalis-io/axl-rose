@@ -12,16 +12,18 @@
  *   on return begin <= old p <= p <= end, and a NULL (or 0) result has set
  *   ps->status while a non-NULL one has left it AXL_OK.
  *
- * The functions that form or read the cursor are checked here: skip_ws,
- * at_end, take, literal, parse_string_raw, parse_number, parse_value and
- * axl_json_parse (and fail, which reads it in each). parse_array and
- * parse_object touch the cursor only through at_end and take, and call
- * parse_value, parse_string_raw, vec_push and vec_finish (check_vec);
- * tools/formal.py checks that no other function of json.c names ps->p.
- * Recursive calls are replaced (goto-instrument --replace-calls) by
- * contract_value and contract_container, which do anything the contract
- * allows, and check_value replaces parse_string_raw and parse_number,
- * checked on their own, the same way.
+ * Every function of json.c's parser is checked: skip_ws, at_end, take,
+ * literal, parse_string_raw, parse_number, parse_value, parse_array,
+ * parse_object, duplicate_key, vec_push, vec_finish and axl_json_parse (and
+ * fail, which reads the cursor in each). A function's callees, checked on
+ * their own, are replaced (goto-instrument --replace-calls) by contract_*
+ * stubs that do anything their contract allows: that is how recursion is cut
+ * and how the containers reach 16 bytes, where unrolling skip_ws, the vector
+ * and the member strings inside every iteration would not fit. Each check
+ * has its own length (formal/json/checks.json: 16 bytes for the containers,
+ * values, literals and whitespace, 8 for numbers, 5 for strings and vector
+ * pushes, 3 members for duplicate_key). tools/formal.py also checks that the
+ * containers touch the cursor only through at_end and take.
  *
  * json.c, the arena and the allocator wrappers (foundation.c) are the
  * library's code. The three functions of bounds.c that json.c calls are
@@ -214,8 +216,9 @@ axl_json *contract_container(parser *ps) {
 }
 
 /* What parse_string_raw may do (check_string): move the cursor forward
- * within the input and return a terminated string from the arena, or fail
- * with an error status. */
+ * within the input and return a terminated string no longer than what it
+ * consumed, or fail with an error status. One buffer stands for every
+ * string, as one node does for every value. */
 int contract_string(parser *ps, const char **out, size_t *out_len);
 
 int contract_string(parser *ps, const char **out, size_t *out_len) {
@@ -224,8 +227,8 @@ int contract_string(parser *ps, const char **out, size_t *out_len) {
     ps->p += k;
     size_t n = nondet_size();
     __CPROVER_assume(n <= k);
-    char *buf = nondet_bool() ? NULL : axl_arena_alloc(ps->arena, n + 1, 1);
-    if (!buf || nondet_bool()) {
+    static char buf[AXL_CBMC_LEN + 1];
+    if (nondet_bool()) {
         axl_status e = (axl_status)nondet_int();
         __CPROVER_assume(e != AXL_OK);
         ps->status = e;
@@ -244,11 +247,21 @@ axl_json *contract_number(parser *ps) {
     return contract_value(ps);
 }
 
-/* vec_push and vec_finish: up to three pushes of pointers or members. */
+/* vec_push and vec_finish: up to AXL_CBMC_LEN pushes of pointers or
+ * members, onto an empty vector or a full one of capacity 1 or 2 (so that
+ * the doubling is reached without eight pushes). */
 void check_vec(void) {
     parser ps = start();
     int members = nondet_bool();
     vec v = {NULL, 0, 0, members ? sizeof(axl_json_member) : sizeof(axl_json *)};
+    size_t full = nondet_size();
+    __CPROVER_assume(full <= 2);
+    if (full) {
+        v.items = malloc(full * v.elem);
+        __CPROVER_assume(v.items != NULL);
+        memset(v.items, 0, full * v.elem);
+        v.count = v.cap = full;
+    }
     axl_json_member item;
     memset(&item, 0, sizeof item);
     size_t pushes = nondet_size();
@@ -331,6 +344,135 @@ void check_parse(void) {
     axl_json *out = (axl_json *)&arena;
     axl_status s = axl_json_parse(&arena, (const char *)ps.begin, length, "harness", &out);
     __CPROVER_assert((s == AXL_OK) == (out != NULL), "status agrees with the result");
+    axl_arena_free(&arena);
+    free((void *)text);
+}
+
+/* What skip_ws may do (check_skip_ws): move the cursor forward within the
+ * input. */
+void contract_ws(parser *ps);
+
+void contract_ws(parser *ps) {
+    size_t k = nondet_size();
+    __CPROVER_assume(k <= (size_t)(ps->end - ps->p));
+    ps->p += k;
+}
+
+/* What vec_push may do (check_vec): append one element, or fail with the
+ * status set and the vector unchanged. The elements' bytes are not modelled
+ * (parse_array and parse_object only hand the vector on): the scratch is a
+ * one-byte block allocated on the first push, so that a caller that loses it
+ * leaks. */
+int contract_push(parser *ps, vec *v, const void *item);
+
+int contract_push(parser *ps, vec *v, const void *item) {
+    (void)item;
+    __CPROVER_assert(v->count < SIZE_MAX, "push count fits");
+    if (nondet_bool()) {
+        ps->status = AXL_ERROR_OUT_OF_MEMORY;
+        return 0;
+    }
+    if (!v->items) {
+        v->items = malloc(1);
+        __CPROVER_assume(v->items != NULL);
+    }
+    v->count++;
+    return 1;
+}
+
+/* What vec_finish may do (check_vec): release the scratch and return the
+ * copy, or NULL with the status set. */
+void *contract_finish(parser *ps, vec *v);
+
+void *contract_finish(parser *ps, vec *v) {
+    free(v->items);
+    v->items = NULL;
+    if (v->count && nondet_bool()) {
+        ps->status = AXL_ERROR_OUT_OF_MEMORY;
+        return NULL;
+    }
+    static axl_json_member copy;
+    return v->count ? &copy : NULL;
+}
+
+/* What duplicate_key may do (check_duplicate): 1 with the status untouched,
+ * 0, or -1 with the status set. unique records the count it last found free
+ * of duplicates. */
+static size_t unique;
+
+int contract_duplicate(parser *ps, const axl_json_member *members, size_t count);
+
+int contract_duplicate(parser *ps, const axl_json_member *members, size_t count) {
+    (void)members;
+    __CPROVER_assert(count > 1, "duplicates looked for among two or more");
+    int r = nondet_int();
+    __CPROVER_assume(r >= -1 && r <= 1);
+    if (r < 0)
+        ps->status = AXL_ERROR_OUT_OF_MEMORY;
+    if (r == 0)
+        unique = count;
+    return r;
+}
+
+/* Entered on '[': parse_value, vec_push and vec_finish by their contracts. */
+void check_array(void) {
+    parser ps = start();
+    __CPROVER_assume(ps.p < ps.end && *ps.p == '[');
+    const unsigned char *old = ps.p;
+    int depth = ps.depth;
+    axl_json *a = parse_array(&ps);
+    __CPROVER_assert(ps.depth == depth, "depth unchanged");
+    if (a)
+        __CPROVER_assert(a->kind == AXL_JSON_ARRAY &&
+                             (a->u.array.items != NULL) == (a->u.array.count != 0),
+                         "an array holds its items");
+    finish(&ps, old, a != NULL);
+}
+
+/* Entered on '{': parse_value, parse_string_raw, vec_push, vec_finish and
+ * duplicate_key by their contracts. */
+void check_object(void) {
+    parser ps = start();
+    __CPROVER_assume(ps.p < ps.end && *ps.p == '{');
+    const unsigned char *old = ps.p;
+    int depth = ps.depth;
+    axl_json *o = parse_object(&ps);
+    __CPROVER_assert(ps.depth == depth, "depth unchanged");
+    if (o) {
+        __CPROVER_assert(o->kind == AXL_JSON_OBJECT &&
+                             (o->u.object.members != NULL) == (o->u.object.count != 0),
+                         "an object holds its members");
+        __CPROVER_assert(o->u.object.count < 2 || unique == o->u.object.count,
+                         "an object's keys were found distinct");
+    }
+    finish(&ps, old, o != NULL);
+}
+
+/* duplicate_key on up to AXL_CBMC_LEN members whose keys are slices of one
+ * buffer: 1 exactly when two keys are equal. */
+void check_duplicate(void) {
+    parser ps = start();
+    size_t count = nondet_size();
+    __CPROVER_assume(count > 1 && count <= AXL_CBMC_LEN);
+    static char keys[AXL_CBMC_LEN];
+    for (size_t i = 0; i < AXL_CBMC_LEN; i++)
+        keys[i] = (char)nondet_uchar();
+    axl_json_member m[AXL_CBMC_LEN];
+    for (size_t i = 0; i < count; i++) {
+        size_t at = nondet_size(), n = nondet_size();
+        __CPROVER_assume(at <= AXL_CBMC_LEN && n <= AXL_CBMC_LEN - at);
+        m[i].key = keys + at;
+        m[i].key_length = n;
+        m[i].value = NULL;
+    }
+    int same = 0;
+    for (size_t i = 0; i < count; i++)
+        for (size_t j = i + 1; j < count; j++)
+            same |=
+                m[i].key_length == m[j].key_length && !memcmp(m[i].key, m[j].key, m[i].key_length);
+    int r = duplicate_key(&ps, m, count);
+    __CPROVER_assert(r < 0 ? ps.status != AXL_OK : ps.status == AXL_OK && r == same,
+                     "duplicate exactly when two keys are equal");
     axl_arena_free(&arena);
     free((void *)text);
 }

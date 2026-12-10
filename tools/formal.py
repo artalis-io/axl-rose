@@ -323,15 +323,16 @@ def cbmc_tools():
     return cbmc, cbmc.parent / 'goto-cc', cbmc.parent / 'goto-instrument'
 
 
-def cbmc_build(area, cfg, src_root, output, record, tag):
+def cbmc_build(area, cfg, src_root, output, record, tag, length):
     """The area's harness and sources, from the tree at src_root, as one goto
-    program."""
+    program whose inputs are at most length bytes (AXL_CBMC_LEN)."""
     _, goto_cc, _ = cbmc_tools()
     c = cfg['cbmc']
     includes = ['-D_FORTIFY_SOURCE=0', '-I', src_root / 'include', '-I', src_root / 'src/core',
                 '-I', src_root / 'src/model']
     objects = []
-    units = [(FORMAL / area / c['harness'], ['-D%s=%s' % kv for kv in c.get('defines', {}).items()])]
+    tag = '%s-%d' % (tag, length)
+    units = [(FORMAL / area / c['harness'], ['-DAXL_CBMC_LEN=%d' % length])]
     units += [(src_root / f, flags) for f, flags in c['sources'].items()]
     for i, (source, flags) in enumerate(units):
         obj = output / ('%s-%d.o' % (tag, i))
@@ -358,9 +359,14 @@ def cbmc_run(area, cfg, program, check, output, record, tag):
         if result.returncode:
             fail('%s: goto-instrument failed for %s' % (area, check['function']),
                  result.stdout + result.stderr)
+    # Every loop runs at most length + 1 times unless the check says
+    # otherwise; --unwinding-assertions proves that the bounds are enough.
+    unwind = check.get('unwind', check['length'] + 2)
+    unwindset = check.get('unwindset', c['unwindset'])
     result = record('cbmc-%s-%s' % (tag, check['function']),
                     [cbmc, target, '--function', check['function']] + c['flags'] +
-                    ['--unwind', str(c['unwind']), '--unwindset', c['unwindset']], timeout=3600)
+                    check.get('flags', []) + ['--unwind', str(unwind), '--unwindset', unwindset],
+                    timeout=3600)
     log = result.stdout + result.stderr
     counts = re.search(r'\*\* (\d+) of (\d+) failed', log)
     return result.returncode, log, (int(counts.group(2)) if counts else None)
@@ -373,22 +379,26 @@ def check_cbmc(area, cfg, output, record):
     if version.returncode or not version.stdout.startswith(want + ' '):
         fail('CBMC is not version ' + want, version.stdout + version.stderr)
     c = cfg['cbmc']
-    rule = c['cursor']
-    text = (ROOT / rule['file']).read_text(encoding='utf-8')
-    bad = cursor_offenders(text, rule)
-    if bad:
-        fail('%s: %s names the cursor outside the checked functions: %s' % (area, rule['file'], bad))
-    program = cbmc_build(area, cfg, ROOT, output, record, 'tree')
-    results = {'version': version.stdout.strip(), 'length': c['defines'].get('AXL_CBMC_LEN'),
-               'checks': [], 'mutants': []}
+    rule = c.get('cursor')
+    if rule:
+        text = (ROOT / rule['file']).read_text(encoding='utf-8')
+        bad = cursor_offenders(text, rule)
+        if bad:
+            fail('%s: %s names the cursor outside the checked functions: %s' %
+                 (area, rule['file'], bad))
+    programs = {}
+    results = {'version': version.stdout.strip(), 'checks': [], 'mutants': []}
     for check in c['checks']:
+        n = check['length']
+        if n not in programs:
+            programs[n] = cbmc_build(area, cfg, ROOT, output, record, 'tree', n)
         start = time.monotonic()
-        code, log, total = cbmc_run(area, cfg, program, check, output, record, 'tree')
+        code, log, total = cbmc_run(area, cfg, programs[n], check, output, record, 'tree-%d' % n)
         if code or 'VERIFICATION SUCCESSFUL' not in log:
             fail('%s: CBMC check %s failed' % (area, check['function']), log)
-        results['checks'].append({'function': check['function'], 'properties': total,
+        results['checks'].append({'function': check['function'], 'length': n, 'properties': total,
                                   'seconds': round(time.monotonic() - start, 1)})
-        print('  CBMC %s: %s properties hold' % (check['function'], total))
+        print('  CBMC %s (%d bytes): %s properties hold' % (check['function'], n, total))
     for m in c.get('mutants', []):
         d = output / ('cbmc-mutant-' + m['name'])
         shutil.copytree(ROOT / 'src', d / 'src')
@@ -404,8 +414,8 @@ def check_cbmc(area, cfg, output, record):
                 fail('%s: the cursor rule accepted mutant %s' % (area, m['name']))
             print('  CBMC mutant %s: refused by the cursor rule' % m['name'])
         else:
-            mutant = cbmc_build(area, cfg, d, d, record, 'mutant-' + m['name'])
             check = next(x for x in c['checks'] if x['function'] == m['check'])
+            mutant = cbmc_build(area, cfg, d, d, record, 'mutant-' + m['name'], check['length'])
             code, log, _ = cbmc_run(area, cfg, mutant, check, d, record, 'mutant-' + m['name'])
             if 'VERIFICATION FAILED' not in log:
                 fail('%s: CBMC did not reject mutant %s in %s' % (area, m['name'], m['check']), log)
