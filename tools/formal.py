@@ -498,7 +498,8 @@ def main():
     report = {'passed': False, 'lean_version': version.stdout.strip(),
               'tlc_sha256': p['tlc']['sha256'], 'runner_sha256': sha256(__file__), 'areas': {}}
     for area in selected:
-        print('formal/%s' % area)
+        print('formal/%s' % area, flush=True)
+        started = time.monotonic()
         cfg = json.loads((FORMAL / area / 'checks.json').read_text(encoding='utf-8'))
         out = output / area
         out.mkdir()
@@ -529,6 +530,8 @@ def main():
             entry['tlc'] = check_tlc(area, cfg['tla'], cfg['tlc'], java, jar, out, record)
         if cfg.get('cbmc'):
             entry['cbmc'] = check_cbmc(area, cfg, out, record)
+        entry['seconds'] = round(time.monotonic() - started, 1)
+        print('  formal/%s: %.0f s' % (area, entry['seconds']), flush=True)
         report['areas'][area] = entry
     report['passed'] = True
     (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')

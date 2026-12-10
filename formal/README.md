@@ -131,9 +131,10 @@ C mutants repeats the scan. On macOS arm64 the JSON CBMC checks take about
 5 min and peak near 4.5 GB (`check_duplicate`), the safetensors checks
 about 1 min and the tokenizer checks about 7 min (`check_trie`: 3.5 min);
 each CBMC mutant reruns its check, so the tokenizer area takes about 19 min
-in all. `make formal-check FORMAL_ARGS="--skip tokenizer"` (or
-`"--area tokenizer"`) runs a subset; CI runs the two halves as parallel
-jobs.
+in all. `make formal-check FORMAL_ARGS="--area tokenizer"` (or
+`"--skip tokenizer"`; both repeat) runs a subset, and the log gives each
+area's time. CI runs `json`, `safetensors` and `tokenizer` as jobs of their
+own and every other area in a fourth, in parallel.
 
 On Linux x86-64, `--fetch` also downloads CBMC; elsewhere install CBMC
 6.11.0 (for example `brew install cbmc`) and set `AXL_CBMC`.
