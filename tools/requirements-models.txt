@@ -1,0 +1,9 @@
+# The reference environment for tools/convert.py, golden.py and golden_rerank.py,
+# as pinned in artalis-io/docintel-qualification reference/requirements.lock.
+# torch comes from the CPU wheel index (https://download.pytorch.org/whl/cpu).
+torch==2.15.0
+transformers==5.26.0
+tokenizers==0.23.3
+safetensors==0.8.0
+huggingface-hub==2.6.0
+numpy==2.5.5

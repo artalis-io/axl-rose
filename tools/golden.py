@@ -12,7 +12,7 @@ identical weights. Saved per case (safetensors):
   sparse_token      float32 [n]       relu(sparse_linear(h_t)) per position
   sparse_ids/_w     int32/float32     max-pooled per token id, specials and w<=0 removed
 
-Usage: golden.py --artefact DIR(bge-m3) --out DIR [--threads 8]
+Usage: golden.py --artefact DIR(bge-m3) --out DIR [--threads 8] [--case NAME ...]
 """
 
 import argparse
@@ -65,6 +65,7 @@ def main():
     ap.add_argument("--artefact", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--case", nargs="+", help="generate only these cases (default: all)")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     torch.use_deterministic_algorithms(True)
@@ -84,6 +85,11 @@ def main():
         "mixed_2048": ids_for(long_text(16000), 2048),
         "long_8192": ids_for(long_text(80000), 8192),
     }
+    if a.case:
+        unknown = sorted(set(a.case) - set(cases))
+        if unknown:
+            raise SystemExit(f"unknown cases: {unknown}")
+        cases = {k: v for k, v in cases.items() if k in a.case}
     a.out.mkdir(parents=True, exist_ok=True)
     manifest = {"artefact_model_sha256": json.loads((a.artefact / "axl-manifest.json").read_text())["files"],
                 "torch": torch.__version__, "threads": a.threads, "cases": {}}

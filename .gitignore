@@ -4,6 +4,7 @@
 *.so
 *.dylib
 /models/
+/.models/
 .venv/
 __pycache__/
 /build-asan/

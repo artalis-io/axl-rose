@@ -8,9 +8,10 @@ on:
 permissions:
   contents: read
 
-# Host checks only. Model-backed tests (golden encoder, API, reranker) need
-# external artefacts and skip here; they, and every GPU check, run explicitly
-# on reserved hardware and are recorded in docs/validation/.
+# Host checks. The model-backed tests (golden encoder, API, reranker) run in
+# the models job on x86-64 Linux; on every other host, and for every GPU
+# check, they run explicitly on reserved hardware and are recorded in
+# docs/validation/.
 jobs:
   host:
     name: Host (${{ matrix.os }}, ${{ matrix.cc }})
@@ -27,6 +28,41 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - run: make -j4 CC=${{ matrix.cc }} CXX=${{ matrix.cxx }} all check
       - run: make CC=${{ matrix.cc }} CXX=${{ matrix.cxx }} abi-check install-check
+
+  models:
+    # The model-backed tests on x86-64 Linux, the floating-point environment
+    # tests with the model among them. The pinned models are downloaded,
+    # converted and checked byte for byte against tools/models.json; the golden
+    # fixtures are regenerated from the FP32 reference (cases up to 512 tokens,
+    # the ones `make check` reads). Both are cached until those tools change.
+    name: Host with models (ubuntu-24.04, gcc)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      AXL_ARTEFACTS: ${{ github.workspace }}/.models/artefacts
+      AXL_GOLDEN: ${{ github.workspace }}/.models/golden
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - id: models
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.models
+          key: models-${{ hashFiles('tools/models.json', 'tools/requirements-models.txt', 'tools/fetch_models.py', 'tools/convert.py', 'tools/golden.py', 'tools/golden_rerank.py') }}
+      - if: steps.models.outputs.cache-hit != 'true'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Fetch, convert and check the models; generate the golden fixtures
+        if: steps.models.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r tools/requirements-models.txt
+          python tools/fetch_models.py --artefacts "$AXL_ARTEFACTS" --golden "$AXL_GOLDEN" \
+            --cases empty en_short hu_short multilingual hu_512
+      - name: Check the cached artefacts
+        if: steps.models.outputs.cache-hit == 'true'
+        run: python3 tools/fetch_models.py --artefacts "$AXL_ARTEFACTS"
+      - run: make -j4 all check
 
   release:
     # ELF hardening of the shipped binaries, and the source package built and
