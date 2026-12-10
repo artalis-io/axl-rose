@@ -463,6 +463,7 @@ def main():
     ap.add_argument('--build', default='build')
     ap.add_argument('--output')
     ap.add_argument('--area', action='append')
+    ap.add_argument('--skip', action='append', default=[], help='leave out this area')
     ap.add_argument('--regenerate', action='store_true')
     ap.add_argument('--review', action='store_true')
     ap.add_argument('--fetch')
@@ -471,10 +472,10 @@ def main():
         return fetch(args.fetch)
     if args.review:
         return review()
-    selected = args.area or areas()
+    selected = [a for a in (args.area or areas()) if a not in args.skip]
     if args.regenerate:
         for area in selected:
-            cfg = json.loads((FORMAL / area / 'checks.json').read_text(encoding='utf-8'))['lean']
+            cfg = json.loads((FORMAL / area / 'checks.json').read_text(encoding='utf-8')).get('lean', {})
             if not cfg.get('data'):
                 continue
             text, _ = regenerated(area, args.build)
@@ -510,16 +511,18 @@ def main():
         mapping = source_check(area)
         entry = {'source_map': mapping,
                  'inputs': {f.name: sha256(f) for f in sorted((FORMAL / area).iterdir()) if f.is_file()}}
-        if cfg['lean'].get('data'):
+        lean_cfg = cfg.get('lean', {})
+        if lean_cfg.get('data'):
             text, driver = regenerated(area, args.build)
             committed = (FORMAL / area / cfg['lean']['data']).read_text(encoding='utf-8')
             if text != committed:
                 fail('%s: %s differs from what the C code exports; run tools/formal.py --regenerate '
                      'and review' % (area, cfg['lean']['data']))
             entry['driver_sha256'] = sha256(driver)
-        entry['lean'] = check_lean(area, cfg['lean'], lean, out, record)
-        print('  Lean: %d theorems%s' % (len(cfg['lean']['theorems']),
-                                         ', missing row rejected' if cfg['lean'].get('data') else ''))
+        if lean_cfg:  # an area may be checked by CBMC alone
+            entry['lean'] = check_lean(area, lean_cfg, lean, out, record)
+            print('  Lean: %d theorems%s' % (len(lean_cfg['theorems']),
+                                             ', missing row rejected' if lean_cfg.get('data') else ''))
         if cfg.get('c_mutants'):
             entry['c_mutants'] = check_c_mutants(area, cfg, lean_command(lean), out, record)
         if cfg.get('tlc'):

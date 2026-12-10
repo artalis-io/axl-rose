@@ -83,9 +83,11 @@ static bool keys_exactly(const axl_json *obj, const char *const *keys, size_t n_
     for (size_t i = 0; i < obj->u.object.count; i++) {
         const axl_json_member *m = &obj->u.object.members[i];
         size_t k = 0;
-        for (; k < n_total; k++)
-            if (strlen(keys[k]) == m->key_length && !memcmp(keys[k], m->key, m->key_length))
+        for (; k < n_total; k++) {
+            size_t n = strlen(keys[k]);
+            if (n == m->key_length && !memcmp(keys[k], m->key, n))
                 break;
+        }
         if (k == n_total)
             return false;
         if (k < n_required)
@@ -224,6 +226,12 @@ static inline size_t da_offset(uint32_t u) {
     return (size_t)(u >> 10) << ((u & (1u << 9)) >> 6);
 }
 
+/* The labels a state's children can carry: every byte but NUL. A formal
+ * harness narrows the alphabet to keep its arrays small. */
+#ifndef AXL_CHARSMAP_LABELS
+#define AXL_CHARSMAP_LABELS 256
+#endif
+
 /* Checks every array index and string offset reachable by
  * common_prefix_search from any byte key, so lookups cannot go out of bounds.
  * The walk is over trie states, visited once each: O(units * 255). */
@@ -241,7 +249,7 @@ static axl_status charsmap_validate(axl_arena *arena, const uint32_t *a, size_t 
     stack[sp++] = da_offset(a[0]); /* root state */
     while (sp) {
         size_t st = stack[--sp];
-        for (unsigned c = 1; c < 256; c++) {
+        for (unsigned c = 1; c < AXL_CHARSMAP_LABELS; c++) {
             size_t p = st ^ c;
             if (p >= n) {
                 s = axl_fail(AXL_ERROR_MODEL,
@@ -489,8 +497,9 @@ static bool check_added_tokens(const axl_json *v) {
         return false;
     static const char *const keys[] = {"id",     "content",    "single_word", "lstrip",
                                        "rstrip", "normalized", "special"};
+    axl_json *const *items = v->u.array.items;
     for (size_t i = 0; i < 5; i++) {
-        const axl_json *e = v->u.array.items[i];
+        const axl_json *e = items[i];
         uint64_t id;
         if (!keys_exactly(e, keys, 7, 7) || !axl_json_u64(axl_json_get(e, "id"), &id) ||
             id != control_id[i] ||
@@ -581,12 +590,13 @@ static bool template_special(const axl_json *st, const char *name, uint64_t want
     static const char *const keys[] = {"id", "ids", "tokens"};
     const axl_json *x = axl_json_get(st, name), *ids = axl_json_get(x, "ids"),
                    *tok = axl_json_get(x, "tokens");
+    if (!keys_exactly(x, keys, 3, 3) || !axl_json_is_string(axl_json_get(x, "id"), name) || !ids ||
+        ids->kind != AXL_JSON_ARRAY || ids->u.array.count != 1 || !tok ||
+        tok->kind != AXL_JSON_ARRAY || tok->u.array.count != 1)
+        return false;
+    axl_json *const *id_items = ids->u.array.items, *const *tok_items = tok->u.array.items;
     uint64_t id;
-    return keys_exactly(x, keys, 3, 3) && axl_json_is_string(axl_json_get(x, "id"), name) && ids &&
-           ids->kind == AXL_JSON_ARRAY && ids->u.array.count == 1 &&
-           axl_json_u64(ids->u.array.items[0], &id) && id == want && tok &&
-           tok->kind == AXL_JSON_ARRAY && tok->u.array.count == 1 &&
-           axl_json_is_string(tok->u.array.items[0], name);
+    return axl_json_u64(id_items[0], &id) && id == want && axl_json_is_string(tok_items[0], name);
 }
 
 static bool check_post_processor(const axl_json *v) {
@@ -608,6 +618,44 @@ static bool check_post_processor(const axl_json *v) {
            template_item(p[3], "SpecialToken", "</s>") && template_item(p[4], "Sequence", "B") &&
            template_item(p[5], "SpecialToken", "</s>") && template_special(st, "<s>", 0) &&
            template_special(st, "</s>", 2);
+}
+
+/* The vocabulary's entries: each piece's score, and the trie keys of every
+ * piece but the control pieces, which must sit at their ids. *min_score is
+ * the lowest score, which must be finite. */
+static axl_status vocab_load(const axl_json *vocab, double *score, piece_key *keys, size_t *nk,
+                             double *min_score) {
+    axl_json *const *entries = vocab->u.array.items;
+    size_t nv = vocab->u.array.count, n = 0, ci = 0;
+    double lowest = INFINITY;
+    for (size_t i = 0; i < nv; i++) {
+        const axl_json *e = entries[i];
+        if (e->kind != AXL_JSON_ARRAY || e->u.array.count != 2)
+            return axl_fail(AXL_ERROR_MODEL, "tokenizer.json: malformed vocabulary entry %zu", i);
+        axl_json *const *pair = e->u.array.items;
+        const axl_json *p = pair[0];
+        if (p->kind != AXL_JSON_STRING || pair[1]->kind != AXL_JSON_NUMBER)
+            return axl_fail(AXL_ERROR_MODEL, "tokenizer.json: malformed vocabulary entry %zu", i);
+        double sc = pair[1]->u.number;
+        score[i] = sc;
+        if (sc < lowest)
+            lowest = sc;
+        if (p->u.string.length > UINT32_MAX)
+            return bad("vocabulary piece length");
+        if (ci < 5 && i == control_id[ci]) {
+            if (!str_eq(p, control_piece[ci], strlen(control_piece[ci])))
+                return bad("control piece");
+            ci++;
+            continue; /* literal text: never matched from input */
+        }
+        keys[n++] = (piece_key){(const uint8_t *)p->u.string.data, (uint32_t)p->u.string.length,
+                                (uint32_t)i};
+    }
+    if (!isfinite(lowest))
+        return bad("vocabulary scores");
+    *nk = n;
+    *min_score = lowest;
+    return AXL_OK;
 }
 
 axl_status axl_tokenizer_build(axl_arena *arena, const axl_json *root, axl_tokenizer **out) {
@@ -665,41 +713,11 @@ axl_status axl_tokenizer_build(axl_arena *arena, const axl_json *root, axl_token
         axl_free(arena->alloc, keys);
         return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
     }
-    double min_score = INFINITY;
-    size_t nk = 0, ci = 0;
-    for (size_t i = 0; i < nv; i++) {
-        const axl_json *e = vocab->u.array.items[i];
-        if (e->kind != AXL_JSON_ARRAY || e->u.array.count != 2 ||
-            e->u.array.items[0]->kind != AXL_JSON_STRING ||
-            e->u.array.items[1]->kind != AXL_JSON_NUMBER) {
-            axl_free(arena->alloc, keys);
-            return axl_fail(AXL_ERROR_MODEL, "tokenizer.json: malformed vocabulary entry %zu", i);
-        }
-        const axl_json *p = e->u.array.items[0];
-        double sc = e->u.array.items[1]->u.number;
-        score[i] = sc;
-        if (sc < min_score)
-            min_score = sc;
-        if (p->u.string.length > UINT32_MAX) {
-            axl_free(arena->alloc, keys);
-            return bad("vocabulary piece length");
-        }
-        if (ci < 5 && i == control_id[ci]) {
-            if (!str_eq(p, control_piece[ci], strlen(control_piece[ci]))) {
-                axl_free(arena->alloc, keys);
-                return bad("control piece");
-            }
-            ci++;
-            continue; /* literal text: never matched from input */
-        }
-        keys[nk++] = (piece_key){(const uint8_t *)p->u.string.data, (uint32_t)p->u.string.length,
-                                 (uint32_t)i};
-    }
-    if (!isfinite(min_score)) {
-        axl_free(arena->alloc, keys);
-        return bad("vocabulary scores");
-    }
-    s = trie_build(arena, keys, nk, t);
+    size_t nk = 0;
+    double min_score = 0;
+    s = vocab_load(vocab, score, keys, &nk, &min_score);
+    if (!s)
+        s = trie_build(arena, keys, nk, t);
     axl_free(arena->alloc, keys);
     if (s)
         return s;

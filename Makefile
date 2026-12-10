@@ -208,9 +208,10 @@ $(BUILD)/formal_%: formal/%/driver.c $(STATIC)
 	$(call exe_prep,$@) $(PROGRAM) $< $(call exe_out,$@) $(LINK)
 
 FORMAL_DRIVERS = $(patsubst formal/%/driver.c,$(BUILD)/formal_%,$(wildcard formal/*/driver.c))
+# FORMAL_ARGS selects areas, e.g. "--area tokenizer" or "--skip tokenizer".
 formal-check: $(FORMAL_DRIVERS)
 	rm -rf $(BUILD)/formal-report
-	$(PYTHON) tools/formal.py --build $(BUILD) --output $(BUILD)/formal-report
+	$(PYTHON) tools/formal.py --build $(BUILD) --output $(BUILD)/formal-report $(FORMAL_ARGS)
 
 # clang-format 18.1.8 (CLANG_FORMAT=...) and source boundary checks (tools/lint.py).
 PYTHON ?= python3

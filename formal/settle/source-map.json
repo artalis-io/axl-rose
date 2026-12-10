@@ -1,6 +1,6 @@
 {
   "scope": "Settle.lean: the settling rule of the streaming tokenizer (relax, settle, emit_path in src/model/tokenizer.c) on an abstract lattice. The premises (edge length at most span, positions up to front final) and the conclusion for settle's a0 are checked at run time by the AXL_TOKENIZER_CHECK build in test_tokenizer_stream. The marking walk that computes a0 is a hand model of settle's loop (walk), proved to return a node on the backtrace of every marked position (walk_sound) and composed with settle_sound (settle_walk_sound). Unknown runs: trace's loop (traceStep, groupC), settle's run update (runAdd) and trace's merge of a dropped run (emitRun) are hand models, proved to give Unigram's fused tokens. Checkpoint mode: relax abstracted by Frame and Local, load_segment's replay (checkpoint_replay), and defer_word's restart from base (restart_same, over the Viterbi characterisation of relax in increasing order).",
   "files": {
-    "src/model/tokenizer.c": "4b783ea4be0a04cc12446df10e416cc41af74dab18f33f1536d725dacd5555b9"
+    "src/model/tokenizer.c": "d21281cdf99b1fbed609a4b1ec0c276f151ce8a89ade2a7b9849587a16b88488"
   }
 }

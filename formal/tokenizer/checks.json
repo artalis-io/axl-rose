@@ -1,0 +1,155 @@
+{
+  "cbmc": {
+    "harness": "harness.c",
+    "sources": {
+      "src/core/json.c": [],
+      "src/core/foundation.c": [
+        "-Daxl_fail=axl_fail_library"
+      ]
+    },
+    "flags": [
+      "--bounds-check",
+      "--pointer-check",
+      "--pointer-overflow-check",
+      "--unsigned-overflow-check",
+      "--signed-overflow-check",
+      "--pointer-primitive-check",
+      "--memory-leak-check",
+      "--unwinding-assertions",
+      "--no-standard-checks",
+      "--drop-unused-functions"
+    ],
+    "unwindset": "strlen.0:16,memcmp.0:16",
+    "checks": [
+      {
+        "function": "check_base64",
+        "length": 16,
+        "replace": [
+          "axl_arena_alloc:contract_arena"
+        ]
+      },
+      {
+        "function": "check_validate",
+        "length": 16,
+        "unwind": 7
+      },
+      {
+        "function": "check_load",
+        "length": 16,
+        "unwind": 18,
+        "unwindset": "utf8_len.0:4,utf8_valid.0:13,check_load.0:4,charsmap_load.0:4",
+        "replace": [
+          "b64_decode:contract_b64",
+          "charsmap_validate:contract_validate",
+          "axl_arena_alloc:contract_words"
+        ]
+      },
+      {
+        "function": "check_trie",
+        "length": 16,
+        "unwind": 3,
+        "unwindset": "check_trie.0:5,check_trie.5:6,check_trie.8:4,trie_build.5:6,trie_find.0:4,memcmp.0:4,arena_release.0:5",
+        "flags": [
+          "--object-bits",
+          "10"
+        ],
+        "replace": [
+          "axl_arena_alloc:contract_trie_arena",
+          "axl_malloc:contract_heap"
+        ]
+      },
+      {
+        "function": "check_vocab",
+        "length": 16,
+        "unwind": 7
+      },
+      {
+        "function": "check_keys",
+        "length": 16,
+        "unwind": 5
+      },
+      {
+        "function": "check_build",
+        "length": 16,
+        "unwind": 11,
+        "replace": [
+          "check_added_tokens:contract_added",
+          "check_metaspace:contract_metaspace",
+          "check_post_processor:contract_post",
+          "check_normalizer:contract_normalizer",
+          "charsmap_load:contract_charsmap",
+          "vocab_load:contract_vocab",
+          "trie_build:contract_trie",
+          "keys_exactly:contract_keys",
+          "axl_json_u64:contract_u64",
+          "axl_arena_alloc:contract_arena"
+        ]
+      }
+    ],
+    "mutants": [
+      {
+        "name": "base64-noncanonical",
+        "file": "src/model/tokenizer.c",
+        "check": "check_base64",
+        "from": "if (i + 4 == n && pad && (w & ((1u << (8 * pad)) - 1)))",
+        "to": "if (0)"
+      },
+      {
+        "name": "charsmap-mid-character",
+        "file": "src/model/tokenizer.c",
+        "check": "check_validate",
+        "from": "if (v > norm_n || (v < norm_n && (norm[v] & 0xC0) == 0x80)) {",
+        "to": "if (v > norm_n) {"
+      },
+      {
+        "name": "charsmap-leaf-unchecked",
+        "file": "src/model/tokenizer.c",
+        "check": "check_validate",
+        "from": "            if (next >= n) {",
+        "to": "            if (0) {"
+      },
+      {
+        "name": "charsmap-size-unchecked",
+        "file": "src/model/tokenizer.c",
+        "check": "check_load",
+        "from": "if (trie_size == 0 || trie_size % 4 || trie_size > n - 4)",
+        "to": "if (trie_size == 0 || trie_size % 4)"
+      },
+      {
+        "name": "trie-first-duplicate",
+        "file": "src/model/tokenizer.c",
+        "check": "check_trie",
+        "from": "return a->id < b->id ? -1\n                         : a->id > b->id;",
+        "to": "return a->id > b->id ? -1\n                         : a->id < b->id;"
+      },
+      {
+        "name": "trie-no-sharing",
+        "file": "src/model/tokenizer.c",
+        "check": "check_trie",
+        "from": "while (lcp < m && prev->s[lcp] == k->s[lcp])",
+        "to": "while (0)"
+      },
+      {
+        "name": "vocab-controls-unchecked",
+        "file": "src/model/tokenizer.c",
+        "check": "check_vocab",
+        "from": "if (!str_eq(p, control_piece[ci], strlen(control_piece[ci])))",
+        "to": "if (0)"
+      },
+      {
+        "name": "keys-required-ignored",
+        "file": "src/model/tokenizer.c",
+        "check": "check_keys",
+        "from": "return found_required == n_required;",
+        "to": "return true;"
+      },
+      {
+        "name": "build-keeps-keys",
+        "file": "src/model/tokenizer.c",
+        "check": "check_build",
+        "from": "        s = trie_build(arena, keys, nk, t);\n    axl_free(arena->alloc, keys);\n",
+        "to": "        s = trie_build(arena, keys, nk, t);\n"
+      }
+    ]
+  }
+}
