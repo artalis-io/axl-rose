@@ -2,7 +2,7 @@
 """Formal checks (make formal-check): Lean proofs over tables exported from the
 C code, and TLC model checking, per area of formal/.
 
-  formal.py --build BUILD --output DIR [--area NAME ...]
+  formal.py --build BUILD --output DIR [--area NAME ...] [--skip NAME ...] [--slow]
   formal.py --build BUILD --regenerate     rewrite the *Data.lean tables
   formal.py --review                       re-pin source-map.json after review
   formal.py --fetch DIR                    fetch the pinned TLC and Lean into DIR
@@ -52,6 +52,9 @@ ROOT = Path(__file__).resolve().parents[1]
 FORMAL = ROOT / 'formal'
 ALLOWED_AXIOMS = {'propext', 'Quot.sound', 'Classical.choice'}
 
+
+# Run the CBMC checks marked "slow" (many minutes, several GB); off in CI.
+SLOW = False
 
 def sha256(path):
     h = hashlib.sha256()
@@ -389,6 +392,10 @@ def check_cbmc(area, cfg, output, record):
     programs = {}
     results = {'version': version.stdout.strip(), 'checks': [], 'mutants': []}
     for check in c['checks']:
+        if check.get('slow') and not SLOW:
+            print('  CBMC %s: slow, left out (--slow runs it)' % check['function'])
+            results['checks'].append({'function': check['function'], 'skipped': 'slow'})
+            continue
         n = check['length']
         if n not in programs:
             programs[n] = cbmc_build(area, cfg, ROOT, output, record, 'tree', n)
@@ -415,6 +422,9 @@ def check_cbmc(area, cfg, output, record):
             print('  CBMC mutant %s: refused by the cursor rule' % m['name'])
         else:
             check = next(x for x in c['checks'] if x['function'] == m['check'])
+            if check.get('slow') and not SLOW:
+                print('  CBMC mutant %s: its check is slow, left out' % m['name'])
+                continue
             mutant = cbmc_build(area, cfg, d, d, record, 'mutant-' + m['name'], check['length'])
             code, log, _ = cbmc_run(area, cfg, mutant, check, d, record, 'mutant-' + m['name'])
             if 'VERIFICATION FAILED' not in log:
@@ -465,6 +475,7 @@ def main():
     ap.add_argument('--area', action='append')
     ap.add_argument('--skip', action='append', default=[], help='leave out this area')
     ap.add_argument('--regenerate', action='store_true')
+    ap.add_argument('--slow', action='store_true', help='also run the CBMC checks marked slow')
     ap.add_argument('--review', action='store_true')
     ap.add_argument('--fetch')
     args = ap.parse_args()
@@ -472,6 +483,8 @@ def main():
         return fetch(args.fetch)
     if args.review:
         return review()
+    global SLOW
+    SLOW = args.slow
     selected = [a for a in (args.area or areas()) if a not in args.skip]
     if args.regenerate:
         for area in selected:

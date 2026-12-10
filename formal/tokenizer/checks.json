@@ -69,6 +69,13 @@
         "unwind": 5
       },
       {
+        "function": "check_shape_metaspace",
+        "length": 16,
+        "slow": true,
+        "unwind": 10,
+        "unwindset": "strlen.0:21,memcmp.0:21,strcmp.0:21,shape_node.0:22,shape_free.0:193,shape_set_object.0:9"
+      },
+      {
         "function": "check_build",
         "length": 16,
         "unwind": 11,
@@ -137,11 +144,25 @@
         "to": "if (0)"
       },
       {
+        "name": "vocab-piece-uncapped",
+        "file": "src/model/tokenizer.c",
+        "check": "check_vocab",
+        "from": "if (p->u.string.length > MAX_PIECE_BYTES)",
+        "to": "if (p->u.string.length > UINT32_MAX)"
+      },
+      {
         "name": "keys-required-ignored",
         "file": "src/model/tokenizer.c",
         "check": "check_keys",
         "from": "return found_required == n_required;",
         "to": "return true;"
+      },
+      {
+        "name": "metaspace-split-unchecked",
+        "file": "src/model/tokenizer.c",
+        "check": "check_shape_metaspace",
+        "from": "if (sp && !is_bool(sp, true))",
+        "to": "if (0 && sp)"
       },
       {
         "name": "build-keeps-keys",

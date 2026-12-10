@@ -34,10 +34,12 @@ permissions:
 The workflow also runs on demand (`gh workflow run ci.yml`). Pushes did not
 start runs on 2026-12-07; since 2026-12-08 they do again.
 
-Model-backed and GPU checks need artefacts and hardware, so CI does not run
-them; receipts in `docs/validation/` record them. Open follow-up: a CI job
-with cached converted artefacts, so the golden encoder and reranker tests run
-on every push.
+Model-backed checks run in CI since 2026-12-10: the `models` job (Linux
+x86-64, GCC) downloads both models at pinned revisions (`tools/models.json`),
+converts them with pinned Python packages (`tools/requirements-models.txt`),
+checks every source and artefact hash, generates the golden fixtures and runs
+`make check` with them; the converted files are cached. GPU checks need
+hardware, so receipts in `docs/validation/` record them.
 
 ## E2. Audits
 
@@ -56,11 +58,17 @@ Inkleberry does. Follow-ups they raised:
   ([hardware receipt](validation/hardware-2026-12-08.md)).
 - **Done (2026-12-08):** `test_encoder` with the restored `hu_512` fixture on
   spark-7468. Model-backed checks on x86-64 (edge, native Windows): the AVX2
-  and scalar tiers match the M1 Max NEON output byte for byte. Open: the
-  floating-point environment test on x86-64 Linux with the model. On Windows
+  and scalar tiers match the M1 Max NEON output byte for byte. The
+  floating-point environment test runs with the model on x86-64 Linux in the
+  CI `models` job since 2026-12-10. On Windows
   x86-64 it passes since E5 ([E5 receipt](validation/e5-windows-pool-2026-12-08.md)),
   which also found and fixed a Windows hole in it: with MinGW-w64 on UCRT,
   `fesetenv(FE_DFL_ENV)` is a no-op.
+- **Done (2026-12-10):** the C audit repeated over the changes since
+  2026-12-07 ([report](audits/2026-12-10-c-audit.md)): three low findings
+  (vocabulary pieces now capped at 1,024 bytes, `axl_model_load` in the
+  default floating-point environment, a documentation error), all fixed with
+  regressions.
 
 ## E3. Release engineering
 
@@ -160,8 +168,18 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
   [receipt](validation/e4-part7-2026-12-10.md)): `formal/tokenizer` checks
   the base64 decoder, the charsmap's validation and layout, the vocabulary
   trie, the vocabulary loop and `axl_tokenizer_build`, function by function
-  on small inputs. The shape checks of the JSON layout are stubbed and left
-  to the malformed-input tests.
+  on small inputs.
+
+- The JSON layout of tokenizer.json (2026-12-10): CBMC checks
+  `check_metaspace` against an independent pattern on every perturbation of
+  the Metaspace object (`check_shape_metaspace`: about 19 min and more than 6 GB, so it
+  runs locally with `tools/formal.py --slow` rather than in CI;
+  [receipt](validation/e4-part8-2026-12-10.md)). The other three shape
+  checks (`check_added_tokens`, `check_normalizer`, `check_post_processor`)
+  exceed the time and memory budget under CBMC; `test_tokenizer`'s layout
+  sweep applies every single deviation to the real files instead (1,063 for
+  bge-m3, 1,101 for the reranker) and requires each to be rejected, or
+  accepted where the layout allows it.
 
 **Next:**
 - CRust: revisit when it supports allocator descriptors passed by `const`

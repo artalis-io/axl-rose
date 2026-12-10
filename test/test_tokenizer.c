@@ -628,6 +628,168 @@ static void test_malformed(loaded *L, int model) {
     axl_arena_free(&ar);
 }
 
+/* Every single deviation from the layout sections is rejected: each node of
+ * added_tokens, normalizer, pre_tokenizer, post_processor and decoder is
+ * changed to every other kind; strings gain or lose a byte; numbers move;
+ * arrays get shorter or longer; objects lose, rename or gain a member. The
+ * exceptions are the ones the format allows: Metaspace's optional members
+ * may go, and the charsmap's base64 is checked by formal/tokenizer. This
+ * complements formal/tokenizer's CBMC check of check_metaspace, which over
+ * the other sections exceeded the memory budget. */
+typedef struct {
+    loaded *L;
+    int tried, wrong;
+} sweep;
+
+static void sweep_expect(sweep *w, axl_status want, const char *path, const char *what) {
+    axl_status s = build_with(w->L);
+    w->tried++;
+    if (s != want) {
+        w->wrong++;
+        fprintf(stderr, "  %s: %s gave %d, expected %d\n", path, what, (int)s, (int)want);
+    }
+}
+
+static int optional_member(const char *path, const char *key) {
+    int metaspace = strstr(path, "pre_tokenizer") == path || strstr(path, "decoder") == path;
+    return metaspace && strchr(path, '.') == NULL &&
+           (!strcmp(key, "add_prefix_space") || !strcmp(key, "prepend_scheme") ||
+            !strcmp(key, "split"));
+}
+
+static void sweep_node(sweep *w, axl_json *v, const char *path) {
+    if (strstr(path, "precompiled_charsmap"))
+        return; /* base64 content: formal/tokenizer */
+    axl_json saved = *v;
+    for (int k = AXL_JSON_NULL; k <= AXL_JSON_OBJECT; k++) {
+        if (k == (int)saved.kind)
+            continue;
+        *v = jkind((axl_json_kind)k);
+        if (k == AXL_JSON_STRING)
+            *v = jstr("");
+        sweep_expect(w, AXL_ERROR_MODEL, path, "kind changed");
+    }
+    *v = saved;
+    if (saved.kind == AXL_JSON_STRING) {
+        size_t n = saved.u.string.length;
+        char *b = malloc(n + 2);
+        memcpy(b, saved.u.string.data, n);
+        b[n] = 'x';
+        v->u.string.data = b;
+        v->u.string.length = n + 1;
+        sweep_expect(w, AXL_ERROR_MODEL, path, "string lengthened");
+        if (n) {
+            v->u.string.length = n - 1;
+            sweep_expect(w, AXL_ERROR_MODEL, path, "string shortened");
+            memcpy(b, saved.u.string.data, n);
+            b[n - 1] ^= 1;
+            v->u.string.length = n;
+            sweep_expect(w, AXL_ERROR_MODEL, path, "string's last byte changed");
+        }
+        *v = saved;
+        free(b);
+    } else if (saved.kind == AXL_JSON_NUMBER) {
+        static const double delta[] = {1, -1, 0.5};
+        for (size_t i = 0; i < 3; i++) {
+            v->u.number = saved.u.number + delta[i];
+            sweep_expect(w, AXL_ERROR_MODEL, path, "number changed");
+        }
+        *v = saved;
+    } else if (saved.kind == AXL_JSON_ARRAY) {
+        size_t n = saved.u.array.count;
+        axl_json **items = malloc((n + 1) * sizeof *items);
+        axl_json extra = jkind(AXL_JSON_NULL);
+        memcpy(items, saved.u.array.items, n * sizeof *items);
+        items[n] = &extra;
+        v->u.array.items = items;
+        v->u.array.count = n + 1;
+        sweep_expect(w, AXL_ERROR_MODEL, path, "array lengthened");
+        if (n) {
+            v->u.array.count = n - 1;
+            sweep_expect(w, AXL_ERROR_MODEL, path, "array shortened");
+        }
+        *v = saved;
+        free(items);
+        char sub[256];
+        for (size_t i = 0; i < n; i++) {
+            snprintf(sub, sizeof sub, "%s[%zu]", path, i);
+            sweep_node(w, saved.u.array.items[i], sub);
+        }
+    } else if (saved.kind == AXL_JSON_OBJECT) {
+        size_t n = saved.u.object.count;
+        axl_json_member *m = malloc((n + 1) * sizeof *m);
+        axl_json extra = jkind(AXL_JSON_NULL);
+        memcpy(m, saved.u.object.members, n * sizeof *m);
+        m[n] = (axl_json_member){"x", 1, &extra};
+        v->u.object.members = m;
+        v->u.object.count = n + 1;
+        sweep_expect(w, AXL_ERROR_MODEL, path, "member added");
+        if (optional_member(path, "split")) { /* Metaspace: the optional members it lacks */
+            static const char *const opt[] = {"add_prefix_space", "prepend_scheme", "split"};
+            axl_json always = jstr("always");
+            for (size_t o = 0; o < 3; o++) {
+                if (axl_json_get(&saved, opt[o]))
+                    continue;
+                m[n].key = opt[o];
+                m[n].key_length = strlen(opt[o]);
+                for (int k = AXL_JSON_NULL; k <= AXL_JSON_OBJECT; k++) {
+                    if (k == AXL_JSON_TRUE && o != 1)
+                        continue; /* the right value: below */
+                    extra = k == AXL_JSON_STRING ? jstr("") : jkind((axl_json_kind)k);
+                    sweep_expect(w, AXL_ERROR_MODEL, path, "optional member of a wrong value");
+                }
+                extra = o == 1 ? always : jkind(AXL_JSON_TRUE);
+                sweep_expect(w, AXL_OK, path, "optional member added");
+                extra = o == 1 ? jkind(AXL_JSON_TRUE) : jkind(AXL_JSON_FALSE);
+                sweep_expect(w, AXL_ERROR_MODEL, path, "optional member of a wrong value");
+            }
+            m[n] = (axl_json_member){"x", 1, &extra};
+            extra = jkind(AXL_JSON_NULL);
+        }
+        char sub[256];
+        for (size_t i = 0; i < n; i++) {
+            const axl_json_member *orig = &saved.u.object.members[i];
+            /* remove member i */
+            for (size_t j = 0, k = 0; j < n; j++)
+                if (j != i)
+                    m[k++] = saved.u.object.members[j];
+            v->u.object.count = n - 1;
+            snprintf(sub, sizeof sub, "%s%s%.*s", path, *path ? "." : "", (int)orig->key_length,
+                     orig->key);
+            char key[128];
+            snprintf(key, sizeof key, "%.*s", (int)orig->key_length, orig->key);
+            sweep_expect(w, optional_member(path, key) ? AXL_OK : AXL_ERROR_MODEL, sub,
+                         "member removed");
+            /* rename member i */
+            memcpy(m, saved.u.object.members, n * sizeof *m);
+            m[i].key = "x";
+            m[i].key_length = 1;
+            v->u.object.count = n;
+            sweep_expect(w, AXL_ERROR_MODEL, sub, "member renamed");
+            memcpy(m, saved.u.object.members, n * sizeof *m);
+        }
+        *v = saved;
+        free(m);
+        for (size_t i = 0; i < n; i++) {
+            const axl_json_member *mm = &saved.u.object.members[i];
+            snprintf(sub, sizeof sub, "%s%s%.*s", path, *path ? "." : "", (int)mm->key_length,
+                     mm->key);
+            sweep_node(w, mm->value, sub);
+        }
+    }
+}
+
+static void test_layout_sweep(loaded *L) {
+    static const char *const sections[] = {"added_tokens", "normalizer", "pre_tokenizer",
+                                           "post_processor", "decoder"};
+    sweep w = {L, 0, 0};
+    for (size_t i = 0; i < 5; i++)
+        sweep_node(&w, jget(L->root, sections[i]), sections[i]);
+    CHECK(w.wrong == 0);
+    CHECK(build_with(L) == AXL_OK);
+    printf("  layout sweep: %d single deviations, %d not as expected\n", w.tried, w.wrong);
+}
+
 static void test_build_oom(loaded *L) {
     static const size_t points[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 30};
     for (size_t i = 0; i < sizeof points / sizeof points[0]; i++) {
@@ -697,6 +859,7 @@ static void test_tokenizer_json(const char *path, int model) {
     test_text_limits(L.tok);
     perf_long(L.tok, model == 1 ? "bge-m3" : "bge-reranker-v2-m3");
     test_malformed(&L, model);
+    test_layout_sweep(&L);
     test_build_oom(&L);
     unload(&A, &L);
 }

@@ -105,12 +105,17 @@ parser bounds with Lean, and checks the parsers' C code with CBMC. It follows In
 - **The tokenizer.json loader.** CBMC checks it on small inputs only. The
   charsmap validation is checked over an alphabet narrowed from 256 labels
   to 4: with 256, every reachable state needs 256 array units, too many to
-  check. The vocabulary trie is checked with two pieces. The shape checks
-  (`check_added_tokens`, `check_normalizer`, `check_metaspace`,
-  `check_post_processor`) are stubbed: over a general JSON graph they
-  exceed the memory budget even at two nodes. Each dereferences a node only
-  after `keys_exactly` has found it, and `test_tokenizer`'s malformed
-  `tokenizer.json` cases exercise them. Where the loader indexes a JSON
+  check. The vocabulary trie is checked with two pieces. `check_metaspace` is
+  checked against an independent pattern on every perturbation of the
+  Metaspace object (any node of any kind, strings of any bytes up to one
+  byte longer than expected, any subset of the members plus an unknown one). This check takes about 19 min and more than 6 GB, and its mutant as
+  long again, so it is marked `slow`: CI leaves it out, and
+  `tools/formal.py --slow` runs it.
+  The other shape checks (`check_added_tokens`, `check_normalizer`,
+  `check_post_processor`) are stubbed: their trees exceed the time and
+  memory budget. `test_tokenizer`'s layout sweep applies every single
+  deviation to them on the real files (kinds, strings, numbers, array
+  lengths, members added, removed and renamed). Where the loader indexes a JSON
   array, it reads `u.array.items` into a local first: written as one
   expression, CBMC 6.11 loses the pointer and reports a NULL dereference.
 - **Ownership.** [CRust](crust/README.md) verified only `std_release`, the
@@ -133,7 +138,9 @@ about 1 min and the tokenizer checks about 7 min (`check_trie`: 3.5 min);
 each CBMC mutant reruns its check, so the tokenizer area takes about 19 min
 in all. `make formal-check FORMAL_ARGS="--area tokenizer"` (or
 `"--skip tokenizer"`; both repeat) runs a subset, and the log gives each
-area's time. CI runs `json`, `safetensors` and `tokenizer` as jobs of their
+area's time. CBMC checks marked `slow` in `checks.json` run only with
+`FORMAL_ARGS="--slow"` (`check_shape_metaspace`: about 19 min and 6–10 GB, and as long again for
+its mutant; the tokenizer area then takes about 53 min). CI runs `json`, `safetensors` and `tokenizer` as jobs of their
 own and every other area in a fourth, in parallel.
 
 On Linux x86-64, `--fetch` also downloads CBMC; elsewhere install CBMC
