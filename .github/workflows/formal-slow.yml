@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   formal-slow:
-    name: formal (${{ inputs.args }})
+    name: formal (${{ inputs.args || '--area tokenizer --slow' }})
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -24,4 +24,4 @@ jobs:
         run: /usr/bin/time -v make -j4 formal-check FORMAL_ARGS="$FORMAL_ARGS"
         env:
           AXL_JAVA: java
-          FORMAL_ARGS: ${{ inputs.args }}
+          FORMAL_ARGS: ${{ inputs.args || '--area tokenizer --slow' }}
