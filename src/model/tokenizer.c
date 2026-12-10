@@ -35,6 +35,11 @@
 #include "internal.h"
 
 #define MASK_ID 250001u
+/* Longest vocabulary piece accepted, in bytes. The supported models' longest
+ * is 48. Encoding buffers about this many bytes before it can settle, and
+ * spends time proportional to it per byte, so a hostile tokenizer.json must
+ * not choose it freely (2026-12-10 audit). */
+#define MAX_PIECE_BYTES 1024u
 #define UNK_PENALTY 10.0
 
 struct axl_tokenizer {
@@ -640,7 +645,7 @@ static axl_status vocab_load(const axl_json *vocab, double *score, piece_key *ke
         score[i] = sc;
         if (sc < lowest)
             lowest = sc;
-        if (p->u.string.length > UINT32_MAX)
+        if (p->u.string.length > MAX_PIECE_BYTES)
             return bad("vocabulary piece length");
         if (ci < 5 && i == control_id[ci]) {
             if (!str_eq(p, control_piece[ci], strlen(control_piece[ci])))
@@ -731,6 +736,10 @@ axl_status axl_tokenizer_build(axl_arena *arena, const axl_json *root, axl_token
 
 uint32_t axl_tokenizer_vocab_size(const axl_tokenizer *t) {
     return t->vocab_size;
+}
+
+double axl_tokenizer_score(const axl_tokenizer *t, uint32_t id) {
+    return id < t->vocab_size ? t->score[id] : t->unk_score;
 }
 
 /* ---- streaming encoder -------------------------------------------------------

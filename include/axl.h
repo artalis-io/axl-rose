@@ -295,9 +295,10 @@ AXL_API axl_status axl_model_get_info(const axl_model *model, axl_model_info *in
  * (each query and passage separately). Longer texts fail with
  * AXL_ERROR_REQUEST. Tokenization streams over the text: its memory does not
  * grow with the text (a few MiB at most, for adversarial input).
- * axl_embed and axl_rerank stop reading once the token budget is full;
- * axl_tokenize reads to the end to report untruncated_count, so its time is
- * proportional to the text. */
+ * axl_embed, and axl_rerank with AXL_TRUNCATE_PASSAGE, stop reading once the
+ * token budget is full. axl_tokenize reads to the end to report
+ * untruncated_count, and AXL_TRUNCATE_LONGEST_FIRST to compare both texts'
+ * full lengths, so their time is proportional to the text. */
 #define AXL_MAX_TEXT_BYTES (16u << 20)
 
 /* Thread-safe for a shared model. *out is owned by the caller: axl_tokens_free. */

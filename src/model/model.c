@@ -100,7 +100,7 @@ void axl_model_free(axl_model *m) {
     axl_free(&a, m);
 }
 
-axl_status axl_model_load(const char *dir, const axl_model_options *opt, axl_model **out) {
+static axl_status model_load(const char *dir, const axl_model_options *opt, axl_model **out) {
     if (!out)
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_model_load: out is NULL");
     *out = NULL;
@@ -250,6 +250,16 @@ fail:
     axl_free(&m->alloc, buf);
     axl_arena_free(&tmp);
     axl_model_free(m);
+    return s;
+}
+
+/* The scores in tokenizer.json are parsed with strtod, which follows the
+ * rounding mode: loading runs in the default environment, as encoding does. */
+axl_status axl_model_load(const char *dir, const axl_model_options *opt, axl_model **out) {
+    axl_fpenv env;
+    axl_fpenv_enter(&env);
+    axl_status s = model_load(dir, opt, out);
+    axl_fpenv_leave(&env);
     return s;
 }
 

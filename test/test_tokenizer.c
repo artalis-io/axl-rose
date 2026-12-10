@@ -13,11 +13,13 @@
  *                                           weight hash skipped) or a tokenizer.json.
  */
 #define _POSIX_C_SOURCE 200809L
+#include <fenv.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
+#include "encoder.h"
 #include "internal.h"
 #include "test_platform.h"
 
@@ -527,6 +529,17 @@ static void test_malformed(loaded *L, int model) {
     MUTATE(cm, jstr("QUJD"));
     if (model == 2)
         MUTATE(jget(items[1], "strip_right"), jkind(AXL_JSON_FALSE));
+    { /* a piece longer than 1024 bytes (2026-12-10 audit): rejected; 1024 is not */
+        static char piece[1026];
+        memset(piece, 'a', 1025);
+        axl_json *p = vocab->u.array.items[1000]->u.array.items[0];
+        MUTATE(p, jstr(piece));
+        axl_json saved = *p;
+        piece[1024] = 0;
+        *p = jstr(piece);
+        CHECK(build_with(L) == AXL_OK);
+        *p = saved;
+    }
     {
         size_t saved = vocab->u.array.count;
         vocab->u.array.count = saved - 1;
@@ -720,6 +733,34 @@ static void test_same_vocab(const char *p1, const char *p2) {
 
 static int file_exists(const char *p) {
     return axl_test_exists(p);
+}
+
+/* Loading does not depend on the caller's rounding mode: the scores are
+ * parsed with strtod, which follows it (2026-12-10 audit, L1). */
+static void test_model_fenv(const char *dir) {
+    axl_model_options o = AXL_MODEL_OPTIONS_INIT;
+    o.flags = AXL_LOAD_SKIP_WEIGHT_HASH;
+    axl_model *near = NULL, *down = NULL;
+    CHECK(axl_model_load(dir, &o, &near) == AXL_OK);
+    fenv_t saved;
+    fegetenv(&saved);
+    fesetround(FE_DOWNWARD);
+    axl_status s = axl_model_load(dir, &o, &down);
+    int mode = fegetround();
+    fesetenv(&saved);
+    CHECK(s == AXL_OK && mode == FE_DOWNWARD);
+    if (near && down) {
+        const axl_tokenizer *a = axl_model_tokenizer(near), *b = axl_model_tokenizer(down);
+        uint32_t n = axl_tokenizer_vocab_size(a), differ = 0;
+        for (uint32_t i = 0; i <= n; i++) { /* i == n: the unknown score */
+            double x = axl_tokenizer_score(a, i), y = axl_tokenizer_score(b, i);
+            differ += memcmp(&x, &y, sizeof x) != 0;
+        }
+        CHECK(differ == 0);
+        printf("  axl_model_load under FE_DOWNWARD: %u of %u scores differ\n", differ, n + 1);
+    }
+    axl_model_free(near);
+    axl_model_free(down);
 }
 
 static void test_model_api(const char *dir, const char *name, axl_model_kind kind, int full_hash) {
@@ -1027,6 +1068,7 @@ int main(int argc, char **argv) {
         if (file_exists(w1)) {
             test_model_api(d1, "bge-m3", AXL_MODEL_BGE_M3, getenv("AXL_FULL_HASH") != NULL);
             test_model_api(d2, "bge-reranker-v2-m3", AXL_MODEL_BGE_RERANKER_V2_M3, 0);
+            test_model_fenv(d1);
         }
         axl_free(&A, w1);
         axl_free(&A, d1);

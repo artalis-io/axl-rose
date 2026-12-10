@@ -296,6 +296,8 @@ typedef struct axl_tokenizer axl_tokenizer;
  * Anything else is rejected. Tables are allocated from `arena`. */
 axl_status axl_tokenizer_build(axl_arena *arena, const axl_json *root, axl_tokenizer **out);
 uint32_t axl_tokenizer_vocab_size(const axl_tokenizer *t);
+/* A piece's score; an id past the vocabulary gives the unknown score. */
+double axl_tokenizer_score(const axl_tokenizer *t, uint32_t id);
 
 typedef struct {
     axl_token *tokens; /* allocated with alloc; owned by caller */
