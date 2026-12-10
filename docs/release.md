@@ -66,6 +66,35 @@ floating-point code generation: `axl-embed` and `axl-rerank` outputs are
 byte-identical with and without them. Sanitizer and fuzz builds use
 `HARDEN=0`.
 
+## Single-file build
+
+For projects that vendor the source instead of linking an installed library:
+
+```sh
+make amalgamate              # build/amalgamation/: axl.c, axl.h, LICENSE, NOTICE, THIRD_PARTY.md
+make amalgamation-check      # the library built from axl.c alone, then all, check, abi-check
+```
+
+`tools/amalgamate.py` concatenates the sources listed in `config/sources.mk`
+into `axl.c`, inlining the private headers. The output is deterministic.
+Compile `axl.c` next to `axl.h` as C11 (or GNU C) with the C library's
+threads (`-lm -lpthread` on POSIX). No include paths or definitions are
+needed. `axl.c` is the CPU library: the CUDA backend needs the full build.
+
+The file carries the library's floating-point policy:
+- It turns floating-point contraction off itself: clang's and MSVC's
+  pragmas, and GCC's `optimize` pragma, since GCC contracts by default in
+  GNU C modes.
+- It stops the build under `-ffast-math` or `/fp:fast`.
+- With GCC for Apple targets the `optimize` pragma gives objects Apple's
+  linker rejects. There, use `-std=c11` (GCC does not contract in ISO C
+  modes), or pass `-ffp-contract=off` and define `AXL_FP_CONTRACT_OFF`.
+
+Contraction changes the canonical bits, and the canonical digests in
+`test_encoder` catch it ([receipt](validation/amalgamation-2026-12-11.md)).
+`make amalgamation-check` compiles the file the way a vendoring project
+would: GNU C, no private include paths, no floating-point flags.
+
 ## Source package
 
 ```sh
@@ -89,7 +118,7 @@ then checks the tarball:
 2. Set `VERSION` (drop `-dev`). Update the README Status table and the
    roadmap.
 3. `make release-check` on Linux. It runs lint, `all`, `check`, `abi-check`,
-   `install-check`, `distcheck` and `harden-check`. Then run `make
+   `install-check`, `distcheck`, `amalgamation-check` and `harden-check`. Then run `make
    release-check` on macOS (no `harden-check` there).
 4. Model-backed qualification on the release commit, recorded in a new receipt
    in `docs/validation/`:

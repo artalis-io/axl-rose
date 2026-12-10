@@ -9,10 +9,12 @@ permissions:
   contents: read
 
 # Host checks. The model-backed tests (golden encoder, API, reranker) run in
-# the models jobs on Linux (x86-64 GCC and clang, arm64 GCC, and under
-# ThreadSanitizer); on macOS and Windows, and for every GPU check, they run
-# explicitly on reserved hardware and are recorded in docs/validation/. The
-# CBMC checks marked slow run in formal-slow.yml, on demand.
+# the models jobs on Linux (x86-64 GCC and clang, arm64 GCC, the single-file
+# build on arm64 GCC, and under ThreadSanitizer); on macOS and Windows, and
+# for every GPU check, they run explicitly on reserved hardware and are
+# recorded in docs/validation/. The single-file build also runs the
+# model-free tests in the Windows jobs. The CBMC checks marked slow run in
+# formal-slow.yml, on demand.
 jobs:
   host:
     name: Host (${{ matrix.os }}, ${{ matrix.cc }})
@@ -78,6 +80,9 @@ jobs:
         include:
           - {os: ubuntu-24.04, name: clang, run: make -j4 all check CC=clang}
           - {os: ubuntu-24.04-arm, name: gcc, run: make -j4 all check}
+          # The single-file build compiled as a vendoring project would (GNU C,
+          # no -ffp-contract flag), on FMA hardware where GCC contracts by default.
+          - {os: ubuntu-24.04-arm, name: amalgamation, run: make -j4 amalgamation-check}
           # ubuntu-22.04: TSan's shadow mapping and 24.04's mmap randomisation conflict.
           - {os: ubuntu-22.04, name: tsan, run: make -j4 thread-sanitize CC=clang}
     runs-on: ${{ matrix.os }}
@@ -165,6 +170,8 @@ jobs:
           make -j4 CC=${{ matrix.cc }} PYTHON=python all check
           # MSYS2's pkgconf, not another pkg-config the inherited PATH may hold.
           make CC=${{ matrix.cc }} PYTHON=python PKG_CONFIG=/ucrt64/bin/pkgconf install-check abi-check
+          # The single-file build against the same tests (docs/release.md).
+          make -j4 CC=${{ matrix.cc }} PYTHON=python amalgamation-check
 
   windows-arm64:
     # Native ARM64 Windows: the NEON tier with MSVC (cl), clang-cl and MinGW
@@ -197,6 +204,8 @@ jobs:
           # CXX: the image's C:\mingw64 g++ targets x86-64.
           make -j4 CC=${{ matrix.cc }} CXX=clang++ PYTHON=python all check
           make CC=${{ matrix.cc }} CXX=clang++ PYTHON=python PKG_CONFIG=/clangarm64/bin/pkgconf install-check abi-check
+          # The single-file build against the same tests (docs/release.md).
+          make -j4 CC=${{ matrix.cc }} CXX=clang++ PYTHON=python amalgamation-check
 
   windows-cross:
     # MinGW-w64 build of the library and examples; compile and link only.

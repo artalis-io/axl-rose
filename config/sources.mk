@@ -1,4 +1,4 @@
-# Canonical source membership. The root Makefile (and a future amalgamation)
+# Canonical source membership. The root Makefile and tools/amalgamate.py
 # consume these lists; do not keep a second inventory elsewhere.
 
 AXL_CORE_SRC   = src/core/foundation.c src/core/json.c src/core/plan.c src/core/bounds.c

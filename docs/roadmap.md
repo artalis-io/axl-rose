@@ -97,8 +97,14 @@ Done; see [release.md](release.md):
   and checksum, rebuilt and tested from the tarball; `make release-check` and
   a release checklist.
 
-All of it runs in CI, Windows DLLs included (E5). Open:
-an amalgamated single-file build if Hull wants to vendor the source.
+All of it runs in CI, Windows DLLs included (E5).
+
+**Single-file build (2026-12-11, [receipt](validation/amalgamation-2026-12-11.md)):**
+`make amalgamate` writes `axl.c` and `axl.h` for projects that vendor the
+source ([release.md](release.md#single-file-build)). `make amalgamation-check`
+builds the library from that file alone, the way such a project would, and
+runs the same tests and ABI checks. CI runs it with the models on arm64 GCC
+and in the Windows jobs.
 
 ## E4. Formal verification
 

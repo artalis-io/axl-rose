@@ -23,6 +23,7 @@
 | [E4 receipt, part 7, 2026-12-10](validation/e4-part7-2026-12-10.md) | The tokenizer.json loader under CBMC: base64, charsmap validation, vocabulary trie, vocabulary loop and build |
 | [E1 receipt, 2026-12-10](validation/e1-models-ci-2026-12-10.md) | Model-backed tests in CI (x86-64 Linux, GCC) on the pinned artefacts: golden encoder, reranker worst 3.8e-06 against FP32, floating-point environment test |
 | [E4 receipt, part 8, 2026-12-10](validation/e4-part8-2026-12-10.md) | check_metaspace under CBMC against an independent pattern; the other tokenizer.json layout checks swept deviation by deviation on the real files |
+| [Single-file build receipt, 2026-12-11](validation/amalgamation-2026-12-11.md) | `make amalgamate`: the full test suite against the library built from `axl.c` alone, with identical canonical digests; floating-point contraction shown to be caught |
 | [FEAT_AFP receipt, 2026-12-10](validation/fpcr-afp-2026-12-10.md) | The floating-point guard also clears FPCR's FIZ, AH and NEP; qualified on GB10 (spark-7468), with the old guard failing where `FE_DFL_ENV` does not reset FPCR |
 | [E5 Windows receipt, 2026-12-08](validation/e5-windows-pool-2026-12-08.md) | Win32 thread pool, the MinGW `FE_DFL_ENV` fix, Windows test harness; model-backed suite on edge with GCC and clang |
 | [E5 receipt, part 2, 2026-12-08](validation/e5-windows-msvc-cuda-2026-12-08.md) | MSVC and clang-cl builds (byte-identical to arm64), Windows DLL and import library for four toolchains, CUDA on Windows (RTX 3090 Ti tolerance gates, memcheck) |

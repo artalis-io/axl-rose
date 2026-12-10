@@ -15,6 +15,26 @@ HEADERS = include/axl.h $(AXL_PRIVATE_HEADERS)
 
 vpath %.c src/core src/model src/engine
 
+# Single-file build (docs/release.md): make amalgamate writes
+# $(BUILD)/amalgamation/axl.c and axl.h. AMALGAMATION=1 builds the library from
+# that one file instead, the way a project that vendors it would: no private
+# include paths, no floating-point flags (the file sets its own policy) and,
+# with GCC-style compilers, GNU C, where GCC contracts by default.
+AMALGAMATION_DIR = $(BUILD)/amalgamation
+$(AMALGAMATION_DIR)/axl.c: tools/amalgamate.py config/sources.mk VERSION include/axl.h LICENSE NOTICE THIRD_PARTY.md $(AXL_LIB_SRC) $(AXL_PRIVATE_HEADERS) src/engine/kernels_vec.h | $(BUILD)
+	$(PYTHON) tools/amalgamate.py --output $(AMALGAMATION_DIR)
+$(AMALGAMATION_DIR)/axl.h: $(AMALGAMATION_DIR)/axl.c
+amalgamate: $(AMALGAMATION_DIR)/axl.c
+ifeq ($(AMALGAMATION),1)
+ifeq ($(CUDA),1)
+$(error AMALGAMATION=1: the amalgamation is the CPU library; build CUDA=1 from the sources)
+endif
+AMALGAMATION_CFLAGS ?= $(if $(AXL_MSVC),,-std=gnu11)
+LIB_OBJ = $(BUILD)/axl_amalgamation.o
+$(BUILD)/axl_amalgamation.o: $(AMALGAMATION_DIR)/axl.c
+	$(CC) -I$(AMALGAMATION_DIR) $(HARDEN_CPPFLAGS) $(WARN) $(LIB_CFLAGS) $(HARDEN_CFLAGS) $(CFLAGS) $(AMALGAMATION_CFLAGS) -c $< $(call obj_out,$@)
+endif
+
 # CUDA backend: make CUDA=1 [CUDA_ARCH=121] [CUDA_ROOT=/usr/local/cuda]. Adds
 # src/cuda to the static library; consumers then link -lcudart -lcublas -lstdc++
 # (cudart.lib cublas.lib with MSVC).
@@ -313,6 +333,11 @@ abi-check: $(BUILD)/abi_contract $(STATIC) $(SHARED)
 	$(PYTHON) tools/check_abi.py test/fixtures/abi-1.json $(BUILD)/abi-current.json include/axl.h
 	$(PYTHON) tools/check_exports.py --os $(AXL_OS) include/axl.h config/axl.exports $(STATIC) $(SHARED_REAL)
 
+# The single-file build checked like the library: the same tests, ABI and
+# export checks, against a library compiled from $(AMALGAMATION_DIR)/axl.c alone.
+amalgamation-check:
+	$(MAKE) BUILD=build-amalgamation AMALGAMATION=1 all check abi-check
+
 # ELF hardening of the shipped binaries (Linux).
 harden-check: all
 	$(PYTHON) tools/check_hardening.py $(BUILD)/axl-embed $(BUILD)/axl-rerank $(SHARED_REAL)
@@ -334,11 +359,12 @@ distcheck: dist
 # Everything a release needs, short of model-backed and GPU qualification.
 release-check:
 	@test -z "$$(git status --porcelain)" || { echo "release-check: working tree not clean"; exit 1; }
-	$(MAKE) lint all check abi-check install-check distcheck
+	$(MAKE) lint all check abi-check install-check distcheck amalgamation-check
 	@if [ "$(AXL_OS)" = linux ]; then $(MAKE) harden-check; fi
 
 clean:
-	rm -rf build build-asan build-tsan build-fuzz build-mingw
+	rm -rf build build-asan build-tsan build-fuzz build-mingw build-amalgamation
 
 .PHONY: all check check-cuda check-long sanitize thread-sanitize fuzz-smoke format lint clean \
-	install uninstall install-check abi-check harden-check dist distcheck release-check formal-check
+	install uninstall install-check abi-check harden-check dist distcheck release-check formal-check \
+	amalgamate amalgamation-check
