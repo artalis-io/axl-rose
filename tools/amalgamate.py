@@ -109,7 +109,7 @@ PRELUDE = """\
 def make_vars(path):
     """NAME = value assignments of a Makefile fragment, $(NAME) expanded."""
     raw = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         m = re.match(r"^([A-Z_]+)\s*=\s*(.*)$", line)
         if m:
             raw[m.group(1)] = m.group(2).strip()
@@ -139,7 +139,7 @@ class Amalgamation:
     def emit_file(self, path):
         rel = path.relative_to(self.root).as_posix()
         self.out.append(f'#line 1 "{rel}"\n')
-        lines = path.read_text().splitlines(keepends=True)
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
         for number, line in enumerate(lines, 1):
             if not line.endswith("\n"):
                 line += "\n"
@@ -177,7 +177,7 @@ def main():
     include_dirs = [root / f[2:] for f in variables["AXL_PRIVATE_INCLUDE"].split() if f.startswith("-I")]
     if not sources or not include_dirs:
         sys.exit("amalgamate: config/sources.mk has no AXL_LIB_SRC or AXL_PRIVATE_INCLUDE")
-    version = (root / "VERSION").read_text().strip()
+    version = (root / "VERSION").read_text(encoding="utf-8").strip()
 
     am = Amalgamation(root, [d.resolve() for d in include_dirs])
     for src in sources:
