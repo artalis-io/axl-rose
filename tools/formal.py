@@ -3,6 +3,7 @@
 C code, and TLC model checking, per area of formal/.
 
   formal.py --build BUILD --output DIR [--area NAME ...] [--skip NAME ...] [--slow]
+            [--group NAME]
   formal.py --build BUILD --regenerate     rewrite the *Data.lean tables
   formal.py --review                       re-pin source-map.json after review
   formal.py --fetch DIR                    fetch the pinned TLC and Lean into DIR
@@ -55,6 +56,9 @@ ALLOWED_AXIOMS = {'propext', 'Quot.sound', 'Classical.choice'}
 
 # Run the CBMC checks marked "slow" (many minutes, several GB); off in CI.
 SLOW = False
+# Run only the CBMC checks (and their mutants) of this group; a check without
+# "group" in checks.json is in "main". None runs every group.
+GROUP = None
 
 def sha256(path):
     h = hashlib.sha256()
@@ -414,15 +418,17 @@ def check_cbmc(area, cfg, output, record):
         if bad:
             fail('%s: %s names the cursor outside the checked functions: %s' %
                  (area, rule['file'], bad))
-    rule = c.get('literals')
-    if rule:
-        missing = literal_offenders(dict(rule, area=area, harness=c['harness']))
+    literals = c.get('literals')
+    if literals:
+        missing = literal_offenders(dict(literals, area=area, harness=c['harness']))
         if missing:
             fail('%s: %s lacks literals the layout checks use: %s' %
-                 (area, rule['table'], ', '.join('"%s"' % s for s in missing)))
+                 (area, literals['table'], ', '.join('"%s"' % s for s in missing)))
     programs = {}
     results = {'version': version.stdout.strip(), 'checks': [], 'mutants': []}
     for check in c['checks']:
+        if GROUP and check.get('group', 'main') != GROUP:
+            continue
         if check.get('slow') and not SLOW:
             print('  CBMC %s: slow, left out (--slow runs it)' % check['function'])
             results['checks'].append({'function': check['function'], 'skipped': 'slow'})
@@ -438,6 +444,9 @@ def check_cbmc(area, cfg, output, record):
                                   'seconds': round(time.monotonic() - start, 1)})
         print('  CBMC %s (%d bytes): %s properties hold' % (check['function'], n, total))
     for m in c.get('mutants', []):
+        if GROUP and m['check'] != 'cursor' and next(
+                x for x in c['checks'] if x['function'] == m['check']).get('group', 'main') != GROUP:
+            continue
         d = output / ('cbmc-mutant-' + m['name'])
         shutil.copytree(ROOT / 'src', d / 'src')
         shutil.copytree(ROOT / 'include', d / 'include')
@@ -507,6 +516,7 @@ def main():
     ap.add_argument('--skip', action='append', default=[], help='leave out this area')
     ap.add_argument('--regenerate', action='store_true')
     ap.add_argument('--slow', action='store_true', help='also run the CBMC checks marked slow')
+    ap.add_argument('--group', help='run only the CBMC checks of this group (default: all)')
     ap.add_argument('--review', action='store_true')
     ap.add_argument('--fetch')
     args = ap.parse_args()
@@ -514,8 +524,9 @@ def main():
         return fetch(args.fetch)
     if args.review:
         return review()
-    global SLOW
+    global SLOW, GROUP
     SLOW = args.slow
+    GROUP = args.group
     selected = [a for a in (args.area or areas()) if a not in args.skip]
     if args.regenerate:
         for area in selected:

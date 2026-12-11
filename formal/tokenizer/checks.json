@@ -86,20 +86,24 @@
       {
         "function": "check_leaf_string",
         "length": 16,
-        "unwindset": "strlen.0:18,memcmp.0:18"
+        "unwindset": "strlen.0:18,memcmp.0:18",
+        "group": "layout"
       },
       {
         "function": "check_leaf_u64",
-        "length": 16
+        "length": 16,
+        "group": "layout"
       },
       {
         "function": "check_leaf_get",
-        "length": 16
+        "length": 16,
+        "group": "layout"
       },
       {
         "function": "check_layout_table",
         "length": 16,
-        "unwindset": "strcmp.0:22,strlen.0:22,check_layout_table.0:46,check_layout_table.1:46"
+        "unwindset": "strcmp.0:22,strlen.0:22,check_layout_table.0:46,check_layout_table.1:46",
+        "group": "layout"
       },
       {
         "function": "check_shape_metaspace",
@@ -111,7 +115,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_added_token0",
@@ -123,7 +128,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_added_token1",
@@ -135,7 +141,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_added_token2",
@@ -147,7 +154,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_added_token3",
@@ -159,7 +167,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_added_token4",
@@ -171,7 +180,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_added",
@@ -184,7 +194,8 @@
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64",
           "added_token:contract_added_token"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_replace0",
@@ -196,7 +207,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_replace1",
@@ -208,7 +220,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_normalizer",
@@ -221,7 +234,8 @@
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64",
           "is_replace:contract_is_replace"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_template_item0",
@@ -233,7 +247,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_template_item1",
@@ -245,7 +260,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_template_item2",
@@ -257,7 +273,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_template_item3",
@@ -269,7 +286,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_template_special0",
@@ -281,7 +299,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_template_special1",
@@ -293,7 +312,8 @@
           "axl_json_get:contract_get",
           "keys_exactly:contract_layout_keys",
           "axl_json_u64:contract_layout_u64"
-        ]
+        ],
+        "group": "layout"
       },
       {
         "function": "check_shape_post",
@@ -307,7 +327,8 @@
           "axl_json_u64:contract_layout_u64",
           "template_item:contract_template_item",
           "template_special:contract_template_special"
-        ]
+        ],
+        "group": "layout"
       }
     ],
     "mutants": [

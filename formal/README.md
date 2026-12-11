@@ -153,8 +153,11 @@ mutant reruns its check, so the tokenizer area takes about 49 min in all.
 `"--skip tokenizer"`; both repeat) runs a subset, and the log gives each
 area's time. CBMC checks marked `slow` in `checks.json` run only with
 `FORMAL_ARGS="--slow"`, and in CI on demand with `gh workflow run
-formal-slow.yml`; none is marked at present. CI runs `json`, `safetensors` and `tokenizer` as jobs of their
-own and every other area in a fourth, in parallel.
+formal-slow.yml`; none is marked at present. `FORMAL_ARGS="--group NAME"`
+runs only the CBMC checks of one group (`"group"` in `checks.json`; `main`
+by default) and their mutants. CI runs `json`, `safetensors` and
+`tokenizer` as jobs of their own, the tokenizer as two (`--group main` and
+`--group layout`), and every other area in a last job, in parallel.
 
 On Linux x86-64, `--fetch` also downloads CBMC; elsewhere install CBMC
 6.11.0 (for example `brew install cbmc`) and set `AXL_CBMC`.

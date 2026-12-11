@@ -221,8 +221,9 @@ jobs:
   formal:
     # TLC model checking, Lean proofs and CBMC (formal/README.md), with the
     # tool versions and checksums pinned in formal/tools.json. The three
-    # longest areas run in jobs of their own; the last job runs every other
-    # area, so a new one is never left out. Each area's time is in the log.
+    # longest areas run in jobs of their own, the tokenizer's split by check
+    # group (--group); the last job runs every other area, so a new one is
+    # never left out. Each area's time is in the log.
     runs-on: ubuntu-24.04
     # Every C mutant reruns its area's driver and Lean check, and every CBMC
     # mutant one CBMC check, so the mutants take most of the time.
@@ -233,7 +234,8 @@ jobs:
         part:
           - {name: formal (json), args: --area json}
           - {name: formal (safetensors), args: --area safetensors}
-          - {name: formal (tokenizer), args: --area tokenizer}
+          - {name: formal (tokenizer), args: --area tokenizer --group main}
+          - {name: formal (tokenizer layout), args: --area tokenizer --group layout}
           - {name: formal, args: --skip json --skip safetensors --skip tokenizer}
     name: ${{ matrix.part.name }}
     steps:
