@@ -34,6 +34,29 @@ that policy out is caught by the canonical digests.
   build unless `AXL_FP_CONTRACT_OFF` declares `-ffp-contract=off`. ISO C
   (`-std=c11`) builds, since GCC does not contract in ISO C modes.
 
+## Vector helpers always inlined
+
+With MinGW-w64 GCC at `-O3`, the single file failed to compile under
+`-Werror`: "AVX vector return without AVX enabled changes the ABI" in
+`axl_v8_erff`. In the larger translation unit, GCC kept an out-of-line copy
+of the helper, which returns a 32-byte vector by value. GCC reports that
+warning without a source location, so the `-Wpsabi` pragma in
+`kernels_vec.h` does not reach it, even when placed first in the file.
+
+`kernels_vec.h` now declares its vector helpers `always_inline`
+(`AXL_V8_FN`), so none crosses a call boundary, whatever the inlining
+budget. The arithmetic is unchanged.
+
+Object code of the per-file build, before and after:
+
+| Compiler | `encoder.o` | `kernels_linear.o` |
+| --- | --- | --- |
+| Apple clang 17 | identical | identical |
+| MinGW-w64 GCC 16.1, `-O3` | `axl_v8_erff` inlined; `axl_gelu_inplace` (pointer arguments) is the out-of-line function instead | identical |
+
+The canonical digests and golden tests on x86-64 GCC in CI check the
+changed object.
+
 ## Runs
 
 Each host used its local artefacts and golden fixtures. The canonical digests

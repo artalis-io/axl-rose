@@ -36,29 +36,35 @@ typedef float axl_v8f __attribute__((vector_size(32)));
 typedef int32_t axl_v8i __attribute__((vector_size(32)));
 typedef uint32_t axl_v8u __attribute__((vector_size(32)));
 
+/* The helpers that take or return a vector are always inlined, so the claim
+ * above holds whatever the optimizer's inlining budget. An out-of-line copy
+ * would pass vectors by value, and GCC reports that without a source location,
+ * past the pragma (seen with the single-file build at -O3). */
+#define AXL_V8_FN static inline __attribute__((always_inline))
+
 #define V8(x) ((axl_v8f){(x), (x), (x), (x), (x), (x), (x), (x)})
 #define V8I(x) ((axl_v8i){(x), (x), (x), (x), (x), (x), (x), (x)})
 
-static inline axl_v8f axl_v8_load(const float *p) {
+AXL_V8_FN axl_v8f axl_v8_load(const float *p) {
     axl_v8f v;
     memcpy(&v, p, sizeof v);
     return v;
 }
 
-static inline void axl_v8_store(float *p, axl_v8f v) {
+AXL_V8_FN void axl_v8_store(float *p, axl_v8f v) {
     memcpy(p, &v, sizeof v);
 }
 
 /* mask ? a : b, lane-wise (mask lanes are all-ones or zero) */
-static inline axl_v8f axl_v8_sel(axl_v8i mask, axl_v8f a, axl_v8f b) {
+AXL_V8_FN axl_v8f axl_v8_sel(axl_v8i mask, axl_v8f a, axl_v8f b) {
     return (axl_v8f)(((axl_v8i)a & mask) | ((axl_v8i)b & ~mask));
 }
 
-static inline axl_v8f axl_v8_bits(axl_v8u u) {
+AXL_V8_FN axl_v8f axl_v8_bits(axl_v8u u) {
     return (axl_v8f)u;
 }
 
-static inline axl_v8f axl_v8_expf(axl_v8f x) {
+AXL_V8_FN axl_v8f axl_v8_expf(axl_v8f x) {
     axl_v8i is_nan = x != x, hi = x > V8(88.72283935546875f), lo = x < V8(-103.97207641601562f);
     /* Clamp the lanes the scalar code returns early for; in-range lanes are unchanged. */
     axl_v8f xc = axl_v8_sel(is_nan, V8(0.0f), x);
@@ -89,11 +95,11 @@ static inline axl_v8f axl_v8_expf(axl_v8f x) {
     return axl_v8_sel(is_nan, x, out);
 }
 
-static inline axl_v8f axl_v8_fabs(axl_v8f x) {
+AXL_V8_FN axl_v8f axl_v8_fabs(axl_v8f x) {
     return (axl_v8f)((axl_v8u)x & 0x7fffffffu);
 }
 
-static inline axl_v8f axl_v8_erff(axl_v8f x) {
+AXL_V8_FN axl_v8f axl_v8_erff(axl_v8f x) {
     const axl_v8f one = V8(1.0f);
     axl_v8i hx = (axl_v8i)x, ix = hx & 0x7fffffff, pos = hx >= V8I(0);
 
@@ -145,12 +151,12 @@ static inline axl_v8f axl_v8_erff(axl_v8f x) {
     return axl_v8_sel(ix >= V8I(0x7f800000), b5, out);
 }
 
-static inline axl_v8f axl_v8_gelu(axl_v8f x) {
+AXL_V8_FN axl_v8f axl_v8_gelu(axl_v8f x) {
     return V8(0.5f) * x * (V8(1.0f) + axl_v8_erff(x * V8(0.70710678118654752f)));
 }
 
 /* Canonical combine of 8 lanes: ((l0+l1)+(l2+l3))+((l4+l5)+(l6+l7)). */
-static inline float axl_v8_combine(axl_v8f a) {
+AXL_V8_FN float axl_v8_combine(axl_v8f a) {
     return ((a[0] + a[1]) + (a[2] + a[3])) + ((a[4] + a[5]) + (a[6] + a[7]));
 }
 
