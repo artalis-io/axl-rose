@@ -3,6 +3,7 @@
     "harness": "harness.c",
     "sources": {
       "src/core/json.c": [],
+      "src/core/bounds.c": [],
       "src/core/foundation.c": [
         "-Daxl_fail=axl_fail_library"
       ]
@@ -39,7 +40,7 @@
         "function": "check_load",
         "length": 16,
         "unwind": 18,
-        "unwindset": "utf8_len.0:4,utf8_valid.0:13,check_load.0:4,charsmap_load.0:4",
+        "unwindset": "axl_utf8_valid.0:4,utf8_valid.0:13,check_load.0:4,charsmap_load.0:4",
         "replace": [
           "b64_decode:contract_b64",
           "charsmap_validate:contract_validate",

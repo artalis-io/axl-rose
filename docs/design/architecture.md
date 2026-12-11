@@ -176,7 +176,9 @@ caller-supplied executor (a parallel-for callback with a context), which is
 how Hull integrates so it can schedule and account for threads. No OpenMP
 requirement. A model is
 immutable and shareable; a session owns its workspace, and one call runs at a
-time per session, as in Jev Bush.
+time per session, as in Jev Bush. Since 2026-12-11 this is enforced: an
+overlapping `axl_embed` or `axl_rerank` on a busy session fails with
+`AXL_ERROR_INVALID_ARGUMENT` (an atomic busy flag per session).
 
 ## 8. API sketch (prefix `axl_`, ABI conventions from Jev Bush and Inkleberry)
 

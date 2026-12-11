@@ -129,6 +129,42 @@ static void compare_golden(const char *golden_dir, const char *name, const char 
     axl_unmap(&map);
 }
 
+/* One call at a time per session: while the session runs a call, a call on
+ * it from another thread (here started from inside its own executor) or from
+ * the executor's thread fails, and the running call is unaffected. */
+typedef struct {
+    axl_session *session;
+    axl_status other_thread, same_thread;
+    int other_busy, same_busy; /* refused as busy, by the error message */
+    int calls;
+} overlap_state;
+
+static overlap_state overlap;
+
+static void *overlap_thread(void *arg) {
+    (void)arg;
+    axl_string text = {"overlap", 7};
+    axl_embedding *e = (axl_embedding *)1;
+    overlap.other_thread = axl_embed(overlap.session, &text, 1, NULL, &e);
+    overlap.other_busy = e == NULL && strstr(axl_last_error(), "running another call") != NULL;
+    return NULL;
+}
+
+static void overlap_for(void *context, size_t n, axl_task_fn fn, void *arg) {
+    (void)context;
+    if (overlap.calls++ == 0) {
+        axl_test_thread th;
+        if (axl_test_thread_start(&th, overlap_thread, NULL, 1u << 20))
+            abort();
+        axl_test_thread_join(&th);
+        axl_string text = {"nested", 6};
+        axl_embedding *e = (axl_embedding *)1;
+        overlap.same_thread = axl_embed(overlap.session, &text, 1, NULL, &e);
+        overlap.same_busy = e == NULL && strstr(axl_last_error(), "running another call") != NULL;
+    }
+    fn(arg, 0, n);
+}
+
 static int same(const axl_embedding *x, const axl_embedding *y) {
     if (memcmp(x->dense, y->dense, 1024 * sizeof(float)) || x->sparse_count != y->sparse_count)
         return 0;
@@ -278,6 +314,28 @@ int main(int argc, char **argv) {
     axl_session *s2 = NULL;
     CHECK(axl_session_create(m, &so, &s2) == AXL_ERROR_INVALID_ARGUMENT && !s2,
           "pool with 0 threads rejected");
+
+    /* One call at a time: overlapping calls fail; the flag is released after. */
+    axl_session_options oo = AXL_SESSION_OPTIONS_INIT;
+    oo.mode = AXL_EXEC_CALLER;
+    oo.parallel_for = overlap_for;
+    CHECK(axl_session_create(m, &oo, &overlap.session) == AXL_OK, "overlap session");
+    if (overlap.session) {
+        axl_embedding *first = embed(overlap.session, EN), *ref = embed(serial, EN);
+        CHECK(overlap.calls > 0, "overlap executor was never used");
+        CHECK(overlap.other_thread == AXL_ERROR_INVALID_ARGUMENT && overlap.other_busy,
+              "a call from another thread during a call was not refused as busy (%d)",
+              (int)overlap.other_thread);
+        CHECK(overlap.same_thread == AXL_ERROR_INVALID_ARGUMENT && overlap.same_busy,
+              "a nested call during a call was not refused as busy (%d)", (int)overlap.same_thread);
+        CHECK(first && ref && same(first, ref), "the running call was affected");
+        axl_embedding *again = embed(overlap.session, EN);
+        CHECK(again && ref && same(again, ref), "the session stayed busy after the call");
+        axl_embeddings_free(overlap.session, first, 1);
+        axl_embeddings_free(overlap.session, again, 1);
+        axl_embeddings_free(serial, ref, 1);
+        axl_session_free(overlap.session);
+    }
 
     axl_session_free(serial);
     axl_session_free(pooled);

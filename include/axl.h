@@ -157,7 +157,11 @@ typedef struct {
 
 /* ---- sessions and execution (M1) -------------------------------------------
  * A session owns a workspace and an execution strategy, and runs one call at
- * a time. A model may be shared by sessions on different threads. Results
+ * a time: axl_embed or axl_rerank on a session that is running a call (from
+ * another thread, or from inside its executor) fails with
+ * AXL_ERROR_INVALID_ARGUMENT and leaves the running call unaffected. Freeing
+ * a session while it runs a call is undefined. A model may be shared by
+ * sessions on different threads. Results
  * never depend on the execution mode or the number of threads. */
 
 typedef struct axl_session axl_session;

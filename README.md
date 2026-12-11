@@ -263,7 +263,8 @@ file of `{"id", "query", "passage"}` pairs.
   never become control tokens; only the engine inserts them.
 - **Results never depend on the execution mode or thread count.**
 - **Lifetimes:** a model is immutable and shareable across threads. A session
-  runs one call at a time. Results own their memory.
+  runs one call at a time; an overlapping call on it fails with
+  `AXL_ERROR_INVALID_ARGUMENT`. Results own their memory.
 - **Errors:** failures set every output to NULL or zero, and
   `axl_last_error()` describes the calling thread's last failure.
 

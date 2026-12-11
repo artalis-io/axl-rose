@@ -101,36 +101,12 @@ static bool keys_exactly(const axl_json *obj, const char *const *keys, size_t n_
     return found_required == n_required;
 }
 
-/* Length of the valid UTF-8 sequence at p (1..4) or 0 (Rust str rules). */
-static size_t utf8_len(const uint8_t *p, size_t avail) {
-    uint8_t c = p[0];
-    if (c < 0x80)
-        return 1;
-    size_t n;
-    uint32_t cp, min;
-    if (c >= 0xC2 && c <= 0xDF)
-        n = 2, cp = c & 0x1Fu, min = 0x80;
-    else if (c >= 0xE0 && c <= 0xEF)
-        n = 3, cp = c & 0x0Fu, min = 0x800;
-    else if (c >= 0xF0 && c <= 0xF4)
-        n = 4, cp = c & 0x07u, min = 0x10000;
-    else
-        return 0;
-    if (avail < n)
-        return 0;
-    for (size_t i = 1; i < n; i++) {
-        if ((p[i] & 0xC0) != 0x80)
-            return 0;
-        cp = cp << 6 | (p[i] & 0x3Fu);
-    }
-    if (cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
-        return 0;
-    return n;
-}
-
+/* Every byte of p[0..n) in a well-formed UTF-8 sequence (Unicode Table 3-7,
+ * as Rust's str): the proved axl_utf8_valid (formal/json), sequence by
+ * sequence. */
 static bool utf8_valid(const uint8_t *p, size_t n) {
     for (size_t i = 0; i < n;) {
-        size_t k = utf8_len(p + i, n - i);
+        size_t k = axl_utf8_valid(p + i, n - i);
         if (!k)
             return false;
         i += k;

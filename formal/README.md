@@ -71,8 +71,10 @@ parser bounds with Lean, and checks the parsers' C code with CBMC. It follows In
 - **The caller executor.** Covering `[0, n)` with disjoint ranges is the
   caller's contract. The library only wraps each task to set the
   floating-point environment, which `test_api` and `test_rerank` check.
-- **Session lifecycle.** It is a documented contract (one call at a time per
-  session) and is not enforced at runtime.
+- **Session lifecycle.** One call at a time per session is enforced at run
+  time (an atomic busy flag; `test_api` checks that overlapping calls from
+  another thread and from inside the executor are refused), but not proved.
+  Freeing a session during a call remains the caller's contract.
 - **The streaming tokenizer's C loops.** The marking walk, trace's loop,
   settle's run handling and the forward pass are hand models (`walk`,
   `traceStep`, `emitRun`, `runAdd`, `Viterbi`, `Frame`/`Local`), pinned by
@@ -100,8 +102,9 @@ parser bounds with Lean, and checks the parsers' C code with CBMC. It follows In
   and `localeconv`. The safetensors check runs with
   `--no-array-field-sensitivity`: without it, CBMC 6.11 reports a NULL
   member pointer that its own trace shows is set.
-  The tokenizer's own UTF-8 check of user text (`tokenizer.c`) is not the
-  proved `axl_utf8_valid`.
+  The tokenizer checks user text and the charsmap's strings with the
+  proved `axl_utf8_valid`, sequence by sequence (since 2026-12-11; before,
+  it had its own copy of the function).
 - **The tokenizer.json loader.** CBMC checks it on small inputs only. The
   charsmap validation is checked over an alphabet narrowed from 256 labels
   to 4: with 256, every reachable state needs 256 array units, too many to

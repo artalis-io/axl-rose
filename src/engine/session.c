@@ -14,6 +14,33 @@
 
 /* ---- sessions --------------------------------------------------------------------- */
 
+/* One call at a time per session (axl.h): a busy flag taken with an atomic
+ * exchange, so an overlapping call on the same session, from another thread
+ * or from inside the caller's executor, fails instead of sharing the
+ * workspace. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+typedef long session_busy;
+
+static bool busy_enter(session_busy *b) {
+    return _InterlockedExchange(b, 1) == 0;
+}
+
+static void busy_leave(session_busy *b) {
+    _InterlockedExchange(b, 0);
+}
+#else
+typedef int session_busy;
+
+static bool busy_enter(session_busy *b) {
+    return __atomic_exchange_n(b, 1, __ATOMIC_ACQUIRE) == 0;
+}
+
+static void busy_leave(session_busy *b) {
+    __atomic_store_n(b, 0, __ATOMIC_RELEASE);
+}
+#endif
+
 struct axl_session {
     const axl_model *model;
     const axl_alloc *alloc;
@@ -26,6 +53,7 @@ struct axl_session {
     size_t max_tokens;
     float *token_weights; /* max_tokens */
     const char *kernels;  /* selected CPU tier, or "cuda" */
+    session_busy busy;    /* nonzero while axl_embed or axl_rerank runs */
 #ifdef AXL_HAVE_CUDA
     axl_cuda *cuda; /* GPU backend; heads still run on the CPU */
     float *hidden;  /* max_tokens * H host rows downloaded from the GPU */
@@ -344,13 +372,19 @@ axl_status axl_embed(axl_session *s, const axl_string *texts, size_t n,
     for (size_t i = 0; i < n; i++)
         if (!texts[i].data && texts[i].length)
             return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_embed: text %zu is NULL", i);
+    if (!busy_enter(&s->busy))
+        return axl_fail(AXL_ERROR_INVALID_ARGUMENT,
+                        "axl_embed: the session is running another call");
     axl_embedding *e = axl_calloc(s->alloc, n ? n : 1, sizeof *e);
-    if (!e)
+    if (!e) {
+        busy_leave(&s->busy);
         return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_embed: out of memory");
+    }
     axl_fpenv env;
     axl_fpenv_enter(&env);
     axl_status st = n ? embed_all(s, texts, n, o.outputs, max, e) : AXL_OK;
     axl_fpenv_leave(&env);
+    busy_leave(&s->busy);
     if (st) {
         axl_embeddings_free(s, e, n);
         return st;
@@ -500,6 +534,9 @@ axl_status axl_rerank(axl_session *s, axl_string query, const axl_string *passag
         if (truncated)
             truncated[i] = 0;
     }
+    if (!busy_enter(&s->busy))
+        return axl_fail(AXL_ERROR_INVALID_ARGUMENT,
+                        "axl_rerank: the session is running another call");
     /* The passage policy tokenizes the query once; longest-first re-encodes each pair. */
     axl_token_list q = {0};
     axl_status st = AXL_OK;
@@ -512,6 +549,7 @@ axl_status axl_rerank(axl_session *s, axl_string query, const axl_string *passag
         st = rerank_all(s, query, &q, passages, n, &o, scores, truncated);
     axl_fpenv_leave(&env);
     axl_free(s->alloc, q.tokens);
+    busy_leave(&s->busy);
     if (st)
         for (size_t i = 0; i < n; i++) {
             scores[i] = 0;

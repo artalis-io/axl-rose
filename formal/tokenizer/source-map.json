@@ -1,6 +1,6 @@
 {
   "scope": "harness.c: the tokenizer.json loader in src/model/tokenizer.c under CBMC, one function per check with its callees stubbed to their checked contracts: b64_decode (canonical padded base64, both directions), charsmap_validate with charsmap_transform (every lookup in bounds and on a character boundary once validated, over an alphabet narrowed by AXL_CHARSMAP_LABELS), charsmap_load (the block's layout), trie_build with trie_find (every piece found with its last duplicate's id, nothing else found, children sorted), vocab_load, keys_exactly (its specification) and axl_tokenizer_build (no tokenizer on failure, a complete one on success, the key array freed). The layout checks check_added_tokens (with added_token), check_normalizer (with is_replace), check_metaspace and check_post_processor (with template_item and template_special), each against an independent pattern on every perturbation of the expected tree, with leaves from one table of the literals they use (formal.py checks the table against the source) and the JSON helpers stubbed to their checked equality specifications.",
   "files": {
-    "src/model/tokenizer.c": "93658cc0303f7ff33c32730bfa6e4309eb7fac6184c0805517cb668801269853"
+    "src/model/tokenizer.c": "7beb7640ae20afbf5cfc8f30067feb63a24dc669dca9db13165336d3120eebf1"
   }
 }
