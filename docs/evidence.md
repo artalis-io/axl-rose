@@ -44,8 +44,8 @@ Tolerance-qualified, never bit-identical. Heads run on the CPU.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | GB10, sm_121 (Linux arm64, spark-7468) | built in CI | qualified ([M4](validation/m4-cuda-2026-12-07.md)) | qualified, 108/108 orders | 11,600–15,800 tokens/s | device selection and pending errors only: out of memory is skipped on an integrated GPU; the sticky-fault step not yet run there | clean | clean | **pending:** OOM-killed on the shared host |
 | RTX 3090 Ti, sm_86 (Windows, edge) | built in CI (Linux container); `cl` + nvcc 13.3 on edge | qualified ([E5](validation/e5-windows-msvc-cuda-2026-12-08.md)) | qualified, 107/108 orders, the 108th a near-tie at rank 23 ([E6](validation/e6-gpu-2026-12-08.md)) | 22,200–27,000 tokens/s ([E6](validation/e6-gpu-2026-12-08.md)) | qualified, except device out of memory, which the driver's sysmem fallback makes unreachable ([E6](validation/e6-gpu-2026-12-08.md)) | clean | clean ([E6](validation/e6-gpu-2026-12-08.md)) | clean, 0 hazards, on a 619-row packed batch ([E6](validation/e6-gpu-2026-12-08.md)) |
-| RTX PRO 6000 Blackwell, sm_120 (Linux x86-64, core) | **pending:** not in the CI arch list | **pending:** core reserved for other work | pending | pending | pending | pending | pending | pending |
-| Two GPUs (`cuda:N`, device restore) | — | — | — | — | **pending:** no reachable host has two GPUs | — | — | — |
+| RTX PRO 6000 Blackwell, sm_120 (Linux x86-64, core) | built in CI; nvcc 13.5 on core | qualified, both cards ([E6 part 2](validation/e6-rtx-pro-6000-2026-12-11.md)) | qualified, 108/108 orders ([E6 part 2](validation/e6-rtx-pro-6000-2026-12-11.md)) | 44,600–48,700 tokens/s, about 35× AVX2 on 16 threads | qualified, device out of memory included: 5 creation failures, each `AXL_ERROR_OUT_OF_MEMORY`, nothing leaked | clean | clean | clean, 0 hazards, on a 620-row packed batch |
+| Two GPUs (`cuda:N`, device restore) | — | — | — | — | qualified on core's 2 × RTX PRO 6000, from either device ([E6 part 2](validation/e6-rtx-pro-6000-2026-12-11.md)) | — | — | — |
 
 ## Execution strategies
 
@@ -56,6 +56,6 @@ tests compare them bit for bit.
 | --- | --- | --- | --- | --- | --- |
 | macOS arm64 | qualified | qualified | qualified | qualified ([E2](validation/e2-tokenizer-stream-2026-12-07.md)) | not available with this toolchain |
 | Linux arm64 | qualified | qualified | qualified | qualified | clean (`test_pool`, `test_api`, `test_rerank`) |
-| Linux x86-64 | qualified ([M3 part 2](validation/m3b-avx2-vector-2026-12-07.md)) | qualified (M3 part 2, before the E5 pool move) | tested (CI) | **pending** model-backed on core (MXCSR) | CI (`thread-sanitize`, model-free) |
+| Linux x86-64 | qualified ([M3 part 2](validation/m3b-avx2-vector-2026-12-07.md)) | qualified (M3 part 2, before the E5 pool move) | tested (CI); model-backed `make check` on core ([E6 part 2](validation/e6-rtx-pro-6000-2026-12-11.md)) | qualified: model-backed on core ([E6 part 2](validation/e6-rtx-pro-6000-2026-12-11.md)) and in CI ([E1](validation/e1-models-ci-2026-12-10.md)) | CI (`thread-sanitize`, model-free) |
 | Windows x86-64 | qualified | qualified (Win32 threads, [E5](validation/e5-windows-pool-2026-12-08.md)) | qualified | qualified: MXCSR reset ([E5](validation/e5-windows-pool-2026-12-08.md)); FTZ/DAZ checked under `cl` too since [E5 part 3](validation/e5-windows-arm64-2026-12-08.md) | not available on Windows |
 | Windows arm64 | model-backed pending: no host | tested (`test_pool`, CI) | pending | tested: FPCR reset and guard (`test_pool`, CI) | — |

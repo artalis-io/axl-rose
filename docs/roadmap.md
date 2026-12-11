@@ -9,11 +9,11 @@ evidence. Numerics and qualification evidence already meet that standard.
 | # | Item | State |
 | --- | --- | --- |
 | E1 | CI and lint | **Done** |
-| E2 | Dated C and axis audits, with fixes and follow-ups | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)); multi-GPU test pending |
+| E2 | Dated C and axis audits, with fixes and follow-ups | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)) |
 | E3 | Release engineering | **Done** ([release.md](release.md)) |
 | E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets, parser bounds, JSON string decoder, tokenizer settling and its marking walk; CBMC on the JSON, safetensors and tokenizer.json loaders; CRust run recorded) |
 | E5 | Windows | **Done** (Win32 pool; MinGW-w64, MSVC and clang-cl builds and DLLs in CI on x64 and ARM64; model-backed suite and CUDA on edge) |
-| E6 | GPU evidence | **Started** (RTX 3090 Ti qualified; CUDA failure tests; [evidence matrix](evidence.md)); RTX PRO 6000 and two GPUs pending |
+| E6 | GPU evidence | **Done** (RTX 3090 Ti and RTX PRO 6000 qualified; two GPUs; CUDA failure tests, device out of memory included; [evidence matrix](evidence.md)) |
 | E7 | Agent conventions (`AGENTS.md`, `CLAUDE.md`, audit skills) | **Done** |
 
 ## E1. CI and lint
@@ -60,9 +60,8 @@ Inkleberry does. Follow-ups they raised:
   environment whatever the caller's, and the caller's is restored. This was
   a documented requirement before.
 - **Done:** caller executor on the rerank path, tested in `test_rerank`.
-- **Open:** run `test_device_restore` (`check-cuda`) on a multi-GPU host. None
-  of the reachable hosts has two GPUs
-  ([hardware receipt](validation/hardware-2026-12-08.md)).
+- **Done (2026-12-11):** `test_device_restore` (`check-cuda`) on core's two
+  RTX PRO 6000 cards, from either device ([E6 part 2](validation/e6-rtx-pro-6000-2026-12-11.md)).
 - **Done (2026-12-08):** `test_encoder` with the restored `hu_512` fixture on
   spark-7468. Model-backed checks on x86-64 (edge, native Windows): the AVX2
   and scalar tiers match the M1 Max NEON output byte for byte. The
@@ -268,8 +267,15 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
 - [Capability and evidence matrix](evidence.md): for each tier and device,
   whether it is built, tested, qualified or pending.
 
-**Open:**
-- RTX PRO 6000 (sm_120, core): qualification. CI already builds for sm_120.
-- Device out of memory as a status. It is unreachable on edge (driver
-  sysmem fallback) and skipped on the integrated GB10.
-- The two-GPU device test.
+**Done (2026-12-11, [receipt](validation/e6-rtx-pro-6000-2026-12-11.md)):**
+- RTX PRO 6000 Blackwell (sm_120, Linux, core) qualified on both cards:
+  - the tolerance gates;
+  - the full-depth practitioner rerank, all 108 questions in reference order;
+  - throughput of 44,600–48,700 tokens/s;
+  - memcheck, synccheck and racecheck clean.
+- Device out of memory reached as a status: every session creation under
+  pressure fails with `AXL_ERROR_OUT_OF_MEMORY`, nothing leaks, the session
+  recovers.
+- The two-GPU device test passes.
+
+**Open:** the GB10's racecheck and its sticky-fault step (Spark runs).
