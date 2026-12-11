@@ -3,6 +3,6 @@
   "files": {
     "src/core/plan.c": "79fa26c0917c1a42cbbad045be67be3822b1f751fda7ccb83f7d88553b42ed5b",
     "src/engine/session.c": "c8824d758dc15de4fc3e26ac4c8181d246d6150c598854408019f085f8bb1683",
-    "src/model/tokenizer.c": "33b78895610497dc53493cbf5f501dd4c7e52c7d340935a3217a6d352debdeaf"
+    "src/model/tokenizer.c": "93658cc0303f7ff33c32730bfa6e4309eb7fac6184c0805517cb668801269853"
   }
 }

@@ -11,7 +11,7 @@ evidence. Numerics and qualification evidence already meet that standard.
 | E1 | CI and lint | **Done** |
 | E2 | Dated C and axis audits, with fixes and follow-ups | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)) |
 | E3 | Release engineering | **Done** ([release.md](release.md)) |
-| E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets, parser bounds, JSON string decoder, tokenizer settling and its marking walk; CBMC on the JSON, safetensors and tokenizer.json loaders; CRust run recorded) |
+| E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets, parser bounds, JSON string decoder, tokenizer settling and its marking walk; CBMC on the JSON, safetensors and tokenizer.json loaders, the layout checks included; CRust run recorded) |
 | E5 | Windows | **Done** (Win32 pool; MinGW-w64, MSVC and clang-cl builds and DLLs in CI on x64 and ARM64; model-backed suite and CUDA on edge) |
 | E6 | GPU evidence | **Done** (RTX 3090 Ti and RTX PRO 6000 qualified; two GPUs; CUDA failure tests, device out of memory included; [evidence matrix](evidence.md)) |
 | E7 | Agent conventions (`AGENTS.md`, `CLAUDE.md`, audit skills) | **Done** |
@@ -185,8 +185,8 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
   on small inputs.
 
 - The JSON layout of tokenizer.json (2026-12-10,
-  [receipt](validation/e4-part8-2026-12-10.md)). The two kinds of evidence
-  differ, and the difference matters when a tokenizer fixture changes:
+  [receipt](validation/e4-part8-2026-12-10.md)); superseded by part 9
+  below, which verifies all four. The two kinds of evidence then differed:
   - **`check_metaspace`: CBMC-verified locally, within the checked bounds.**
     It is checked against an independent pattern on every perturbation of
     the Metaspace object: any kinds, strings up to one byte longer than
@@ -203,6 +203,17 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
     layout allows it; a planted bug was caught. The coverage is of those
     two files: a changed or added fixture needs the sweep rerun on it, and
     combinations of two or more deviations are not covered.
+
+- The tokenizer.json layout checks verified (2026-12-11,
+  [receipt](validation/e4-part9-2026-12-11.md)): `check_added_tokens`,
+  `check_normalizer`, `check_metaspace` and `check_post_processor` are
+  checked by CBMC against an independent pattern on every perturbation of
+  their sections, combinations included, independently of the fixtures:
+  - leaves come from one table of the literals the functions use, justified
+    by leaf checks on the JSON helpers and a table check in `formal.py`;
+  - the helpers, and the functions' own helpers once checked, are stubbed
+    in their callers, so each check takes under four minutes, and all run in
+    CI (`check_metaspace` took 19 min and was `--slow`).
 
 **Next:**
 - CRust: revisit when it supports allocator descriptors passed by `const`

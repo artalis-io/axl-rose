@@ -33,15 +33,22 @@
  *                    failure gives no tokenizer, success a complete one, and
  *                    the key array is freed on every path.
  *
- *   check_shape_metaspace
- *                    check_metaspace on every perturbation of the Metaspace
- *                    object: it accepts exactly the expected trees.
- *
- * The other shape checks (check_added_tokens, check_normalizer,
- * check_post_processor) are stubbed in check_build and not checked here:
- * their trees exceed the memory budget, even one part open at a time.
- * test_tokenizer's layout sweep tries every single deviation from the real
- * tokenizer.json files instead.
+ * The layout checks (tokenizer.json's added_tokens, normalizer,
+ * pre_tokenizer, post_processor and decoder), each against an independent
+ * pattern on every perturbation of the expected tree; see "the layout
+ * checks" below:
+ *   check_leaf_string, check_leaf_u64, check_leaf_get, check_layout_table
+ *                    the helpers they call depend on a string or number only
+ *                    through equality with a literal or constant, so trees
+ *                    with leaves from one table of literals cover all;
+ *   check_shape_metaspace          check_metaspace;
+ *   check_shape_added_token0..4    added_token, per control token;
+ *   check_shape_added              check_added_tokens, added_token stubbed;
+ *   check_shape_replace0..1        is_replace, per content;
+ *   check_shape_normalizer         check_normalizer, is_replace stubbed;
+ *   check_shape_template_item0..3  template_item, per item;
+ *   check_shape_template_special0..1  template_special, per token;
+ *   check_shape_post               check_post_processor, both stubbed.
  *
  * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
  */
@@ -747,20 +754,184 @@ void check_build(void) {
     arena_release();
 }
 
-/* ---- the shape checks ---------------------------------------------------- */
+/* ---- the layout checks --------------------------------------------------- */
 
-/* check_metaspace is checked on every perturbation of the Metaspace object
- * it expects: every node gets any kind (an array or object of the wrong
- * kind is empty), every string any bytes and any length up to one more than
- * expected, and the object any subset of its members plus possibly one
- * member of another name. Members keep the expected order, and names are
- * distinct, as the parser makes them. The specification is the pattern
- * itself: shape_match() says which trees are the expected ones,
- * independently of tokenizer.c. The other shape checks are not checked
- * here (their trees exceed the memory budget); test_tokenizer's layout
- * sweep tries every single deviation from them. */
+/* check_added_tokens, check_normalizer, check_metaspace and
+ * check_post_processor read a JSON tree in three ways only: a node's kind;
+ * a string through axl_json_is_string against a literal; a number through
+ * axl_json_u64 compared with a constant. Member names are read through
+ * axl_json_get and keys_exactly, against literals. The leaf checks below
+ * show that each of these depends on the bytes only through equality with
+ * the literal or the constant. So a string equal to none of the literals the
+ * four functions use behaves like "x" in every comparison they make, and a
+ * number equal to none of their constants like 0.5. tools/formal.py checks
+ * that layout_strings holds every literal in those functions' source.
+ *
+ * The layout checks then build every perturbation of the expected tree
+ * with leaves drawn from these tables:
+ * - every node gets any kind; a string is any table entry, a number any
+ *   table constant or 0.5;
+ * - an array has any length up to one more than its longest expected form
+ *   (the extra item a leaf of any kind); an array where none is expected
+ *   has zero or one leaf;
+ * - an object has any subset of the members of every form expected there,
+ *   plus possibly one member named by any table entry (or "x"); an object
+ *   where none is expected has zero or one such member;
+ * - a leaf (an extra item or member) has any kind, with an empty array or
+ *   object.
+ * Member names are distinct, as the parser makes them; their order does not
+ * matter to axl_json_get or keys_exactly (check_keys). The specification is
+ * the pattern itself: shape_match() says which trees are the expected ones,
+ * independently of tokenizer.c.
+ *
+ * In these checks the helpers are stubbed to those specifications, computed
+ * on table indices (below), and so are the layout functions' own helpers
+ * once checked: added_token, is_replace, template_item and template_special.
+ * A stubbed helper's subtree is an opaque leaf (P_OPAQUE) whose answer to
+ * each question the stub may ask is free; the caller's check then holds for
+ * every answer, and the helper's own check shows the answer is the
+ * pattern's. Questions are asked with concrete arguments, one check per
+ * argument. On an M1 Max each check takes under four minutes and 6 GB. */
 
-enum { P_STR, P_ANYSTR, P_TRUE, P_FALSE, P_U64, P_ARR, P_OBJ, P_ALT };
+typedef struct {
+    const char *s;
+    size_t n;
+} lit;
+
+#define LIT(x) {x, sizeof(x) - 1}
+/* Every string literal in the four functions and the arrays they read
+ * (formal.py checks this against tokenizer.c), and "x". */
+static const lit layout_strings[] = {
+    LIT("x"),
+    /* check_added_tokens, control_piece */
+    LIT("id"), LIT("content"), LIT("single_word"), LIT("lstrip"), LIT("rstrip"), LIT("normalized"),
+    LIT("special"), LIT("<s>"), LIT("<pad>"), LIT("</s>"), LIT("<unk>"), LIT("<mask>"),
+    /* is_replace, check_normalizer */
+    LIT("type"), LIT("pattern"), LIT("Regex"), LIT("Replace"), LIT(" {2,}"), LIT("normalizers"),
+    LIT("Sequence"), LIT("precompiled_charsmap"), LIT("Precompiled"), LIT("strip_left"),
+    LIT("strip_right"), LIT("Strip"), LIT(" "), LIT("\xE2\x96\x81"),
+    /* check_metaspace */
+    LIT("replacement"), LIT("add_prefix_space"), LIT("prepend_scheme"), LIT("split"),
+    LIT("Metaspace"), LIT("always"),
+    /* template_item, template_special, check_post_processor */
+    LIT("type_id"), LIT("ids"), LIT("tokens"), LIT("single"), LIT("pair"), LIT("special_tokens"),
+    LIT("TemplateProcessing"), LIT("SpecialToken"), LIT("A"), LIT("B")};
+#define N_STRINGS (sizeof layout_strings / sizeof *layout_strings)
+
+/* Every constant the functions compare a number with, and 0.5. */
+static const double layout_numbers[] = {0.5, 0, 1, 2, 3, MASK_ID};
+#define N_NUMBERS (sizeof layout_numbers / sizeof *layout_numbers)
+
+/* A literal's place in layout_strings; it must be there. */
+static size_t lit_index(const char *s) {
+    for (size_t i = 0; i < N_STRINGS; i++)
+        if (!strcmp(s, layout_strings[i].s))
+            return i;
+    __CPROVER_assert(0, "a literal in layout_strings");
+    return 0;
+}
+
+/* The table's entries are distinct, so equal indices are equal strings. */
+void check_layout_table(void) {
+    for (size_t i = 0; i < N_STRINGS; i++) {
+        __CPROVER_assert(strlen(layout_strings[i].s) == layout_strings[i].n, "lengths");
+        for (size_t j = 0; j < i; j++)
+            __CPROVER_assert(strcmp(layout_strings[i].s, layout_strings[j].s) != 0, "distinct");
+    }
+}
+
+/* ---- leaf checks ---------------------------------------------------------- */
+
+static axl_json leaf;
+static char leaf_bytes[AXL_CBMC_LEN], literal_bytes[AXL_CBMC_LEN + 1];
+
+/* axl_json_is_string on any node, string of up to AXL_CBMC_LEN bytes and
+ * literal of up to AXL_CBMC_LEN bytes: true exactly when the node is a
+ * string equal to the literal. */
+void check_leaf_string(void) {
+    size_t n = nondet_size(), m = nondet_size();
+    __CPROVER_assume(n <= AXL_CBMC_LEN && m <= AXL_CBMC_LEN);
+    for (size_t i = 0; i < AXL_CBMC_LEN; i++) {
+        leaf_bytes[i] = nondet_char();
+        literal_bytes[i] = nondet_char();
+        __CPROVER_assume(literal_bytes[i] != 0 || i >= m);
+    }
+    literal_bytes[m] = 0;
+    int k = nondet_int();
+    __CPROVER_assume(k >= AXL_JSON_NULL && k <= AXL_JSON_OBJECT);
+    leaf.kind = (axl_json_kind)k;
+    leaf.u.string.data = leaf_bytes;
+    leaf.u.string.length = n;
+    bool equal = k == AXL_JSON_STRING && n == m;
+    for (size_t i = 0; i < n && i < m; i++)
+        equal &= leaf_bytes[i] == literal_bytes[i];
+    const axl_json *v = nondet_bool() ? NULL : &leaf;
+    __CPROVER_assert(axl_json_is_string(v, literal_bytes) == (v && equal),
+                     "axl_json_is_string is equality with the literal");
+}
+
+/* axl_json_u64 compared with each constant: true exactly when the node is a
+ * number equal to it, for every double. */
+void check_leaf_u64(void) {
+    int k = nondet_int();
+    __CPROVER_assume(k >= AXL_JSON_NULL && k <= AXL_JSON_OBJECT);
+    leaf.kind = (axl_json_kind)k;
+    leaf.u.number = nondet_double();
+    size_t c = nondet_size();
+    __CPROVER_assume(c >= 1 && c < N_NUMBERS);
+    uint64_t want = (uint64_t)layout_numbers[c], got = nondet_u64();
+    const axl_json *v = nondet_bool() ? NULL : &leaf;
+    bool ok = axl_json_u64(v, &got);
+    __CPROVER_assert((ok && got == want) ==
+                         (v && k == AXL_JSON_NUMBER && leaf.u.number == layout_numbers[c]),
+                     "axl_json_u64 then == c is equality with c");
+}
+
+/* axl_json_get on any node and an object of up to three members with
+ * distinct names of up to two bytes, for a key of up to two bytes: the
+ * member of that name, or NULL. */
+void check_leaf_get(void) {
+    static axl_json values[3];
+    static axl_json_member members[3];
+    static char names[3][2], key[3];
+    size_t count = nondet_size(), m = nondet_size();
+    __CPROVER_assume(count <= 3 && m <= 2);
+    for (size_t i = 0; i < 2; i++) {
+        key[i] = nondet_char();
+        __CPROVER_assume(key[i] != 0 || i >= m);
+    }
+    key[m] = 0;
+    for (size_t i = 0; i < count; i++) {
+        size_t len = nondet_size();
+        __CPROVER_assume(len <= 2);
+        names[i][0] = nondet_char();
+        names[i][1] = nondet_char();
+        members[i] = (axl_json_member){names[i], len, &values[i]};
+        for (size_t j = 0; j < i; j++)
+            __CPROVER_assume(members[j].key_length != len ||
+                             (len >= 1 && names[j][0] != names[i][0]) ||
+                             (len == 2 && names[j][1] != names[i][1]));
+    }
+    int k = nondet_int();
+    __CPROVER_assume(k >= AXL_JSON_NULL && k <= AXL_JSON_OBJECT);
+    leaf.kind = (axl_json_kind)k;
+    leaf.u.object.members = members;
+    leaf.u.object.count = count;
+    const axl_json *want = NULL;
+    for (size_t i = 0; i < count; i++)
+        if (members[i].key_length == m && (m < 1 || names[i][0] == key[0]) &&
+            (m < 2 || names[i][1] == key[1]))
+            want = &values[i];
+    const axl_json *v = nondet_bool() ? NULL : &leaf;
+    __CPROVER_assert(axl_json_get(v, key) == (v && k == AXL_JSON_OBJECT ? want : NULL),
+                     "axl_json_get is the member of that name");
+}
+
+/* ---- patterns and trees --------------------------------------------------- */
+
+/* P_OPAQUE: a node standing for a subtree checked on its own; it matches
+ * when its answer to question u is yes (see the stubs below). */
+enum { P_STR, P_ANYSTR, P_TRUE, P_FALSE, P_U64, P_ARR, P_OBJ, P_ALT, P_OPAQUE };
 
 typedef struct pat pat;
 
@@ -784,22 +955,36 @@ struct pat {
  * reads. The copy has no union, which CBMC 6.11's simplifier mishandles in
  * the recursive matcher (see vocab_load). Every object is allocated with its
  * type, in a fixed order whatever the choices, so pointers stay concrete;
- * exact subtrees are built once per pattern and shared; all is freed at the
- * end. */
+ * all is freed at the end. */
 typedef struct snode snode;
+
+#define QUESTIONS 6
 
 struct snode {
     axl_json j; /* first: the library's view */
     int kind;
-    double number;
-    const char *s;
-    size_t len;
-    snode **kids;      /* items, or member values */
-    const char **keys; /* member names */
-    size_t count;
+    size_t si;    /* the string: layout_strings[si] */
+    size_t ni;    /* the number: layout_numbers[ni] */
+    snode **kids; /* array items */
+    size_t count; /* array length */
+    /* Object members, in fixed slots: slot k holds member name[k] (an
+     * index into layout_strings) with value child[k] when present[k]; the
+     * extra member, when has_extra, is named layout_strings[extra_name].
+     * The library's member array is these, compacted; only the stubs below
+     * read members, and they read the slots. */
+    size_t slots;
+    const size_t *name;
+    snode *const *child;
+    const bool *present;
+    bool has_extra;
+    size_t extra_name;
+    snode *extra;
+    bool answer[QUESTIONS]; /* a stubbed check's answer, by question */
 };
 
-#define SHAPE_OBJECTS 192
+#ifndef SHAPE_OBJECTS
+#define SHAPE_OBJECTS 512
+#endif
 static void *shape_owned[SHAPE_OBJECTS];
 static size_t n_owned;
 
@@ -818,113 +1003,161 @@ static void shape_free(void) {
     n_owned = 0;
 }
 
-/* Set a node's kind; the value and children are set by the caller. */
-static snode *shape_new(int kind) {
+/* A leaf: any kind, any table string, any table number, empty containers. */
+static snode *shape_leaf(void) {
+    int kind = nondet_int();
+    __CPROVER_assume(kind >= AXL_JSON_NULL && kind <= AXL_JSON_OBJECT);
     snode *v = SHAPE_NEW(snode, 1);
     v->kind = kind;
     v->j.kind = (axl_json_kind)kind;
     v->kids = NULL;
-    v->keys = NULL;
     v->count = 0;
-    v->s = NULL;
-    v->len = 0;
-    v->number = 0;
-    return v;
-}
-
-static void shape_set_string(snode *v, const char *s, size_t len) {
-    v->s = s;
-    v->len = len;
-    v->j.u.string.data = s;
-    v->j.u.string.length = len;
-}
-
-static void shape_set_number(snode *v, double d) {
-    v->number = d;
-    v->j.u.number = d;
-}
-
-static void shape_set_array(snode *v, snode **kids, size_t count) {
-    axl_json **items = SHAPE_NEW(axl_json *, count ? count : 1);
-    for (size_t i = 0; i < count; i++)
-        items[i] = &kids[i]->j;
-    v->kids = kids;
-    v->count = count;
-    v->j.u.array.items = items;
-    v->j.u.array.count = count;
-}
-
-static void shape_set_object(snode *v, const char **keys, snode **kids, size_t count) {
-    axl_json_member *members = SHAPE_NEW(axl_json_member, count ? count : 1);
-    for (size_t i = 0; i < count; i++) {
-        members[i].key = keys[i];
-        members[i].key_length = strlen(keys[i]);
-        members[i].value = &kids[i]->j;
+    v->slots = 0;
+    v->has_extra = false;
+    v->extra = NULL;
+    size_t i = nondet_size(), d = nondet_size();
+    __CPROVER_assume(i < N_STRINGS && d < N_NUMBERS);
+    v->si = i;
+    v->ni = d;
+    for (size_t q = 0; q < QUESTIONS; q++)
+        v->answer[q] = nondet_bool();
+    if (kind == AXL_JSON_STRING) {
+        v->j.u.string.data = layout_strings[i].s;
+        v->j.u.string.length = layout_strings[i].n;
+    } else if (kind == AXL_JSON_NUMBER) {
+        v->j.u.number = layout_numbers[d];
+    } else if (kind == AXL_JSON_ARRAY) {
+        v->j.u.array.items = NULL;
+        v->j.u.array.count = 0;
+    } else if (kind == AXL_JSON_OBJECT) {
+        v->j.u.object.members = NULL;
+        v->j.u.object.count = 0;
     }
-    v->keys = keys;
-    v->kids = kids;
-    v->count = count;
-    v->j.u.object.members = members;
-    v->j.u.object.count = count;
-}
-
-/* A node of any kind: a string of any bytes and any length up to cap, any
- * number, or an empty array or object. */
-static snode *shape_node(size_t cap) {
-    int kind = nondet_int();
-    __CPROVER_assume(kind >= AXL_JSON_NULL && kind <= AXL_JSON_OBJECT);
-    snode *v = shape_new(kind);
-    char *buf = SHAPE_NEW(char, cap);
-    for (size_t i = 0; i < cap; i++)
-        buf[i] = nondet_char();
-    size_t len = nondet_size();
-    __CPROVER_assume(len <= cap);
-    if (kind == AXL_JSON_NUMBER)
-        shape_set_number(v, nondet_double());
-    else if (kind == AXL_JSON_STRING)
-        shape_set_string(v, buf, len);
-    else if (kind == AXL_JSON_ARRAY)
-        shape_set_array(v, NULL, 0);
-    else if (kind == AXL_JSON_OBJECT)
-        shape_set_object(v, NULL, NULL, 0);
     return v;
 }
 
-/* Every node open: any kind, any string, any number; an array of any
- * length up to one more than expected (the extra item a leaf of any kind);
- * an object with any subset of its members, in order, and possibly one
- * member of another name. */
-static snode *shape_build(const pat *p) {
-    snode *v = shape_node(p->type == P_STR ? strlen(p->s) + 1 : 1);
-    if (p->type == P_ARR) {
-        snode **kids = SHAPE_NEW(snode *, p->n + 1);
+/* The forms expected at one position: P_ALT flattened. */
+#define FORMS 6
+
+typedef struct {
+    const pat *p[FORMS];
+    size_t n;
+} forms;
+
+static void forms_add(forms *f, const pat *p) {
+    if (p->type == P_ALT) {
         for (size_t i = 0; i < p->n; i++)
-            kids[i] = shape_build(p->items[i]);
-        kids[p->n] = shape_node(1);
-        size_t count = nondet_size();
-        __CPROVER_assume(count <= p->n + 1);
-        if (v->kind == AXL_JSON_ARRAY)
-            shape_set_array(v, kids, count);
-    } else if (p->type == P_OBJ) {
-        snode **kids = SHAPE_NEW(snode *, p->n + 1);
-        const char **keys = SHAPE_NEW(const char *, p->n + 1);
-        size_t count = 0;
-        for (size_t i = 0; i < p->n; i++) {
-            snode *c = shape_build(p->members[i].value);
-            if (nondet_bool()) {
-                kids[count] = c;
-                keys[count++] = p->members[i].key;
+            forms_add(f, p->items[i]);
+        return;
+    }
+    __CPROVER_assert(f->n < FORMS, "forms storage");
+    f->p[f->n++] = p;
+}
+
+#define MAX_KEYS 8
+
+/* Every allocation is unconditional, so the tree's storage is the same
+ * whatever the choices. One extra leaf serves as the array's extra item or
+ * the object's extra member. */
+static snode *shape_build(const forms *f) {
+    /* An opaque node is a leaf: a stub answers for it, not its children. */
+    bool opaque = f->n > 0;
+    for (size_t a = 0; a < f->n; a++)
+        opaque &= f->p[a]->type == P_OPAQUE;
+    if (opaque)
+        return shape_leaf();
+    snode *v = shape_leaf(), *extra = shape_leaf();
+    /* Array: items from every array form, by position, and the leaf. */
+    size_t m = 0;
+    for (size_t a = 0; a < f->n; a++)
+        if (f->p[a]->type == P_ARR && f->p[a]->n > m)
+            m = f->p[a]->n;
+    snode **items = SHAPE_NEW(snode *, m + 1);
+    axl_json **jitems = SHAPE_NEW(axl_json *, m + 1);
+    for (size_t i = 0; i < m; i++) {
+        forms g = {{NULL}, 0};
+        for (size_t a = 0; a < f->n; a++)
+            if (f->p[a]->type == P_ARR && f->p[a]->n > i)
+                forms_add(&g, f->p[a]->items[i]);
+        items[i] = shape_build(&g);
+    }
+    items[m] = extra;
+    for (size_t i = 0; i <= m; i++)
+        jitems[i] = &items[i]->j;
+    size_t count = nondet_size();
+    __CPROVER_assume(count <= m + 1);
+    /* Object: any subset of every object form's members, then possibly the
+     * leaf, named by any table string not already used. */
+    const char *names[MAX_KEYS];
+    size_t nk = 0;
+    for (size_t a = 0; a < f->n; a++) {
+        if (f->p[a]->type != P_OBJ)
+            continue;
+        for (size_t k = 0; k < f->p[a]->n; k++) {
+            const char *key = f->p[a]->members[k].key;
+            size_t j = 0;
+            while (j < nk && strcmp(names[j], key))
+                j++;
+            if (j == nk) {
+                __CPROVER_assert(nk < MAX_KEYS, "key storage");
+                names[nk++] = key;
             }
         }
-        snode *extra = shape_node(1);
-        if (nondet_bool()) {
-            kids[count] = extra;
-            keys[count++] = "x";
+    }
+    snode **child = SHAPE_NEW(snode *, nk + 1);
+    size_t *name = SHAPE_NEW(size_t, nk + 1);
+    bool *present = SHAPE_NEW(bool, nk + 1);
+    axl_json_member *members = SHAPE_NEW(axl_json_member, nk + 1);
+    size_t used = 0;
+    for (size_t j = 0; j < nk; j++) {
+        forms g = {{NULL}, 0};
+        for (size_t a = 0; a < f->n; a++) {
+            if (f->p[a]->type != P_OBJ)
+                continue;
+            for (size_t k = 0; k < f->p[a]->n; k++)
+                if (!strcmp(f->p[a]->members[k].key, names[j]))
+                    forms_add(&g, f->p[a]->members[k].value);
         }
-        if (v->kind == AXL_JSON_OBJECT)
-            shape_set_object(v, keys, kids, count);
+        child[j] = shape_build(&g);
+        name[j] = lit_index(names[j]);
+        present[j] = nondet_bool();
+        if (present[j])
+            members[used++] = (axl_json_member){names[j], strlen(names[j]), &child[j]->j};
+    }
+    size_t e = nondet_size();
+    __CPROVER_assume(e < N_STRINGS);
+    bool has_extra = nondet_bool();
+    if (has_extra) {
+        for (size_t j = 0; j < nk; j++)
+            __CPROVER_assume(!present[j] || name[j] != e);
+        members[used++] = (axl_json_member){layout_strings[e].s, layout_strings[e].n, &extra->j};
+    }
+    if (v->kind == AXL_JSON_ARRAY) {
+        v->kids = items;
+        v->count = count;
+        v->j.u.array.items = jitems;
+        v->j.u.array.count = count;
+    } else if (v->kind == AXL_JSON_OBJECT) {
+        v->slots = nk;
+        v->name = name;
+        v->child = child;
+        v->present = present;
+        v->has_extra = has_extra;
+        v->extra_name = e;
+        v->extra = extra;
+        v->j.u.object.members = members;
+        v->j.u.object.count = used;
     }
     return v;
+}
+
+/* The tree for pattern p, or no node at all. */
+static snode *shape_tree(const pat *p) {
+    if (nondet_bool())
+        return NULL;
+    forms f = {{NULL}, 0};
+    forms_add(&f, p);
+    return shape_build(&f);
 }
 
 /* The specification, on the plain copy: v is one of the trees p describes. */
@@ -939,7 +1172,7 @@ static bool shape_match(const pat *p, const snode *v) {
         return false;
     switch (p->type) {
     case P_STR:
-        return v->kind == AXL_JSON_STRING && v->len == strlen(p->s) && !memcmp(v->s, p->s, v->len);
+        return v->kind == AXL_JSON_STRING && v->si == lit_index(p->s);
     case P_ANYSTR:
         return v->kind == AXL_JSON_STRING;
     case P_TRUE:
@@ -947,7 +1180,9 @@ static bool shape_match(const pat *p, const snode *v) {
     case P_FALSE:
         return v->kind == AXL_JSON_FALSE;
     case P_U64:
-        return v->kind == AXL_JSON_NUMBER && v->number == (double)p->u;
+        return v->kind == AXL_JSON_NUMBER && layout_numbers[v->ni] == (double)p->u;
+    case P_OPAQUE:
+        return v->answer[p->u];
     case P_ARR:
         if (v->kind != AXL_JSON_ARRAY || v->count != p->n)
             return false;
@@ -959,11 +1194,16 @@ static bool shape_match(const pat *p, const snode *v) {
         if (v->kind != AXL_JSON_OBJECT)
             return false;
         size_t required = 0;
-        for (size_t i = 0; i < v->count; i++) {
+        for (size_t i = 0; i <= v->slots; i++) {
+            bool here = i < v->slots ? v->present[i] : v->has_extra;
+            if (!here)
+                continue;
+            size_t nm = i < v->slots ? v->name[i] : v->extra_name;
+            const snode *val = i < v->slots ? v->child[i] : v->extra;
             size_t k = 0;
-            while (k < p->n && strcmp(v->keys[i], p->members[k].key))
+            while (k < p->n && nm != lit_index(p->members[k].key))
                 k++;
-            if (k == p->n || !shape_match(p->members[k].value, v->kids[i]))
+            if (k == p->n || !shape_match(p->members[k].value, val))
                 return false;
             required += !p->members[k].optional;
         }
@@ -975,26 +1215,379 @@ static bool shape_match(const pat *p, const snode *v) {
     }
 }
 
+/* The member of that name in the plain copy, or NULL. */
+static const snode *shape_get(const snode *v, const char *key) {
+    if (!v || v->kind != AXL_JSON_OBJECT)
+        return NULL;
+    size_t k = lit_index(key);
+    for (size_t i = 0; i < v->slots; i++)
+        if (v->present[i] && v->name[i] == k)
+            return v->child[i];
+    return v->has_extra && v->extra_name == k ? v->extra : NULL;
+}
+
 static const axl_json *shape_json(const snode *v) {
     return v ? &v->j : NULL;
 }
 
 #define STR(x) {P_STR, x, 0, 0, NULL, NULL}
+#define U64(x) {P_U64, NULL, x, 0, NULL, NULL}
+#define ARR(a) {P_ARR, NULL, 0, sizeof(a) / sizeof *(a), a, NULL}
+#define ALT(a) {P_ALT, NULL, 0, sizeof(a) / sizeof *(a), a, NULL}
+#define OBJ(m) {P_OBJ, NULL, 0, sizeof(m) / sizeof *(m), NULL, m}
+#define OPAQUE(q) {P_OPAQUE, NULL, q, 0, NULL, NULL}
 static const pat p_true = {P_TRUE, NULL, 0, 0, NULL, NULL};
+static const pat p_false = {P_FALSE, NULL, 0, 0, NULL, NULL};
+static const pat p_anystr = {P_ANYSTR, NULL, 0, 0, NULL, NULL};
 static const pat p_meta = STR("\xE2\x96\x81");
 
-/* Metaspace, as pre-tokenizer and decoder. */
+/* ---- the helpers, stubbed to their checked specifications ----------------- */
+
+/* On the trees above, the helpers the layout functions call are replaced by
+ * their specifications, computed on table indices: axl_json_is_string is
+ * equality with the literal (check_leaf_string), axl_json_get the member of
+ * that name (check_leaf_get), keys_exactly its specification (check_keys),
+ * axl_json_u64 true with the value exactly for a whole number
+ * (check_leaf_u64). Every literal they are given must be in the table. */
+bool contract_is_string(const axl_json *v, const char *literal);
+
+bool contract_is_string(const axl_json *v, const char *literal) {
+    size_t k = lit_index(literal);
+    return v && v->kind == AXL_JSON_STRING && ((const snode *)v)->si == k;
+}
+
+const axl_json *contract_get(const axl_json *obj, const char *key);
+
+const axl_json *contract_get(const axl_json *obj, const char *key) {
+    size_t k = lit_index(key);
+    if (!obj || obj->kind != AXL_JSON_OBJECT)
+        return NULL;
+    return shape_json(shape_get((const snode *)obj, layout_strings[k].s));
+}
+
+bool contract_layout_keys(const axl_json *obj, const char *const *keys, size_t n_required,
+                          size_t n_total);
+
+bool contract_layout_keys(const axl_json *obj, const char *const *keys, size_t n_required,
+                          size_t n_total) {
+    size_t k[MAX_KEYS];
+    __CPROVER_assert(n_required <= n_total && n_total <= MAX_KEYS, "a key list");
+    for (size_t j = 0; j < n_total; j++)
+        k[j] = lit_index(keys[j]);
+    if (!obj || obj->kind != AXL_JSON_OBJECT)
+        return false;
+    const snode *o = (const snode *)obj;
+    bool ok = true;
+    for (size_t i = 0; i <= o->slots; i++) {
+        bool here = i < o->slots ? o->present[i] : o->has_extra;
+        size_t nm = i < o->slots ? o->name[i] : o->extra_name;
+        bool listed = false;
+        for (size_t j = 0; j < n_total; j++)
+            listed |= nm == k[j];
+        ok &= !here || listed;
+    }
+    for (size_t j = 0; j < n_required; j++) {
+        bool found = o->has_extra && o->extra_name == k[j];
+        for (size_t i = 0; i < o->slots; i++)
+            found |= o->present[i] && o->name[i] == k[j];
+        ok &= found;
+    }
+    return ok;
+}
+
+static const uint64_t layout_whole[] = {0, 0, 1, 2, 3, MASK_ID}; /* layout_numbers, whole */
+
+bool contract_layout_u64(const axl_json *v, uint64_t *out);
+
+bool contract_layout_u64(const axl_json *v, uint64_t *out) {
+    if (!v || v->kind != AXL_JSON_NUMBER || ((const snode *)v)->ni == 0)
+        return false;
+    *out = layout_whole[((const snode *)v)->ni];
+    return true;
+}
+
+/* ---- Metaspace, as pre-tokenizer and decoder ------------------------------ */
+
 static const pat p_metaspace_type = STR("Metaspace"), p_always = STR("always");
 static const pat_member metaspace_members[] = {{"type", &p_metaspace_type, false},
                                                {"replacement", &p_meta, false},
                                                {"add_prefix_space", &p_true, true},
                                                {"prepend_scheme", &p_always, true},
                                                {"split", &p_true, true}};
-static const pat p_metaspace = {P_OBJ, NULL, 0, 5, NULL, metaspace_members};
+static const pat p_metaspace = OBJ(metaspace_members);
 
 void check_shape_metaspace(void) {
-    const snode *v = nondet_bool() ? NULL : shape_build(&p_metaspace);
+    const snode *v = shape_tree(&p_metaspace);
     __CPROVER_assert(check_metaspace(shape_json(v), nondet_bool()) == shape_match(&p_metaspace, v),
                      "check_metaspace accepts exactly the expected trees");
+    shape_free();
+}
+
+/* ---- added_tokens: the five control tokens -------------------------------- */
+
+#define ADDED(name, id, content, lstrip)                                                           \
+    static const pat name##_id = U64(id), name##_content = STR(content);                           \
+    static const pat_member name##_members[] = {                                                   \
+        {"id", &name##_id, false},        {"content", &name##_content, false},                     \
+        {"single_word", &p_false, false}, {"lstrip", lstrip, false},                               \
+        {"rstrip", &p_false, false},      {"normalized", &p_false, false},                         \
+        {"special", &p_true, false}};                                                              \
+    static const pat name = OBJ(name##_members)
+ADDED(p_added_s, 0, "<s>", &p_false);
+ADDED(p_added_pad, 1, "<pad>", &p_false);
+ADDED(p_added_end, 2, "</s>", &p_false);
+ADDED(p_added_unk, 3, "<unk>", &p_false);
+ADDED(p_added_mask, MASK_ID, "<mask>", &p_true);
+static const pat *const added_items[] = {&p_added_s, &p_added_pad, &p_added_end, &p_added_unk,
+                                         &p_added_mask};
+static const pat p_added = ARR(added_items);
+
+/* added_token(e, i) accepts exactly control token i: one check per i. */
+#define ADDED_TOKEN_CHECK(i)                                                                       \
+    void check_shape_added_token##i(void) {                                                        \
+        const snode *e = shape_tree(added_items[i]);                                               \
+        __CPROVER_assert(added_token(shape_json(e), i) == shape_match(added_items[i], e),          \
+                         "added_token accepts exactly control token " #i);                         \
+        shape_free();                                                                              \
+    }
+ADDED_TOKEN_CHECK(0)
+ADDED_TOKEN_CHECK(1)
+ADDED_TOKEN_CHECK(2)
+ADDED_TOKEN_CHECK(3)
+ADDED_TOKEN_CHECK(4)
+
+/* added_token, stubbed: node e's answer to question i, as checked above. */
+bool contract_added_token(const axl_json *e, size_t i);
+
+bool contract_added_token(const axl_json *e, size_t i) {
+    __CPROVER_assert(i < 5, "a control token");
+    return e && ((const snode *)e)->answer[i];
+}
+
+static const pat p_token0 = OPAQUE(0), p_token1 = OPAQUE(1), p_token2 = OPAQUE(2),
+                 p_token3 = OPAQUE(3), p_token4 = OPAQUE(4);
+static const pat *const added_opaque[] = {&p_token0, &p_token1, &p_token2, &p_token3, &p_token4};
+static const pat p_added_opaque = ARR(added_opaque);
+
+/* check_added_tokens accepts exactly five entries, entry i control token i. */
+void check_shape_added(void) {
+    const snode *v = shape_tree(&p_added_opaque);
+    __CPROVER_assert(check_added_tokens(shape_json(v)) == shape_match(&p_added_opaque, v),
+                     "check_added_tokens accepts exactly the expected trees");
+    shape_free();
+}
+
+/* ---- the normalizer: bge-m3's chain and the reranker's -------------------- */
+
+static const pat p_regex = STR(" {2,}");
+static const pat_member pattern_members[] = {{"Regex", &p_regex, false}};
+static const pat p_pattern = OBJ(pattern_members);
+static const pat p_replace_type = STR("Replace"), p_space = STR(" ");
+static const pat_member replace_space_members[] = {
+    {"type", &p_replace_type, false}, {"pattern", &p_pattern, false}, {"content", &p_space, false}};
+static const pat_member replace_meta_members[] = {
+    {"type", &p_replace_type, false}, {"pattern", &p_pattern, false}, {"content", &p_meta, false}};
+static const pat p_replace_space = OBJ(replace_space_members);
+static const pat p_replace_meta = OBJ(replace_meta_members);
+static const pat p_precompiled_type = STR("Precompiled");
+static const pat_member precompiled_members[] = {{"type", &p_precompiled_type, false},
+                                                 {"precompiled_charsmap", &p_anystr, false}};
+static const pat p_precompiled = OBJ(precompiled_members);
+static const pat p_strip_type = STR("Strip");
+static const pat_member strip_members[] = {{"type", &p_strip_type, false},
+                                           {"strip_left", &p_false, false},
+                                           {"strip_right", &p_true, false}};
+static const pat p_strip = OBJ(strip_members);
+
+/* is_replace(n, content) accepts exactly the Replace step with that
+ * content: one check per content. */
+static const struct {
+    const char *content;
+    const pat *p;
+} replace_questions[] = {{" ", &p_replace_space}, {"\xE2\x96\x81", &p_replace_meta}};
+
+#define REPLACE_CHECK(q)                                                                           \
+    void check_shape_replace##q(void) {                                                            \
+        const snode *n = shape_tree(replace_questions[q].p);                                       \
+        __CPROVER_assert(is_replace(shape_json(n), replace_questions[q].content) ==                \
+                             shape_match(replace_questions[q].p, n),                               \
+                         "is_replace accepts exactly its step");                                   \
+        shape_free();                                                                              \
+    }
+REPLACE_CHECK(0)
+REPLACE_CHECK(1)
+
+/* is_replace, stubbed: node n's answer to its content's question. */
+bool contract_is_replace(const axl_json *n, const char *content);
+
+bool contract_is_replace(const axl_json *n, const char *content) {
+    size_t q = !strcmp(content, replace_questions[0].content)   ? 0
+               : !strcmp(content, replace_questions[1].content) ? 1
+                                                                : 2;
+    __CPROVER_assert(q < 2, "a known Replace step");
+    return n && ((const snode *)n)->answer[q];
+}
+
+static const pat o_replace_space = OPAQUE(0), o_replace_meta = OPAQUE(1);
+static const pat *const m3_chain[] = {&p_precompiled, &o_replace_space};
+static const pat *const reranker_chain[] = {&p_precompiled, &p_strip, &o_replace_meta};
+static const pat p_m3_chain = ARR(m3_chain), p_reranker_chain = ARR(reranker_chain);
+static const pat *const chains[] = {&p_m3_chain, &p_reranker_chain};
+static const pat p_chains = ALT(chains);
+static const pat p_sequence_type = STR("Sequence");
+static const pat_member normalizer_members[] = {{"type", &p_sequence_type, false},
+                                                {"normalizers", &p_chains, false}};
+static const pat p_normalizer = OBJ(normalizer_members);
+
+/* Accepted exactly on the two chains; then the charsmap is the
+ * Precompiled step's string and strip_right says which chain it is. */
+void check_shape_normalizer(void) {
+    const snode *v = shape_tree(&p_normalizer);
+    const axl_json *charsmap = NULL;
+    bool strip_right = nondet_bool();
+    axl_status s = check_normalizer(shape_json(v), &charsmap, &strip_right);
+    __CPROVER_assert((s == AXL_OK) == shape_match(&p_normalizer, v),
+                     "check_normalizer accepts exactly the expected trees");
+    __CPROVER_assert(s == AXL_OK || s == AXL_ERROR_MODEL, "a model error otherwise");
+    if (s == AXL_OK) {
+        const snode *chain = shape_get(v, "normalizers");
+        __CPROVER_assert(charsmap == shape_json(shape_get(chain->kids[0], "precompiled_charsmap")),
+                         "the charsmap is the Precompiled step's");
+        __CPROVER_assert(strip_right == (chain->count == 3), "strip_right is the reranker's");
+    }
+    shape_free();
+}
+
+/* ---- the post-processor: the single and pair templates -------------------- */
+
+static const pat p_zero = U64(0);
+#define ITEM(name, kind, id)                                                                       \
+    static const pat name##_id = STR(id);                                                          \
+    static const pat_member name##_inner_members[] = {{"id", &name##_id, false},                   \
+                                                      {"type_id", &p_zero, false}};                \
+    static const pat name##_inner = OBJ(name##_inner_members);                                     \
+    static const pat_member name##_members[] = {{kind, &name##_inner, false}};                     \
+    static const pat name = OBJ(name##_members)
+ITEM(p_item_s, "SpecialToken", "<s>");
+ITEM(p_item_end, "SpecialToken", "</s>");
+ITEM(p_item_a, "Sequence", "A");
+ITEM(p_item_b, "Sequence", "B");
+#define SPECIAL(name, token, id)                                                                   \
+    static const pat name##_id = STR(token), name##_n = U64(id);                                   \
+    static const pat *const name##_ids[] = {&name##_n}, *const name##_tokens[] = {&name##_id};     \
+    static const pat name##_ids_arr = ARR(name##_ids), name##_tokens_arr = ARR(name##_tokens);     \
+    static const pat_member name##_members[] = {{"id", &name##_id, false},                         \
+                                                {"ids", &name##_ids_arr, false},                   \
+                                                {"tokens", &name##_tokens_arr, false}};            \
+    static const pat name = OBJ(name##_members)
+SPECIAL(p_special_s, "<s>", 0);
+SPECIAL(p_special_end, "</s>", 2);
+/* special_tokens with only the member a question reads (template_special
+ * reads st only through axl_json_get(st, name)). */
+static const pat_member special_s_only[] = {{"<s>", &p_special_s, false}};
+static const pat_member special_end_only[] = {{"</s>", &p_special_end, false}};
+static const pat p_special_s_only = OBJ(special_s_only), p_special_end_only = OBJ(special_end_only);
+static const pat p_template_type = STR("TemplateProcessing");
+
+/* The questions the stubs below ask an opaque node. */
+static const struct {
+    const char *kind, *id;
+    const pat *p;
+} item_questions[] = {{"SpecialToken", "<s>", &p_item_s},
+                      {"SpecialToken", "</s>", &p_item_end},
+                      {"Sequence", "A", &p_item_a},
+                      {"Sequence", "B", &p_item_b}};
+
+static const struct {
+    const char *name;
+    uint64_t id;
+    const pat *p, *st;
+} special_questions[] = {{"<s>", 0, &p_special_s, &p_special_s_only},
+                         {"</s>", 2, &p_special_end, &p_special_end_only}};
+
+static size_t item_question(const char *kind, const char *id) {
+    for (size_t q = 0; q < 4; q++)
+        if (!strcmp(kind, item_questions[q].kind) && !strcmp(id, item_questions[q].id))
+            return q;
+    __CPROVER_assert(0, "a known template item");
+    return 0;
+}
+
+static size_t special_question(const char *name, uint64_t id) {
+    for (size_t q = 0; q < 2; q++)
+        if (!strcmp(name, special_questions[q].name) && id == special_questions[q].id)
+            return q;
+    __CPROVER_assert(0, "a known special token");
+    return 0;
+}
+
+/* template_item(e, kind, id) accepts exactly the item {kind: {id, 0}}, and
+ * template_special(st, name, id) exactly when st's member name is the
+ * special token {name, [id], [name]}: one check per question. */
+#define ITEM_CHECK(q)                                                                              \
+    void check_shape_template_item##q(void) {                                                      \
+        const snode *e = shape_tree(item_questions[q].p);                                          \
+        __CPROVER_assert(                                                                          \
+            template_item(shape_json(e), item_questions[q].kind, item_questions[q].id) ==          \
+                shape_match(item_questions[q].p, e),                                               \
+            "template_item accepts exactly its item");                                             \
+        shape_free();                                                                              \
+    }
+ITEM_CHECK(0)
+ITEM_CHECK(1)
+ITEM_CHECK(2)
+ITEM_CHECK(3)
+
+#define SPECIAL_CHECK(q)                                                                           \
+    void check_shape_template_special##q(void) {                                                   \
+        const snode *st = shape_tree(special_questions[q].st);                                     \
+        __CPROVER_assert(                                                                          \
+            template_special(shape_json(st), special_questions[q].name,                            \
+                             special_questions[q].id) ==                                           \
+                shape_match(special_questions[q].p, shape_get(st, special_questions[q].name)),     \
+            "template_special accepts exactly its member");                                        \
+        shape_free();                                                                              \
+    }
+SPECIAL_CHECK(0)
+SPECIAL_CHECK(1)
+
+/* The two, stubbed: the answer of node e (or of st's member name) to its
+ * question, as checked above. */
+bool contract_template_item(const axl_json *e, const char *kind, const char *id);
+
+bool contract_template_item(const axl_json *e, const char *kind, const char *id) {
+    size_t q = item_question(kind, id);
+    return e && ((const snode *)e)->answer[q];
+}
+
+bool contract_template_special(const axl_json *st, const char *name, uint64_t id);
+
+bool contract_template_special(const axl_json *st, const char *name, uint64_t id) {
+    size_t q = special_question(name, id);
+    const snode *m = shape_get((const snode *)st, name);
+    return m && m->answer[q];
+}
+
+static const pat o_item_s = OPAQUE(0), o_item_end = OPAQUE(1), o_item_a = OPAQUE(2),
+                 o_item_b = OPAQUE(3), o_special_s = OPAQUE(0), o_special_end = OPAQUE(1);
+static const pat *const o_single[] = {&o_item_s, &o_item_a, &o_item_end};
+static const pat *const o_pair[] = {&o_item_s,   &o_item_a, &o_item_end,
+                                    &o_item_end, &o_item_b, &o_item_end};
+static const pat o_single_arr = ARR(o_single), o_pair_arr = ARR(o_pair);
+static const pat_member o_special_members[] = {{"<s>", &o_special_s, false},
+                                               {"</s>", &o_special_end, false}};
+static const pat o_special = OBJ(o_special_members);
+static const pat_member post_members[] = {{"type", &p_template_type, false},
+                                          {"single", &o_single_arr, false},
+                                          {"pair", &o_pair_arr, false},
+                                          {"special_tokens", &o_special, false}};
+static const pat p_post = OBJ(post_members);
+
+/* check_post_processor accepts exactly the TemplateProcessing object whose
+ * items and special tokens are the expected ones. */
+void check_shape_post(void) {
+    const snode *v = shape_tree(&p_post);
+    __CPROVER_assert(check_post_processor(shape_json(v)) == shape_match(&p_post, v),
+                     "check_post_processor accepts exactly the expected trees");
     shape_free();
 }

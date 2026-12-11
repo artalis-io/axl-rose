@@ -1,6 +1,7 @@
 name: Formal (slow checks)
-# The CBMC checks marked "slow" in formal/*/checks.json (check_shape_metaspace:
-# about 20 min and 6-10 GB), which ci.yml leaves out. Run on demand:
+# The CBMC checks marked "slow" in formal/*/checks.json, which ci.yml leaves
+# out. None is at present (check_shape_metaspace was until 2026-12-11). Run on
+# demand:
 #   gh workflow run formal-slow.yml [-f args="--area tokenizer --slow"]
 on:
   workflow_dispatch:

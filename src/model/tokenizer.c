@@ -497,25 +497,28 @@ static axl_status bad(const char *what) {
     return axl_fail(AXL_ERROR_MODEL, "tokenizer.json: unsupported %s", what);
 }
 
+/* added_tokens[i]: control token i. */
+static bool added_token(const axl_json *e, size_t i) {
+    static const char *const keys[] = {"id",     "content",    "single_word", "lstrip",
+                                       "rstrip", "normalized", "special"};
+    uint64_t id;
+    return keys_exactly(e, keys, 7, 7) && axl_json_u64(axl_json_get(e, "id"), &id) &&
+           id == control_id[i] &&
+           axl_json_is_string(axl_json_get(e, "content"), control_piece[i]) &&
+           is_bool(axl_json_get(e, "single_word"), false) &&
+           is_bool(axl_json_get(e, "lstrip"), i == 4) &&
+           is_bool(axl_json_get(e, "rstrip"), false) &&
+           is_bool(axl_json_get(e, "normalized"), false) &&
+           is_bool(axl_json_get(e, "special"), true);
+}
+
 static bool check_added_tokens(const axl_json *v) {
     if (!v || v->kind != AXL_JSON_ARRAY || v->u.array.count != 5)
         return false;
-    static const char *const keys[] = {"id",     "content",    "single_word", "lstrip",
-                                       "rstrip", "normalized", "special"};
     axl_json *const *items = v->u.array.items;
-    for (size_t i = 0; i < 5; i++) {
-        const axl_json *e = items[i];
-        uint64_t id;
-        if (!keys_exactly(e, keys, 7, 7) || !axl_json_u64(axl_json_get(e, "id"), &id) ||
-            id != control_id[i] ||
-            !axl_json_is_string(axl_json_get(e, "content"), control_piece[i]) ||
-            !is_bool(axl_json_get(e, "single_word"), false) ||
-            !is_bool(axl_json_get(e, "lstrip"), i == 4) ||
-            !is_bool(axl_json_get(e, "rstrip"), false) ||
-            !is_bool(axl_json_get(e, "normalized"), false) ||
-            !is_bool(axl_json_get(e, "special"), true))
+    for (size_t i = 0; i < 5; i++)
+        if (!added_token(items[i], i))
             return false;
-    }
     return true;
 }
 

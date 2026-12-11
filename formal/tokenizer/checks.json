@@ -17,7 +17,9 @@
       "--memory-leak-check",
       "--unwinding-assertions",
       "--no-standard-checks",
-      "--drop-unused-functions"
+      "--drop-unused-functions",
+      "--object-bits",
+      "10"
     ],
     "unwindset": "strlen.0:16,memcmp.0:16",
     "checks": [
@@ -49,10 +51,6 @@
         "length": 16,
         "unwind": 3,
         "unwindset": "check_trie.0:5,check_trie.5:6,check_trie.8:4,trie_build.5:6,trie_find.0:4,memcmp.0:4,arena_release.0:5",
-        "flags": [
-          "--object-bits",
-          "10"
-        ],
         "replace": [
           "axl_arena_alloc:contract_trie_arena",
           "axl_malloc:contract_heap"
@@ -69,13 +67,6 @@
         "unwind": 5
       },
       {
-        "function": "check_shape_metaspace",
-        "length": 16,
-        "slow": true,
-        "unwind": 10,
-        "unwindset": "strlen.0:21,memcmp.0:21,strcmp.0:21,shape_node.0:22,shape_free.0:193,shape_set_object.0:9"
-      },
-      {
         "function": "check_build",
         "length": 16,
         "unwind": 11,
@@ -90,6 +81,232 @@
           "keys_exactly:contract_keys",
           "axl_json_u64:contract_u64",
           "axl_arena_alloc:contract_arena"
+        ]
+      },
+      {
+        "function": "check_leaf_string",
+        "length": 16,
+        "unwindset": "strlen.0:18,memcmp.0:18"
+      },
+      {
+        "function": "check_leaf_u64",
+        "length": 16
+      },
+      {
+        "function": "check_leaf_get",
+        "length": 16
+      },
+      {
+        "function": "check_layout_table",
+        "length": 16,
+        "unwindset": "strcmp.0:22,strlen.0:22,check_layout_table.0:46,check_layout_table.1:46"
+      },
+      {
+        "function": "check_shape_metaspace",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_added_token0",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_added_token1",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_added_token2",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_added_token3",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_added_token4",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_added",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64",
+          "added_token:contract_added_token"
+        ]
+      },
+      {
+        "function": "check_shape_replace0",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_replace1",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_normalizer",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64",
+          "is_replace:contract_is_replace"
+        ]
+      },
+      {
+        "function": "check_shape_template_item0",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_template_item1",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_template_item2",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_template_item3",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_template_special0",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_template_special1",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64"
+        ]
+      },
+      {
+        "function": "check_shape_post",
+        "length": 16,
+        "unwind": 12,
+        "unwindset": "strlen.0:22,memcmp.0:22,strcmp.0:22,lit_index.0:46,shape_free.0:900",
+        "replace": [
+          "axl_json_is_string:contract_is_string",
+          "axl_json_get:contract_get",
+          "keys_exactly:contract_layout_keys",
+          "axl_json_u64:contract_layout_u64",
+          "template_item:contract_template_item",
+          "template_special:contract_template_special"
         ]
       }
     ],
@@ -170,7 +387,74 @@
         "check": "check_build",
         "from": "        s = trie_build(arena, keys, nk, t);\n    axl_free(arena->alloc, keys);\n",
         "to": "        s = trie_build(arena, keys, nk, t);\n"
+      },
+      {
+        "name": "added-lstrip-unchecked",
+        "file": "src/model/tokenizer.c",
+        "check": "check_shape_added_token4",
+        "from": "is_bool(axl_json_get(e, \"lstrip\"), i == 4)",
+        "to": "true"
+      },
+      {
+        "name": "added-count-short",
+        "file": "src/model/tokenizer.c",
+        "check": "check_shape_added",
+        "from": "v->u.array.count != 5)",
+        "to": "v->u.array.count < 5)"
+      },
+      {
+        "name": "replace-regex-unchecked",
+        "file": "src/model/tokenizer.c",
+        "check": "check_shape_replace0",
+        "from": "keys_exactly(p, pkeys, 1, 1) && axl_json_is_string(axl_json_get(p, \"Regex\"), \" {2,}\") &&",
+        "to": "keys_exactly(p, pkeys, 1, 1) &&"
+      },
+      {
+        "name": "strip-left-unchecked",
+        "file": "src/model/tokenizer.c",
+        "check": "check_shape_normalizer",
+        "from": "is_bool(axl_json_get(it[1], \"strip_left\"), false) &&",
+        "to": ""
+      },
+      {
+        "name": "item-type-id-loose",
+        "file": "src/model/tokenizer.c",
+        "check": "check_shape_template_item2",
+        "from": "ty == 0;",
+        "to": "ty <= 1;"
+      },
+      {
+        "name": "special-ids-long",
+        "file": "src/model/tokenizer.c",
+        "check": "check_shape_template_special1",
+        "from": "ids->u.array.count != 1",
+        "to": "ids->u.array.count < 1"
+      },
+      {
+        "name": "post-pair-short",
+        "file": "src/model/tokenizer.c",
+        "check": "check_shape_post",
+        "from": "pair->u.array.count != 6",
+        "to": "pair->u.array.count < 6"
       }
-    ]
+    ],
+    "literals": {
+      "file": "src/model/tokenizer.c",
+      "functions": [
+        "control_piece",
+        "added_token",
+        "check_added_tokens",
+        "is_replace",
+        "check_normalizer",
+        "check_metaspace",
+        "template_item",
+        "template_special",
+        "check_post_processor"
+      ],
+      "messages": [
+        "bad"
+      ],
+      "table": "layout_strings"
+    }
   }
 }

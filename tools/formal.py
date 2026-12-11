@@ -320,6 +320,31 @@ def cursor_offenders(text, rule):
     return sorted(bad, key=str)
 
 
+def c_literals(text):
+    """The string literals in C source text, as spelled."""
+    return re.findall(r'"((?:[^"\\\n]|\\.)*)"', text)
+
+
+def literal_offenders(rule):
+    """Literals compared in rule['functions'] (functions or arrays) that the
+    harness table rule['table'] lacks. Error messages (rule['messages'],
+    calls whose literals are not compared) are left out."""
+    source = (ROOT / rule['file']).read_text(encoding='utf-8')
+    used = set()
+    for name in rule['functions']:
+        m = (re.search(r'^static [^\n]*\b%s\([\s\S]*?^\}$' % re.escape(name), source, re.M) or
+             re.search(r'^static [^\n]*\b%s\[[^;]*;' % re.escape(name), source, re.M))
+        if not m:
+            fail('%s: no function or array %s' % (rule['file'], name))
+        body = re.sub(r'\b(%s)\("(?:[^"\\]|\\.)*"' % '|'.join(rule['messages']), '', m.group(0))
+        used.update(c_literals(body))
+    harness = (FORMAL / rule['area'] / rule['harness']).read_text(encoding='utf-8')
+    m = re.search(r'\b%s\[\] = \{([\s\S]*?)\};' % re.escape(rule['table']), harness)
+    if not m:
+        fail('%s: no table %s' % (rule['harness'], rule['table']))
+    return sorted(used - set(c_literals(m.group(1))))
+
+
 def cbmc_tools():
     cbmc = Path(os.environ.get('AXL_CBMC') or shutil.which('cbmc') or
                 fail('set AXL_CBMC (tools/formal.py --fetch DIR, or install CBMC)'))
@@ -389,6 +414,12 @@ def check_cbmc(area, cfg, output, record):
         if bad:
             fail('%s: %s names the cursor outside the checked functions: %s' %
                  (area, rule['file'], bad))
+    rule = c.get('literals')
+    if rule:
+        missing = literal_offenders(dict(rule, area=area, harness=c['harness']))
+        if missing:
+            fail('%s: %s lacks literals the layout checks use: %s' %
+                 (area, rule['table'], ', '.join('"%s"' % s for s in missing)))
     programs = {}
     results = {'version': version.stdout.strip(), 'checks': [], 'mutants': []}
     for check in c['checks']:
