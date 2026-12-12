@@ -165,6 +165,34 @@ static void overlap_for(void *context, size_t n, axl_task_fn fn, void *arg) {
     fn(arg, 0, n);
 }
 
+/* Digest of the real model's canonical output on the three golden texts:
+ * every dense and sparse bit, the spans and token counts. The artefacts are
+ * pinned (tools/models.json) and the canonical tiers are bit-identical on
+ * every host and compiler, so CI's model jobs on x86-64 and arm64 must all
+ * print this value (2026-12-12 axis audit). AXL_TEST_PRINT_DIGEST=1 only
+ * prints it, for a deliberate change of the model or its numerics. */
+#define AXL_MODEL_DIGEST UINT64_C(0x9c132606bb7a664d)
+
+static uint64_t fnv(uint64_t h, const void *p, size_t n) {
+    const unsigned char *b = p;
+    for (size_t i = 0; i < n; i++)
+        h = (h ^ b[i]) * UINT64_C(0x100000001b3);
+    return h;
+}
+
+static uint64_t digest_embedding(uint64_t h, const axl_embedding *e) {
+    h = fnv(h, &e->tokens, sizeof e->tokens);
+    h = fnv(h, e->dense, e->dense_dim * sizeof *e->dense);
+    for (size_t i = 0; i < e->sparse_count; i++) {
+        const axl_sparse_term *t = &e->sparse[i];
+        h = fnv(h, &t->token_id, sizeof t->token_id);
+        h = fnv(h, &t->weight, sizeof t->weight);
+        h = fnv(h, &t->begin, sizeof t->begin);
+        h = fnv(h, &t->end, sizeof t->end);
+    }
+    return h;
+}
+
 static int same(const axl_embedding *x, const axl_embedding *y) {
     if (memcmp(x->dense, y->dense, 1024 * sizeof(float)) || x->sparse_count != y->sparse_count)
         return 0;
@@ -213,11 +241,13 @@ int main(int argc, char **argv) {
         const char *name, *text;
     } cases[] = {{"en_short", EN}, {"hu_short", HU}, {"multilingual", MIX}};
 
+    uint64_t model_digest = UINT64_C(0xcbf29ce484222325);
     for (size_t i = 0; i < 3; i++) {
         axl_embedding *a = embed(pooled, cases[i].text), *b = embed(serial, cases[i].text),
                       *c = embed(caller, cases[i].text), *r = embed(scalar, cases[i].text);
         if (!a || !b || !c || !r)
             continue;
+        model_digest = digest_embedding(model_digest, a);
         compare_golden(argv[2], cases[i].name, cases[i].text, m, a);
         CHECK(same(a, b) && same(a, c), "%s: serial, pool and caller results are not bit-identical",
               cases[i].name);
@@ -228,6 +258,12 @@ int main(int argc, char **argv) {
         axl_embeddings_free(caller, c, 1);
     }
     CHECK(caller_calls > 0, "caller executor was never used");
+    printf("model digest %016llx (bge-m3, three golden texts, tier %s)\n",
+           (unsigned long long)model_digest, axl_session_kernels(pooled));
+    if (!getenv("AXL_TEST_PRINT_DIGEST"))
+        CHECK(model_digest == AXL_MODEL_DIGEST,
+              "model digest %016llx, want %016llx: canonical output differs on this host",
+              (unsigned long long)model_digest, (unsigned long long)AXL_MODEL_DIGEST);
 
     /* Results do not depend on the caller's floating-point environment:
      * rounding upward with flush-to-zero on the calling thread (and so on the

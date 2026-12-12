@@ -57,6 +57,10 @@ static size_t passage_policy_ids(const axl_model *m, const char *q, const char *
     return k;
 }
 
+/* Digest of the reranker's logits on the golden cases of up to 2,048 tokens,
+ * as test_api's model digest: every CI model job must print this value. */
+#define AXL_RERANK_DIGEST UINT64_C(0x971254920766a9d4)
+
 /* A caller executor that, once the first batch has scored, calls axl_rerank
  * again on the same session with the running call's own output arrays. */
 typedef struct {
@@ -112,6 +116,7 @@ int main(int argc, char **argv) {
     }
     uint32_t *ids = malloc(8192 * sizeof *ids);
     double worst32 = 0, worst64 = 0;
+    uint64_t digest = UINT64_C(0xcbf29ce484222325);
     const char *p = (const char *)buf, *end = p + len;
     while (p < end) {
         const char *nl = memchr(p, '\n', (size_t)(end - p));
@@ -174,6 +179,13 @@ int main(int argc, char **argv) {
             CHECK(axl_rerank(serial, qs, &pss, 1, &ro, &ss, NULL) == AXL_OK, "%s: serial rerank",
                   name);
             CHECK(!memcmp(&sp, &ss, sizeof sp), "%s: serial and pool scores differ", name);
+        }
+        if (mt <= 2048) {
+            unsigned char bytes[sizeof sp + sizeof tp];
+            memcpy(bytes, &sp, sizeof sp);
+            memcpy(bytes + sizeof sp, &tp, sizeof tp);
+            for (size_t i = 0; i < sizeof bytes; i++)
+                digest = (digest ^ bytes[i]) * UINT64_C(0x100000001b3);
         }
         double g32 = axl_json_get(c, "logit_f32")->u.number,
                g64 = axl_json_get(c, "logit_f64")->u.number;
@@ -374,6 +386,12 @@ int main(int argc, char **argv) {
         }
     }
     printf("worst |d| vs FP32 reference %.2e, vs float64 %.2e\n", worst32, worst64);
+    printf("rerank digest %016llx (cases up to 2048 tokens, tier %s)\n", (unsigned long long)digest,
+           axl_session_kernels(pool));
+    if (!getenv("AXL_TEST_PRINT_DIGEST"))
+        CHECK(digest == AXL_RERANK_DIGEST,
+              "rerank digest %016llx, want %016llx: canonical output differs on this host",
+              (unsigned long long)digest, (unsigned long long)AXL_RERANK_DIGEST);
     free(ids);
     axl_free(&A, buf);
     axl_session_free(pool);
