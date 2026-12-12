@@ -172,7 +172,7 @@ $(BUILD):
 # AXL_ARTEFACTS: directory with bge-m3/ and bge-reranker-v2-m3/ (tools/convert.py).
 # AXL_GOLDEN: golden fixture root with bge-m3/ (tools/golden.py) and bge-reranker-v2-m3/
 # (tools/golden_rerank.py). Model-backed tests skip without them.
-check: $(addprefix $(BUILD)/,$(AXL_TESTS) $(AXL_FUZZ))
+check: $(addprefix $(BUILD)/,$(AXL_TESTS) $(AXL_FUZZ)) $(BUILD)/axl-embed $(BUILD)/axl-rerank
 	$(BUILD)/test_foundation $(AXL_ARTEFACTS)
 	$(BUILD)/test_pool
 	$(BUILD)/test_encoder --kernels-only
@@ -182,6 +182,7 @@ check: $(addprefix $(BUILD)/,$(AXL_TESTS) $(AXL_FUZZ))
 	$(BUILD)/fuzz_json fuzz/corpus/json
 	$(BUILD)/fuzz_safetensors fuzz/corpus/safetensors
 	@if [ -n "$(AXL_ARTEFACTS)" ]; then $(BUILD)/fuzz_tokenizer $(AXL_ARTEFACTS)/bge-m3/tokenizer.json; fi
+	@if [ -n "$(AXL_ARTEFACTS)" ]; then $(PYTHON) tools/test_cli.py $(BUILD)/axl-embed$(EXE) $(BUILD)/axl-rerank$(EXE) $(AXL_ARTEFACTS); fi
 	@if [ -n "$(AXL_ARTEFACTS)" ] && [ -n "$(AXL_GOLDEN)" ]; then \
 	    $(BUILD)/test_encoder $(AXL_ARTEFACTS)/bge-m3 $(AXL_GOLDEN)/bge-m3 && \
 	    $(BUILD)/test_api $(AXL_ARTEFACTS) $(AXL_GOLDEN)/bge-m3 && \

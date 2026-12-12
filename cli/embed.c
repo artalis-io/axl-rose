@@ -2,6 +2,7 @@
  * axl-embed: embed a JSONL file of {"id", "text"} records with BGE-M3.
  *
  *   axl-embed MODEL_DIR IN.jsonl OUT_PREFIX [--threads N] [--max-tokens N]
+ *             [--kernels NAME] [--skip-weight-hash]
  *
  * Texts are embedded in batches of 64 (packed into one forward pass up to the
  * session's 8192-token budget). Writes OUT_PREFIX.dense.f32 (n x 1024 little-endian float32, input
@@ -22,17 +23,22 @@
 int main(int argc, char **argv) {
     if (argc < 4) {
         fprintf(stderr, "usage: axl-embed MODEL_DIR IN.jsonl OUT_PREFIX [--threads N] "
-                        "[--max-tokens N] [--kernels NAME]\n");
+                        "[--max-tokens N] [--kernels NAME] [--skip-weight-hash]\n");
         return 2;
     }
     unsigned threads = 8, max_tokens = 0;
-    for (int i = 4; i + 1 < argc; i += 2) {
-        if (!strcmp(argv[i], "--threads"))
-            threads = (unsigned)atoi(argv[i + 1]);
-        else if (!strcmp(argv[i], "--max-tokens"))
-            max_tokens = (unsigned)atoi(argv[i + 1]);
-    }
+    const char *kernels = NULL;
     axl_model_options mo = AXL_MODEL_OPTIONS_INIT;
+    for (int i = 4; i < argc; i++) {
+        if (!strcmp(argv[i], "--skip-weight-hash"))
+            mo.flags |= AXL_LOAD_SKIP_WEIGHT_HASH;
+        else if (i + 1 < argc && !strcmp(argv[i], "--threads"))
+            threads = (unsigned)atoi(argv[++i]);
+        else if (i + 1 < argc && !strcmp(argv[i], "--max-tokens"))
+            max_tokens = (unsigned)atoi(argv[++i]);
+        else if (i + 1 < argc && !strcmp(argv[i], "--kernels"))
+            kernels = argv[++i];
+    }
     axl_model *m = NULL;
     if (axl_model_load(argv[1], &mo, &m)) {
         fprintf(stderr, "load: %s\n", axl_last_error());
@@ -41,9 +47,7 @@ int main(int argc, char **argv) {
     axl_session_options so = AXL_SESSION_OPTIONS_INIT;
     so.mode = threads > 1 ? AXL_EXEC_POOL : AXL_EXEC_SERIAL;
     so.threads = threads;
-    for (int i = 4; i + 1 < argc; i += 2)
-        if (!strcmp(argv[i], "--kernels"))
-            so.kernels = argv[i + 1];
+    so.kernels = kernels;
     axl_session *s = NULL;
     if (axl_session_create(m, &so, &s)) {
         fprintf(stderr, "session: %s\n", axl_last_error());
@@ -77,31 +81,34 @@ int main(int argc, char **argv) {
     axl_arena ar;
     axl_string texts[BATCH];
     const axl_json *ids[BATCH];
+    size_t line = 0;
     while (p < end) {
-        size_t k = 0;
+        size_t k = 0, first = line + 1;
         axl_arena_init(&ar, &A, 1 << 20);
-        while (p < end && k < BATCH) {
-            const char *nl = memchr(p, '\n', (size_t)(end - p));
-            size_t len = nl ? (size_t)(nl - p) : (size_t)(end - p);
-            if (len) {
-                axl_json *r;
-                if (axl_json_parse(&ar, p, len, "input", &r)) {
-                    fprintf(stderr, "line %zu: %s\n", count + k + 1, axl_last_error());
-                    return 1;
-                }
-                const axl_json *id = axl_json_get(r, "id"), *text = axl_json_get(r, "text");
-                if (!id || id->kind != AXL_JSON_STRING || !text || text->kind != AXL_JSON_STRING) {
-                    fprintf(stderr, "line %zu: need string id and text\n", count + k + 1);
-                    return 1;
-                }
-                ids[k] = id;
-                texts[k++] = (axl_string){text->u.string.data, text->u.string.length};
+        const char *rec;
+        size_t len;
+        int got;
+        while (k < BATCH && (got = next_line(&p, end, CLI_MAX_LINE(1), &line, &rec, &len))) {
+            if (got < 0) {
+                fprintf(stderr, "line %zu: longer than %zu bytes\n", line, CLI_MAX_LINE(1));
+                return 1;
             }
-            p += len + 1;
+            axl_json *r;
+            if (axl_json_parse(&ar, rec, len, "input", &r)) {
+                fprintf(stderr, "line %zu: %s\n", line, axl_last_error());
+                return 1;
+            }
+            const axl_json *id = axl_json_get(r, "id"), *text = axl_json_get(r, "text");
+            if (!id || id->kind != AXL_JSON_STRING || !text || text->kind != AXL_JSON_STRING) {
+                fprintf(stderr, "line %zu: need string id and text\n", line);
+                return 1;
+            }
+            ids[k] = id;
+            texts[k++] = (axl_string){text->u.string.data, text->u.string.length};
         }
         axl_embedding *e = NULL;
         if (k && axl_embed(s, texts, k, &eo, &e)) {
-            fprintf(stderr, "batch at line %zu: %s\n", count + 1, axl_last_error());
+            fprintf(stderr, "batch from line %zu: %s\n", first, axl_last_error());
             return 1;
         }
         for (size_t i = 0; i < k; i++) {

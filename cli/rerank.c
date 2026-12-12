@@ -2,7 +2,8 @@
  * axl-rerank: score (query, passage) pairs with bge-reranker-v2-m3.
  *
  *   axl-rerank MODEL_DIR IN.jsonl OUT.jsonl [--threads N] [--max-tokens N]
- *              [--max-query-tokens N] [--longest-first]
+ *              [--max-query-tokens N] [--longest-first] [--kernels NAME]
+ *              [--skip-weight-hash]
  *
  * IN: {"id", "query", "passage"} per line; consecutive pairs with the same
  * query are scored in one axl_rerank call. [--kernels NAME] selects the tier. OUT: {"id", "score",
@@ -22,14 +23,18 @@ int main(int argc, char **argv) {
     if (argc < 4) {
         fprintf(stderr,
                 "usage: axl-rerank MODEL_DIR IN.jsonl OUT.jsonl [--threads N] [--max-tokens N] "
-                "[--max-query-tokens N] [--longest-first]\n");
+                "[--max-query-tokens N] [--longest-first] [--kernels NAME] "
+                "[--skip-weight-hash]\n");
         return 2;
     }
     unsigned threads = 8;
     const char *kernels = NULL;
     axl_rerank_options ro = AXL_RERANK_OPTIONS_INIT;
+    axl_model_options mo = AXL_MODEL_OPTIONS_INIT;
     for (int i = 4; i < argc; i++) {
-        if (!strcmp(argv[i], "--longest-first"))
+        if (!strcmp(argv[i], "--skip-weight-hash"))
+            mo.flags |= AXL_LOAD_SKIP_WEIGHT_HASH;
+        else if (!strcmp(argv[i], "--longest-first"))
             ro.truncation = AXL_TRUNCATE_LONGEST_FIRST;
         else if (i + 1 < argc && !strcmp(argv[i], "--threads"))
             threads = (unsigned)atoi(argv[++i]);
@@ -40,7 +45,6 @@ int main(int argc, char **argv) {
         else if (i + 1 < argc && !strcmp(argv[i], "--kernels"))
             kernels = argv[++i];
     }
-    axl_model_options mo = AXL_MODEL_OPTIONS_INIT;
     axl_model *m = NULL;
     axl_session *s = NULL;
     axl_session_options so = AXL_SESSION_OPTIONS_INIT;
@@ -71,37 +75,45 @@ int main(int argc, char **argv) {
     axl_string ps[GROUP];
     float scores[GROUP];
     uint32_t tr[GROUP];
+    size_t line = 0;
     while (p < end) {
         axl_arena ar;
         axl_arena_init(&ar, &A, 1 << 20);
-        size_t k = 0;
+        size_t k = 0, first = line + 1;
         axl_string q = {NULL, 0};
-        while (p < end && k < GROUP) {
-            const char *nl = memchr(p, '\n', (size_t)(end - p));
-            size_t len = nl ? (size_t)(nl - p) : (size_t)(end - p);
-            if (!len) {
-                p += 1;
-                continue;
+        while (k < GROUP) {
+            const char *rec, *next = p;
+            size_t len, at = line;
+            int got = next_line(&next, end, CLI_MAX_LINE(2), &at, &rec, &len);
+            if (!got)
+                break;
+            if (got < 0) {
+                fprintf(stderr, "line %zu: longer than %zu bytes\n", at, CLI_MAX_LINE(2));
+                return 1;
             }
             axl_json *r;
             const axl_json *id, *qq, *pp;
-            if (axl_json_parse(&ar, p, len, "input", &r) || !(id = axl_json_get(r, "id")) ||
-                id->kind != AXL_JSON_STRING || !(qq = axl_json_get(r, "query")) ||
-                qq->kind != AXL_JSON_STRING || !(pp = axl_json_get(r, "passage")) ||
-                pp->kind != AXL_JSON_STRING) {
-                fprintf(stderr, "line %zu: need string id, query and passage\n", count + k + 1);
+            if (axl_json_parse(&ar, rec, len, "input", &r)) {
+                fprintf(stderr, "line %zu: %s\n", at, axl_last_error());
+                return 1;
+            }
+            if (!(id = axl_json_get(r, "id")) || id->kind != AXL_JSON_STRING ||
+                !(qq = axl_json_get(r, "query")) || qq->kind != AXL_JSON_STRING ||
+                !(pp = axl_json_get(r, "passage")) || pp->kind != AXL_JSON_STRING) {
+                fprintf(stderr, "line %zu: need string id, query and passage\n", at);
                 return 1;
             }
             if (k &&
                 (qq->u.string.length != q.length || memcmp(qq->u.string.data, q.data, q.length)))
-                break;
+                break; /* a new query: this line starts the next group */
             q = (axl_string){qq->u.string.data, qq->u.string.length};
             ids[k] = id;
             ps[k++] = (axl_string){pp->u.string.data, pp->u.string.length};
-            p += len + 1;
+            p = next;
+            line = at;
         }
         if (k && axl_rerank(s, q, ps, k, &ro, scores, tr)) {
-            fprintf(stderr, "pairs from line %zu: %s\n", count + 1, axl_last_error());
+            fprintf(stderr, "pairs from line %zu: %s\n", first, axl_last_error());
             return 1;
         }
         for (size_t i = 0; i < k; i++) {
