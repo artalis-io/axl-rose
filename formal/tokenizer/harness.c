@@ -13,7 +13,8 @@
  *                    AXL_CHARSMAP_LABELS labels: once it accepts, every
  *                    lookup (spm_precompiled's common_prefix_search, written
  *                    here without bounds checks) stays inside both arrays
- *                    and ends on a character boundary, and
+ *                    and ends on a character boundary, every replacement
+ *                    is at most AXL_CHARSMAP_MAX_REPLACEMENT bytes, and
  *                    charsmap_transform gives the same answer;
  *   check_load       charsmap_load on any decoded block of at most
  *                    AXL_CBMC_LEN bytes, with b64_decode and
@@ -26,8 +27,9 @@
  *                    else is found, children are sorted by label;
  *   check_vocab      vocab_load on vocabularies of at most five entries of
  *                    any shape: the scores are copied, min_score is the
- *                    lowest, the controls sit at their ids and every other
- *                    piece is a key;
+ *                    lowest, the controls sit at their ids, every other
+ *                    piece is a key, and the pieces total at most
+ *                    MAX_VOCAB_BYTES;
  *   check_keys       keys_exactly against its specification;
  *   check_build      axl_tokenizer_build with every helper stubbed: a
  *                    failure gives no tokenizer, success a complete one, and
@@ -60,6 +62,11 @@
 #ifndef AXL_CHARSMAP_LABELS
 #define AXL_CHARSMAP_LABELS 4
 #endif
+/* The size caps, narrowed so that the bounded inputs reach both sides of
+ * them: replacements of up to 3 bytes against a cap of 1, and vocabularies
+ * of up to five pieces (the four controls take 17 bytes) against 18. */
+#define AXL_CHARSMAP_MAX_REPLACEMENT 1u
+#define MAX_VOCAB_BYTES 18u
 #include "tokenizer.c"
 
 #ifndef AXL_CBMC_LEN
@@ -244,6 +251,11 @@ static int64_t lookup(const uint32_t *a, size_t n, const uint8_t *norm, size_t n
             __CPROVER_assert(v <= norm_n, "a replacement starts in the strings");
             __CPROVER_assert(v == norm_n || (norm[v] & 0xC0) != 0x80,
                              "a replacement starts on a character");
+            size_t e = v;
+            while (e < norm_n && norm[e])
+                e++;
+            __CPROVER_assert(e - v <= AXL_CHARSMAP_MAX_REPLACEMENT,
+                             "a replacement is no longer than the cap");
             return (int64_t)v;
         }
     }
@@ -531,6 +543,10 @@ void check_vocab(void) {
                              "a key is its piece");
             __CPROVER_assert(keys[j].n <= MAX_PIECE_BYTES, "no piece is longer than the cap");
         }
+        size_t total = 0;
+        for (size_t i = 0; i < nv; i++)
+            total += pieces[i].u.string.length;
+        __CPROVER_assert(total <= MAX_VOCAB_BYTES, "the pieces total no more than the cap");
         bool attained = false;
         for (size_t i = 0; i < nv; i++) {
             __CPROVER_assert(score[i] == scores[i].u.number, "the scores are copied");

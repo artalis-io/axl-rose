@@ -15,7 +15,9 @@
 #endif
 #define FORMAT "axl-rose-artefact/1"
 #define MAX_MANIFEST (1u << 20)
-#define MAX_TOKENIZER_JSON (64u << 20)
+/* The supported models' tokenizer.json is 17.1 MB; parsing costs about 20x
+ * its size in memory, so the cap bounds a hostile file's (2026-12-12 audit). */
+#define MAX_TOKENIZER_JSON (24u << 20)
 
 struct axl_model {
     axl_alloc alloc;

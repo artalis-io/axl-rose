@@ -40,6 +40,13 @@
  * spends time proportional to it per byte, so a hostile tokenizer.json must
  * not choose it freely (2026-12-10 audit). */
 #define MAX_PIECE_BYTES 1024u
+/* All vocabulary pieces together, in bytes (the supported models': 2.58 MB).
+ * The pieces stay referenced by the trie for the model's lifetime, so a
+ * hostile tokenizer.json must not choose their total freely (2026-12-12
+ * audit). formal/tokenizer narrows it. */
+#ifndef MAX_VOCAB_BYTES
+#define MAX_VOCAB_BYTES (8u << 20)
+#endif
 #define UNK_PENALTY 10.0
 
 struct axl_tokenizer {
@@ -212,6 +219,13 @@ static inline size_t da_offset(uint32_t u) {
 #ifndef AXL_CHARSMAP_LABELS
 #define AXL_CHARSMAP_LABELS 256
 #endif
+/* Longest charsmap replacement, in bytes, up to its NUL (the supported
+ * models': 33). Normalizing scans the replacement on every lookup, so a
+ * hostile tokenizer.json must not choose its length (2026-12-12 audit).
+ * formal/tokenizer narrows it. */
+#ifndef AXL_CHARSMAP_MAX_REPLACEMENT
+#define AXL_CHARSMAP_MAX_REPLACEMENT 64u
+#endif
 
 /* Checks every array index and string offset reachable by
  * common_prefix_search from any byte key, so lookups cannot go out of bounds.
@@ -251,6 +265,14 @@ static axl_status charsmap_validate(axl_arena *arena, const uint32_t *a, size_t 
                 if (v > norm_n || (v < norm_n && (norm[v] & 0xC0) == 0x80)) {
                     s = axl_fail(AXL_ERROR_MODEL,
                                  "tokenizer.json: precompiled_charsmap string offset invalid");
+                    goto done;
+                }
+                size_t e = v;
+                while (e < norm_n && norm[e] && e - v <= AXL_CHARSMAP_MAX_REPLACEMENT)
+                    e++;
+                if (e - v > AXL_CHARSMAP_MAX_REPLACEMENT) {
+                    s = axl_fail(AXL_ERROR_MODEL,
+                                 "tokenizer.json: precompiled_charsmap replacement too long");
                     goto done;
                 }
             }
@@ -610,7 +632,7 @@ static bool check_post_processor(const axl_json *v) {
 static axl_status vocab_load(const axl_json *vocab, double *score, piece_key *keys, size_t *nk,
                              double *min_score) {
     axl_json *const *entries = vocab->u.array.items;
-    size_t nv = vocab->u.array.count, n = 0, ci = 0;
+    size_t nv = vocab->u.array.count, n = 0, ci = 0, bytes = 0;
     double lowest = INFINITY;
     for (size_t i = 0; i < nv; i++) {
         const axl_json *e = entries[i];
@@ -626,6 +648,9 @@ static axl_status vocab_load(const axl_json *vocab, double *score, piece_key *ke
             lowest = sc;
         if (p->u.string.length > MAX_PIECE_BYTES)
             return bad("vocabulary piece length");
+        bytes += p->u.string.length;
+        if (bytes > MAX_VOCAB_BYTES)
+            return bad("vocabulary size in bytes");
         if (ci < 5 && i == control_id[ci]) {
             if (!str_eq(p, control_piece[ci], strlen(control_piece[ci])))
                 return bad("control piece");

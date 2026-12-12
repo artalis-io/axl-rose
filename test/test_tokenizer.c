@@ -13,6 +13,9 @@
  *                                           weight hash skipped) or a tokenizer.json.
  */
 #define _POSIX_C_SOURCE 200809L
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE /* mkdtemp */
+#endif
 #include <fenv.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -602,6 +605,41 @@ static void test_malformed(loaded *L, int model) {
         free(b);
         syn[1] = 2; /* 128 units: XOR walk leaves the array */
         CHECK(with_charsmap(L, cm, syn, 4 + 512 + 4, 0) == AXL_ERROR_MODEL);
+        /* A replacement of up to 64 bytes is accepted, a longer one rejected
+         * (2026-12-12 audit): lookups scan it on every character. */
+        syn[1] = 4;
+        uint8_t *lng = malloc(4 + 1024 + 66);
+        memcpy(lng, syn, 4 + 1024);
+        memset(lng + 1028, 'b', 64);
+        lng[1028 + 64] = 0;
+        CHECK(with_charsmap(L, cm, lng, 4 + 1024 + 65, 1) == AXL_OK);
+        lng[1028 + 64] = 'b';
+        lng[1028 + 65] = 0;
+        CHECK(with_charsmap(L, cm, lng, 4 + 1024 + 66, 0) == AXL_ERROR_MODEL);
+        free(lng);
+    }
+    { /* The pieces together: up to 8 MiB accepted, more rejected (2026-12-12
+       * audit). Pieces from id 1000 on are replaced by 1,024-byte ones until
+       * the total passes the cap. */
+        static char piece[1025];
+        memset(piece, 'p', 1024);
+        size_t nv = vocab->u.array.count, total = 0, k = 0;
+        for (size_t i = 0; i < nv; i++)
+            total += vocab->u.array.items[i]->u.array.items[0]->u.string.length;
+        axl_json *saved = malloc(nv * sizeof *saved);
+        while (total <= (8u << 20) && 1000 + k < nv - 2) {
+            axl_json *p = vocab->u.array.items[1000 + k]->u.array.items[0];
+            saved[k++] = *p;
+            total += 1024 - p->u.string.length;
+            *p = jstr(piece);
+        }
+        CHECK(total > (8u << 20) && build_with(L) == AXL_ERROR_MODEL);
+        *vocab->u.array.items[1000 + k - 1]->u.array.items[0] = saved[k - 1];
+        total -= 1024 - saved[k - 1].u.string.length;
+        CHECK(total <= (8u << 20) && build_with(L) == AXL_OK);
+        while (k)
+            k--, *vocab->u.array.items[1000 + k]->u.array.items[0] = saved[k];
+        free(saved);
     }
     /* Random corruption: must be rejected or behave (no out-of-bounds access). */
     srand(7);
@@ -987,6 +1025,130 @@ static void test_model_api(const char *dir, const char *name, axl_model_kind kin
     }
 }
 
+/* ---- the manifest ----------------------------------------------------------------- */
+
+#ifndef _WIN32
+#include <unistd.h>
+
+/* Writes `text` with its first (or last) occurrence of `from` replaced by `to`
+ * into dir/name; returns 0 when `from` was found and the file written. */
+static int write_variant(const char *dir, const char *name, const char *text, const char *from,
+                         const char *to, int last) {
+    const char *at = strstr(text, from);
+    if (!at)
+        return -1;
+    for (const char *nx; last && (nx = strstr(at + 1, from));)
+        at = nx;
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return -1;
+    fwrite(text, 1, (size_t)(at - text), f);
+    fputs(to, f);
+    fputs(at + strlen(from), f);
+    return fclose(f);
+}
+
+/* Every manifest field is checked (the 2026-12-12 audit found no test that
+ * tampered with one), and an oversized tokenizer.json is refused before it
+ * is parsed. A scratch directory holds the variant manifest next to links
+ * to the real files. */
+static void test_manifest(const char *dir) {
+    char tmp[] = "/tmp/axl-manifest-XXXXXX", src[1024], dst[1100];
+    if (!mkdtemp(tmp)) {
+        fprintf(stderr, "test_manifest: cannot create a directory\n");
+        failures++;
+        return;
+    }
+    snprintf(src, sizeof src, "%s/axl-manifest.json", dir);
+    uint8_t *text = NULL;
+    size_t n;
+    CHECK(axl_read_file(&A, src, 1u << 20, &text, &n) == AXL_OK);
+    const char *links[] = {"model.safetensors", "tokenizer.json"};
+    for (int i = 0; i < 2; i++) {
+        snprintf(src, sizeof src, "%s/%s", dir, links[i]);
+        snprintf(dst, sizeof dst, "%s/%s", tmp, links[i]);
+        CHECK(symlink(src, dst) == 0);
+    }
+
+    static const struct {
+        const char *from, *to;
+        int last;
+    } cases[] = {
+        {"\"axl-rose-artefact/1\"", "\"axl-rose-artefact/2\"", 0},
+        {"\"model\": \"bge-m3\"", "\"model\": \"bge-m4\"", 0},
+        {"\"model\": \"bge-m3\"", "\"model\": \"bge-reranker-v2-m3\"", 0}, /* weights' metadata */
+        {"\"model.safetensors\": \"7", "\"model.safetensors\": \"G", 0},
+        {"\"model.safetensors\": \"7", "\"model.safetensors\": \"76", 0}, /* 65 digits */
+        {"\"tokenizer.json\": \"2", "\"tokenizer.json\": \"3", 1},        /* hash mismatch */
+        {"\"tokenizer.json\": \"2", "\"tokenizer.json\": \"A", 1},        /* not lower-case hex */
+        {"\"dtype\": \"F32\"", "\"dtype\": \"F16\"", 0},
+        {"\"tensors\": 391", "\"tensors\": 390", 0},
+        {"\"tensors\": 391", "\"tensorz\": 391", 0},
+        {"\"layers\": 24", "\"layers\": 25", 0},
+        {"\"hidden\": 1024", "\"hidden\": 1024.5", 0},
+        {"\"heads\": 16", "\"head\": 16", 0},
+        {"\"intermediate\": 4096", "\"intermediate\": 4095", 0},
+        {"\"vocab\": 250002", "\"vocab\": 250003", 0},
+        {"\"positions\": 8194", "\"positions\": 8194, \"extra\": 1", 0},
+        {"\"geometry\": {", "\"geometry\": [], \"g\": {", 0},
+    };
+
+    axl_model_options o = AXL_MODEL_OPTIONS_INIT;
+    o.flags = AXL_LOAD_SKIP_WEIGHT_HASH;
+    axl_model *m = NULL;
+    if (text) {
+        /* The unmodified manifest loads from the scratch directory. */
+        CHECK(write_variant(tmp, "axl-manifest.json", (const char *)text, "{", "{", 0) == 0);
+        CHECK(axl_model_load(tmp, &o, &m) == AXL_OK);
+        axl_model_free(m);
+        int refused = 0;
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            m = NULL;
+            CHECK(write_variant(tmp, "axl-manifest.json", (const char *)text, cases[i].from,
+                                cases[i].to, cases[i].last) == 0);
+            axl_status s = axl_model_load(tmp, &o, &m);
+            if (s != AXL_ERROR_MODEL || m)
+                fprintf(stderr, "manifest variant %zu (%s -> %s) loaded\n", i, cases[i].from,
+                        cases[i].to);
+            CHECK(s == AXL_ERROR_MODEL && !m);
+            refused += s == AXL_ERROR_MODEL;
+            axl_model_free(m);
+        }
+        printf("  manifest: %d of %zu tampered variants refused\n", refused,
+               sizeof cases / sizeof cases[0]);
+        /* A tokenizer.json one byte over 24 MiB fails before it is parsed. */
+        CHECK(write_variant(tmp, "axl-manifest.json", (const char *)text, "{", "{", 0) == 0);
+        snprintf(dst, sizeof dst, "%s/tokenizer.json", tmp);
+        unlink(dst);
+        FILE *f = fopen(dst, "wb");
+        CHECK(f != NULL);
+        if (f) {
+            for (size_t i = 0; i < (24u << 20) + 1; i++)
+                fputc(' ', f);
+            fclose(f);
+            m = NULL;
+            CHECK(axl_model_load(tmp, &o, &m) == AXL_ERROR_MODEL && !m &&
+                  strstr(axl_last_error(), "limit"));
+        }
+        unlink(dst);
+    }
+    snprintf(dst, sizeof dst, "%s/axl-manifest.json", tmp);
+    unlink(dst);
+    snprintf(dst, sizeof dst, "%s/model.safetensors", tmp);
+    unlink(dst);
+    snprintf(dst, sizeof dst, "%s/tokenizer.json", tmp);
+    unlink(dst);
+    rmdir(tmp);
+    axl_free(&A, text);
+}
+#else
+static void test_manifest(const char *dir) {
+    (void)dir; /* needs symbolic links; covered on POSIX */
+}
+#endif
+
 /* ---- differential comparison ----------------------------------------------------- */
 
 static int ids_equal_json(const axl_json *ids, const axl_token *t, size_t n) {
@@ -1232,6 +1394,7 @@ int main(int argc, char **argv) {
             test_model_api(d1, "bge-m3", AXL_MODEL_BGE_M3, getenv("AXL_FULL_HASH") != NULL);
             test_model_api(d2, "bge-reranker-v2-m3", AXL_MODEL_BGE_RERANKER_V2_M3, 0);
             test_model_fenv(d1);
+            test_manifest(d1);
         }
         axl_free(&A, w1);
         axl_free(&A, d1);

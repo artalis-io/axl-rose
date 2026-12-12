@@ -383,6 +383,20 @@
         "to": "if (0)"
       },
       {
+        "name": "charsmap-replacement-uncapped",
+        "file": "src/model/tokenizer.c",
+        "check": "check_validate",
+        "from": "if (e - v > AXL_CHARSMAP_MAX_REPLACEMENT) {",
+        "to": "if (e - v > SIZE_MAX) {"
+      },
+      {
+        "name": "vocab-bytes-uncapped",
+        "file": "src/model/tokenizer.c",
+        "check": "check_vocab",
+        "from": "if (bytes > MAX_VOCAB_BYTES)",
+        "to": "if (bytes > SIZE_MAX)"
+      },
+      {
         "name": "vocab-piece-uncapped",
         "file": "src/model/tokenizer.c",
         "check": "check_vocab",
