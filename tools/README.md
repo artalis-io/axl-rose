@@ -20,7 +20,8 @@ torch, transformers 5.26, tokenizers 0.23.3, FlagEmbedding).
 | `test_cli.py` | `make check` with the models: the clients' input handling (line numbers past blank lines, the parser's messages, overlong lines refused before parsing); standard library only |
 | `compare_embed.py` | Backend gate: compares two `axl-embed` outputs (dense cosine, sparse ids and weights, token counts); standard library only |
 | `compare_retrieval.py` | M1 retrieval gate: Axl Rose vs Phase 0 reference vectors and nDCG on a qualification set |
-| `format.sh`, `lint.py` | `make format` / `make lint`: clang-format 18.1.8 and source boundary checks |
+| `format.sh`, `lint.py` | `make format` / `make lint`: clang-format 18.1.8 and source boundary checks; `lint.py --self-test` plants each violation and requires it reported |
+| `check_objects.py` | `make objects-check` (Linux, CI): no writable data in the built library but the thread-local error text, and FMA instructions only in the opt-in tiers; with a self-test |
 | `check_abi.py`, `check_exports.py` | `make abi-check`: public layouts and constants against the fixture; exported and namespaced symbols |
 | `check_hardening.py` | `make harden-check`: ELF hardening of the shipped binaries (Linux) |
 | `formal.py` | `make formal-check`: Lean and TLC over formal/, table regeneration, source-map review, pinned tool fetch |

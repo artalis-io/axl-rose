@@ -242,7 +242,14 @@ format:
 
 lint:
 	tools/format.sh --check
+	$(PYTHON) tools/lint.py --self-test
 	$(PYTHON) tools/lint.py
+
+# The built library's boundaries (Linux, GNU binutils): no writable data but
+# the thread-local error text; FMA instructions only in the opt-in tiers.
+objects-check: all
+	$(PYTHON) tools/check_objects.py --self-test
+	$(PYTHON) tools/check_objects.py $(STATIC)
 
 # ---- release engineering (docs/release.md) ---------------------------------
 PREFIX ?= /usr/local
@@ -366,6 +373,6 @@ release-check:
 clean:
 	rm -rf build build-asan build-tsan build-fuzz build-mingw build-amalgamation
 
-.PHONY: all check check-cuda check-long sanitize thread-sanitize fuzz-smoke format lint clean \
+.PHONY: all check check-cuda check-long sanitize thread-sanitize fuzz-smoke format lint objects-check clean \
 	install uninstall install-check abi-check harden-check dist distcheck release-check formal-check \
 	amalgamate amalgamation-check

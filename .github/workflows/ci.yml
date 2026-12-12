@@ -31,6 +31,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - run: make -j4 CC=${{ matrix.cc }} CXX=${{ matrix.cxx }} all check
       - run: make CC=${{ matrix.cc }} CXX=${{ matrix.cxx }} abi-check install-check
+      - if: runner.os == 'Linux'
+        run: make CC=${{ matrix.cc }} CXX=${{ matrix.cxx }} objects-check
 
   models:
     # The model-backed tests on x86-64 Linux, the floating-point environment
