@@ -25,7 +25,8 @@
  *                    AXL_CBMC_KEYS pieces of at most two bytes: every piece
  *                    is found with the id of its last duplicate, nothing
  *                    else is found, children are sorted by label;
- *   check_vocab      vocab_load on vocabularies of at most five entries of
+ *   check_vocab      (and check_vocab_bytes, with the total narrowed)
+ *                    vocab_load on vocabularies of at most five entries of
  *                    any shape: the scores are copied, min_score is the
  *                    lowest, the controls sit at their ids, every other
  *                    piece is a key, and the pieces total at most
@@ -63,10 +64,14 @@
 #define AXL_CHARSMAP_LABELS 4
 #endif
 /* The size caps, narrowed so that the bounded inputs reach both sides of
- * them: replacements of up to 3 bytes against a cap of 1, and vocabularies
- * of up to five pieces (the four controls take 17 bytes) against 18. */
+ * them: replacements of up to 3 bytes against a cap of 1. The vocabulary's
+ * total is a variable: check_vocab keeps the real 8 MiB (so the piece cap is
+ * what stops a long piece), check_vocab_bytes narrows it to 18 against
+ * vocabularies of up to five pieces (the four controls take 17 bytes). */
 #define AXL_CHARSMAP_MAX_REPLACEMENT 1u
-#define MAX_VOCAB_BYTES 18u
+#include <stddef.h>
+static size_t vocab_cap;
+#define MAX_VOCAB_BYTES vocab_cap
 #include "tokenizer.c"
 
 #ifndef AXL_CBMC_LEN
@@ -497,7 +502,7 @@ void check_trie(void) {
 static axl_json vocab_node, entries[5], pieces[5], scores[5];
 static axl_json *entry_items[5], *pair_items[10];
 
-void check_vocab(void) {
+static void vocab_check(void) {
     static const char *const texts[] = {"<s>", "<pad>", "</s>", "<unk>", "a", ""};
     size_t nv = nondet_size();
     __CPROVER_assume(nv >= 1 && nv <= 5);
@@ -557,6 +562,16 @@ void check_vocab(void) {
     }
     free(score);
     free(keys);
+}
+
+void check_vocab(void) {
+    vocab_cap = 8u << 20;
+    vocab_check();
+}
+
+void check_vocab_bytes(void) {
+    vocab_cap = 18;
+    vocab_check();
 }
 
 /* ---- check_keys ---------------------------------------------------------- */

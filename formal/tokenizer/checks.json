@@ -34,7 +34,8 @@
       {
         "function": "check_validate",
         "length": 16,
-        "unwind": 7
+        "unwind": 7,
+        "unwindset": "strlen.0:16,memcmp.0:16,charsmap_validate.0:3,lookup.0:4"
       },
       {
         "function": "check_load",
@@ -59,6 +60,11 @@
       },
       {
         "function": "check_vocab",
+        "length": 16,
+        "unwind": 7
+      },
+      {
+        "function": "check_vocab_bytes",
         "length": 16,
         "unwind": 7
       },
@@ -392,7 +398,7 @@
       {
         "name": "vocab-bytes-uncapped",
         "file": "src/model/tokenizer.c",
-        "check": "check_vocab",
+        "check": "check_vocab_bytes",
         "from": "if (bytes > MAX_VOCAB_BYTES)",
         "to": "if (bytes > SIZE_MAX)"
       },

@@ -145,7 +145,7 @@ $(BUILD)/test_%: test/test_%.c $(wildcard test/*.h) $(STATIC)
 tokenizer_variant = $(CC) $(CPPFLAGS) $(WARN) $(FPFLAGS) $(LIB_CFLAGS) $(HARDEN_CFLAGS) $(CFLAGS) \
     -Daxl_tokenizer_build=$(1)_tokenizer_build -Daxl_tokenizer_vocab_size=$(1)_tokenizer_vocab_size \
     -Daxl_tokenizer_encode=$(1)_tokenizer_encode -Daxl_tokenizer_encode_pair=$(1)_tokenizer_encode_pair \
-    -Daxl_tokenizer_score=$(1)_tokenizer_score \
+    -Daxl_tokenizer_score=$(1)_tokenizer_score -Daxl_tokenizer_pair=$(1)_tokenizer_pair \
     -c src/model/tokenizer.c $(call obj_out,$@)
 $(BUILD)/tokenizer_ref.o: src/model/tokenizer.c $(HEADERS) | $(BUILD)
 	$(call tokenizer_variant,ref) -DAXL_TOKENIZER_SETTLE='((size_t)-1 / 4)' \
