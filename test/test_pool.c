@@ -27,12 +27,12 @@ static int failures;
         }                                                                                          \
     } while (0)
 
-static axl_alloc A;
+static xlm_alloc A;
 
 /* Flush-to-zero (and denormals-are-zero on x86) of the calling thread. */
-#define FTZ_ON() axl_test_ftz_on()
-#define FTZ_ANY() axl_test_ftz_any()
-#define FTZ_ALL() axl_test_ftz_all()
+#define FTZ_ON() xlm_test_ftz_on()
+#define FTZ_ANY() xlm_test_ftz_any()
+#define FTZ_ALL() xlm_test_ftz_all()
 
 /* ---- coverage: every index exactly once -------------------------------------------- */
 
@@ -56,8 +56,8 @@ static void test_cover(void) {
         return;
     size_t jobs = 0;
     for (size_t w = 0; w < sizeof workers / sizeof *workers; w++) {
-        axl_pool *p = NULL;
-        CHECK(axl_pool_create(&A, workers[w], &p) == AXL_OK && p, "create %zu workers", workers[w]);
+        xlm_pool *p = NULL;
+        CHECK(xlm_pool_create(&A, workers[w], &p) == XLM_OK && p, "create %zu workers", workers[w]);
         if (!p)
             continue;
         for (int round = 0; round < 40; round++)
@@ -65,7 +65,7 @@ static void test_cover(void) {
                 size_t n = sizes[k];
                 cover c = {hits, 0};
                 memset(hits, 0, 4097);
-                axl_pool_for(p, n, cover_task, &c);
+                xlm_pool_for(p, n, cover_task, &c);
                 size_t wrong = 0;
                 for (size_t i = 0; i < 4097; i++)
                     wrong += hits[i] != (i < n);
@@ -74,7 +74,7 @@ static void test_cover(void) {
                 CHECK(n || atomic_load(&c.calls) == 0, "empty job ran a task");
                 jobs++;
             }
-        axl_pool_destroy(p, &A);
+        xlm_pool_destroy(p, &A);
     }
     free(hits);
     printf("pool: %zu jobs over 0..15 workers, every index exactly once\n", jobs);
@@ -112,13 +112,13 @@ static void test_fpenv(void) {
      * inherit it (Linux), so the pool must reset it on its workers. */
     CHECK(fesetround(FE_UPWARD) == 0, "set rounding");
     FTZ_ON();
-    axl_pool *p = NULL;
-    CHECK(axl_pool_create(&A, 3, &p) == AXL_OK && p, "create");
+    xlm_pool *p = NULL;
+    CHECK(xlm_pool_create(&A, 3, &p) == XLM_OK && p, "create");
     fpcheck f = {0, 0, 0};
     if (p) {
         for (int round = 0; round < 20; round++)
-            axl_pool_for(p, 256, fp_task, &f);
-        axl_pool_destroy(p, &A);
+            xlm_pool_for(p, 256, fp_task, &f);
+        xlm_pool_destroy(p, &A);
     }
     fesetenv(&saved);
     on_caller = 0;
@@ -130,19 +130,19 @@ static void test_fpenv(void) {
 
 /* ---- the floating-point guard itself ----------------------------------------------- */
 
-/* axl_fpenv_enter must reach the default environment from a perturbed one and
- * axl_fpenv_leave must restore the perturbation, on every C library. */
+/* xlm_fpenv_enter must reach the default environment from a perturbed one and
+ * xlm_fpenv_leave must restore the perturbation, on every C library. */
 static void test_fpenv_guard(void) {
     fenv_t saved;
     fegetenv(&saved);
     fesetround(FE_UPWARD);
     FTZ_ON();
     CHECK(fegetround() == FE_UPWARD && FTZ_ALL(), "perturbation did not apply");
-    axl_fpenv e;
-    axl_fpenv_enter(&e);
+    xlm_fpenv e;
+    xlm_fpenv_enter(&e);
     CHECK(fegetround() == FE_TONEAREST, "guard: rounding mode %d, not to nearest", fegetround());
     CHECK(!FTZ_ANY(), "guard: flush-to-zero or denormals-are-zero still set");
-    axl_fpenv_leave(&e);
+    xlm_fpenv_leave(&e);
     CHECK(fegetround() == FE_UPWARD && FTZ_ALL(), "guard did not restore the caller's environment");
     fesetenv(&saved);
     printf("fpenv: guard reaches the default environment and restores the caller's\n");
@@ -153,28 +153,28 @@ static void test_fpenv_guard(void) {
  * RES0 without the feature, so a write that does not stick means it is
  * absent and the test is skipped. Where it is present: FIZ really flushes
  * inputs outside the guard, the guard clears all three bits and keeps
- * subnormal inputs, and axl_fpenv_leave restores the caller's bits. */
+ * subnormal inputs, and xlm_fpenv_leave restores the caller's bits. */
 static void test_fpenv_afp(void) {
 #if (defined(__aarch64__) || defined(_M_ARM64))
     const uint64_t fiz = 1, afp = 7;
-    uint64_t before = axl_test_fpcr();
-    axl_test_set_fpcr(before | fiz);
-    if (!(axl_test_fpcr() & fiz)) {
-        axl_test_set_fpcr(before);
+    uint64_t before = xlm_test_fpcr();
+    xlm_test_set_fpcr(before | fiz);
+    if (!(xlm_test_fpcr() & fiz)) {
+        xlm_test_set_fpcr(before);
         printf("fpenv: FEAT_AFP absent (FPCR.FIZ does not stick), AFP test skipped\n");
         return;
     }
     volatile float tiny = 1e-40f, one = 1.0f; /* subnormal */
     volatile float flushed = tiny * one;
-    axl_test_set_fpcr(before | afp);
-    CHECK((axl_test_fpcr() & afp) == afp, "AFP: FIZ, AH and NEP did not all stick");
-    axl_fpenv e;
-    axl_fpenv_enter(&e);
-    uint64_t inside = axl_test_fpcr();
+    xlm_test_set_fpcr(before | afp);
+    CHECK((xlm_test_fpcr() & afp) == afp, "AFP: FIZ, AH and NEP did not all stick");
+    xlm_fpenv e;
+    xlm_fpenv_enter(&e);
+    uint64_t inside = xlm_test_fpcr();
     volatile float kept = tiny * one;
-    axl_fpenv_leave(&e);
-    uint64_t after = axl_test_fpcr();
-    axl_test_set_fpcr(before);
+    xlm_fpenv_leave(&e);
+    uint64_t after = xlm_test_fpcr();
+    xlm_test_set_fpcr(before);
     CHECK(flushed == 0.0f, "AFP: FIZ set but a subnormal input was not flushed");
     CHECK((inside & afp) == 0, "guard: FPCR bits 0-2 still %u", (unsigned)(inside & afp));
     CHECK(kept == 1e-40f, "guard: a subnormal input was flushed (%g)", (double)kept);
@@ -216,31 +216,31 @@ static void c_free(void *ctx, void *p) {
 static void test_alloc_failure(void) {
     for (size_t k = 0; k < 4; k++) {
         counter c = {0, k, 0};
-        axl_model_options mo = AXL_MODEL_OPTIONS_INIT; /* for a valid allocator struct */
-        axl_allocator in = mo.allocator;
+        xlm_model_options mo = XLM_MODEL_OPTIONS_INIT; /* for a valid allocator struct */
+        xlm_allocator in = mo.allocator;
         in.context = &c;
         in.allocate = c_alloc;
         in.reallocate = c_realloc;
         in.release = c_free;
-        axl_alloc a;
-        CHECK(axl_alloc_init(&a, &in) == AXL_OK, "allocator");
-        axl_pool *p = NULL;
-        axl_status st = axl_pool_create(&a, 2, &p);
-        if (st == AXL_OK) {
+        xlm_alloc a;
+        CHECK(xlm_alloc_init(&a, &in) == XLM_OK, "allocator");
+        xlm_pool *p = NULL;
+        xlm_status st = xlm_pool_create(&a, 2, &p);
+        if (st == XLM_OK) {
             unsigned char hits[10] = {0};
             cover cv = {hits, 0};
-            axl_pool_for(p, 10, cover_task, &cv);
+            xlm_pool_for(p, 10, cover_task, &cv);
             CHECK(!memchr(hits, 0, 10), "allocation %zu: job incomplete", k);
-            axl_pool_destroy(p, &a);
+            xlm_pool_destroy(p, &a);
         } else
-            CHECK(st == AXL_ERROR_OUT_OF_MEMORY && !p, "allocation %zu: status %d", k, (int)st);
+            CHECK(st == XLM_ERROR_OUT_OF_MEMORY && !p, "allocation %zu: status %d", k, (int)st);
         CHECK(c.live == 0, "allocation %zu: %zu blocks leaked", k, c.live);
     }
-    axl_pool_destroy(NULL, &A); /* no-op */
+    xlm_pool_destroy(NULL, &A); /* no-op */
 }
 
 int main(void) {
-    axl_alloc_init(&A, NULL);
+    xlm_alloc_init(&A, NULL);
     test_cover();
     test_fpenv_guard();
     test_fpenv_afp();

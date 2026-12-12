@@ -1,5 +1,5 @@
 /*
- * CUDA encoder backend (M4). See axl_cuda.h for the contract.
+ * CUDA encoder backend (M4). See xlm_cuda.h for the contract.
  * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
  *
  * Per layer: one fused QKV GEMM, attention, output GEMM, residual + LayerNorm,
@@ -15,12 +15,12 @@
 #include <string.h>
 
 extern "C" {
-#include "axl_cuda.h"
+#include "xlm_cuda.h"
 }
 
-#define H AXL_HIDDEN
-#define HD AXL_HEAD_DIM
-#define FFN AXL_FFN
+#define H XLM_HIDDEN
+#define HD XLM_HEAD_DIM
+#define FFN XLM_FFN
 
 namespace {
 
@@ -37,8 +37,8 @@ struct dlayer {
 
 } // namespace
 
-struct axl_cuda {
-    const axl_alloc *alloc; /* the session's; owns this struct */
+struct xlm_cuda {
+    const xlm_alloc *alloc; /* the session's; owns this struct */
     int device;
     char name[320];
     cudaStream_t stream;
@@ -48,24 +48,24 @@ struct axl_cuda {
     float *weights;
     size_t weights_used;
     float *word, *pos, *type, *ln_w, *ln_b;
-    dlayer layer[AXL_LAYERS];
+    dlayer layer[XLM_LAYERS];
     /* workspace */
     float *x, *qkv, *ctx, *tmp, *ffn;
     uint32_t *d_ids;
     int *d_pos, *d_kb, *d_ke;
     uint32_t *h_ids;               /* pinned staging */
-    uint32_t *h_pos, *h_kb, *h_ke; /* axl_pack_rows; the kernels read them as int */
+    uint32_t *h_pos, *h_kb, *h_ke; /* xlm_pack_rows; the kernels read them as int */
 };
 
 /* ---- errors ------------------------------------------------------------------- */
 
-static axl_status cuda_fail(cudaError_t e, const char *what) {
-    return axl_fail(e == cudaErrorMemoryAllocation ? AXL_ERROR_OUT_OF_MEMORY : AXL_ERROR_INTERNAL,
+static xlm_status cuda_fail(cudaError_t e, const char *what) {
+    return xlm_fail(e == cudaErrorMemoryAllocation ? XLM_ERROR_OUT_OF_MEMORY : XLM_ERROR_INTERNAL,
                     "cuda: %s: %s", what, cudaGetErrorString(e));
 }
 
-static axl_status blas_fail(cublasStatus_t s, const char *what) {
-    return axl_fail(s == CUBLAS_STATUS_ALLOC_FAILED ? AXL_ERROR_OUT_OF_MEMORY : AXL_ERROR_INTERNAL,
+static xlm_status blas_fail(cublasStatus_t s, const char *what) {
+    return xlm_fail(s == CUBLAS_STATUS_ALLOC_FAILED ? XLM_ERROR_OUT_OF_MEMORY : XLM_ERROR_INTERNAL,
                     "cublas: %s: status %d", what, (int)s);
 }
 
@@ -234,21 +234,21 @@ __global__ void __launch_bounds__(ATT_ROWS * 32)
 /* ---- weights -------------------------------------------------------------------- */
 
 /* Two passes over the same layout: pass 0 sizes the allocation, pass 1 copies. */
-static float *place(axl_cuda *c, size_t count) {
+static float *place(xlm_cuda *c, size_t count) {
     float *p = c->weights ? c->weights + c->weights_used : nullptr;
     c->weights_used += (count + 63) & ~(size_t)63; /* 256-byte alignment */
     return p;
 }
 
-static axl_status put(axl_cuda *c, float **dst, const float *src, size_t count) {
+static xlm_status put(xlm_cuda *c, float **dst, const float *src, size_t count) {
     *dst = place(c, count);
     if (*dst)
         CU(cudaMemcpy(*dst, src, count * sizeof(float), cudaMemcpyHostToDevice), "weight upload");
-    return AXL_OK;
+    return XLM_OK;
 }
 
 /* Concatenates parts (each `count` floats) into one device tensor. */
-static axl_status put3(axl_cuda *c, float **dst, const float *a, const float *b, const float *d,
+static xlm_status put3(xlm_cuda *c, float **dst, const float *a, const float *b, const float *d,
                        size_t count) {
     *dst = place(c, 3 * count);
     if (*dst) {
@@ -257,22 +257,22 @@ static axl_status put3(axl_cuda *c, float **dst, const float *a, const float *b,
             CU(cudaMemcpy(*dst + i * count, src[i], count * sizeof(float), cudaMemcpyHostToDevice),
                "weight upload");
     }
-    return AXL_OK;
+    return XLM_OK;
 }
 
-static axl_status upload(axl_cuda *c, const axl_encoder_weights *w) {
-    axl_status st;
+static xlm_status upload(xlm_cuda *c, const xlm_encoder_weights *w) {
+    xlm_status st;
     c->weights_used = 0;
 #define P(dst, src, count)                                                                         \
     if ((st = put(c, &(dst), (src), (count))))                                                     \
     return st
-    P(c->word, w->word, (size_t)AXL_VOCAB * H);
-    P(c->pos, w->pos, (size_t)AXL_POSITIONS * H);
+    P(c->word, w->word, (size_t)XLM_VOCAB * H);
+    P(c->pos, w->pos, (size_t)XLM_POSITIONS * H);
     P(c->type, w->type, H);
     P(c->ln_w, w->ln_w, H);
     P(c->ln_b, w->ln_b, H);
-    for (int i = 0; i < AXL_LAYERS; i++) {
-        const axl_layer_weights *L = &w->layer[i];
+    for (int i = 0; i < XLM_LAYERS; i++) {
+        const xlm_layer_weights *L = &w->layer[i];
         dlayer *D = &c->layer[i];
         if ((st = put3(c, &D->wqkv, L->wq, L->wk, L->wv, (size_t)H * H)))
             return st;
@@ -290,16 +290,16 @@ static axl_status upload(axl_cuda *c, const axl_encoder_weights *w) {
         P(D->ln2_b, L->ln2_b, H);
     }
 #undef P
-    return AXL_OK;
+    return XLM_OK;
 }
 
 /* ---- lifecycle ---------------------------------------------------------------------- */
 
-static axl_status init(axl_cuda *c, const axl_encoder_weights *w) {
+static xlm_status init(xlm_cuda *c, const xlm_encoder_weights *w) {
     int count = 0;
     CU(cudaGetDeviceCount(&count), "no CUDA device");
     if (c->device < 0 || c->device >= count)
-        return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "cuda: device %d not present (%d devices)",
+        return xlm_fail(XLM_ERROR_INVALID_ARGUMENT, "cuda: device %d not present (%d devices)",
                         c->device, count);
     CU(cudaSetDevice(c->device), "set device");
     cudaDeviceProp prop;
@@ -310,7 +310,7 @@ static axl_status init(axl_cuda *c, const axl_encoder_weights *w) {
     CB(cublasSetStream(c->blas, c->stream), "set stream");
     CB(cublasSetMathMode(c->blas, CUBLAS_DEFAULT_MATH), "math mode"); /* FP32, no TF32 */
 
-    axl_status st = upload(c, w); /* pass 0: size */
+    xlm_status st = upload(c, w); /* pass 0: size */
     if (st)
         return st;
     CU(cudaMalloc(&c->weights, c->weights_used * sizeof(float)), "weights");
@@ -332,7 +332,7 @@ static axl_status init(axl_cuda *c, const axl_encoder_weights *w) {
     CU(cudaMallocHost(&c->h_pos, n * sizeof(uint32_t)), "pinned staging");
     CU(cudaMallocHost(&c->h_kb, n * sizeof(uint32_t)), "pinned staging");
     CU(cudaMallocHost(&c->h_ke, n * sizeof(uint32_t)), "pinned staging");
-    return AXL_OK;
+    return XLM_OK;
 }
 
 /* The library never leaves the caller's thread on another device: every entry point that
@@ -347,29 +347,29 @@ static void restore_device(int prev) {
         cudaSetDevice(prev);
 }
 
-extern "C" axl_status axl_cuda_create(const axl_alloc *a, const axl_encoder_weights *w, int device,
-                                      size_t max_tokens, axl_cuda **out) {
+extern "C" xlm_status xlm_cuda_create(const xlm_alloc *a, const xlm_encoder_weights *w, int device,
+                                      size_t max_tokens, xlm_cuda **out) {
     *out = nullptr;
-    if (max_tokens < 2 || max_tokens > AXL_MAX_TOKENS)
-        return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "cuda: max_tokens must be 2..%d",
-                        AXL_MAX_TOKENS);
-    axl_cuda *c = (axl_cuda *)axl_calloc(a, 1, sizeof *c);
+    if (max_tokens < 2 || max_tokens > XLM_MAX_TOKENS)
+        return xlm_fail(XLM_ERROR_INVALID_ARGUMENT, "cuda: max_tokens must be 2..%d",
+                        XLM_MAX_TOKENS);
+    xlm_cuda *c = (xlm_cuda *)xlm_calloc(a, 1, sizeof *c);
     if (!c)
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "cuda: out of memory");
+        return xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "cuda: out of memory");
     c->alloc = a;
     c->device = device;
     c->max_tokens = max_tokens;
     int prev = current_device();
-    axl_status st = init(c, w);
+    xlm_status st = init(c, w);
     if (st)
-        axl_cuda_free(c);
+        xlm_cuda_free(c);
     else
         *out = c;
     restore_device(prev);
     return st;
 }
 
-extern "C" void axl_cuda_free(axl_cuda *c) {
+extern "C" void xlm_cuda_free(xlm_cuda *c) {
     if (!c)
         return;
     int prev = current_device();
@@ -390,27 +390,27 @@ extern "C" void axl_cuda_free(axl_cuda *c) {
         cublasDestroy(c->blas);
     if (c->stream)
         cudaStreamDestroy(c->stream);
-    axl_free(c->alloc, c);
+    xlm_free(c->alloc, c);
     restore_device(prev);
 }
 
-extern "C" const char *axl_cuda_device_name(const axl_cuda *c) {
+extern "C" const char *xlm_cuda_device_name(const xlm_cuda *c) {
     return c ? c->name : NULL;
 }
 
 /* ---- forward ---------------------------------------------------------------------------- */
 
 /* y[n, out] = x[n, in] W^T with W row-major [out, in] (column-major: y^T = W x^T). */
-static axl_status gemm(axl_cuda *c, const float *x, size_t n, const float *w, float *y, size_t in,
+static xlm_status gemm(xlm_cuda *c, const float *x, size_t n, const float *w, float *y, size_t in,
                        size_t out) {
     const float one = 1.0f, zero = 0.0f;
     CB(cublasSgemm(c->blas, CUBLAS_OP_T, CUBLAS_OP_N, (int)out, (int)n, (int)in, &one, w, (int)in,
                    x, (int)in, &zero, y, (int)out),
        "sgemm");
-    return AXL_OK;
+    return XLM_OK;
 }
 
-static void bias_act(axl_cuda *c, float *y, const float *b, size_t n, size_t out, int gelu) {
+static void bias_act(xlm_cuda *c, float *y, const float *b, size_t n, size_t out, int gelu) {
     size_t total = n * out;
     size_t blocks = (total + 255) / 256;
     if (blocks > 4096)
@@ -421,11 +421,11 @@ static void bias_act(axl_cuda *c, float *y, const float *b, size_t n, size_t out
 /* One launch-error check per kernel, so a failure is reported where it happened. */
 #define LAUNCHED(what) CU(cudaGetLastError(), what)
 
-/* Runs on c->device with validated offsets and staged rows (axl_cuda_forward). */
-static axl_status forward(axl_cuda *c, const size_t *offsets, size_t nseq, size_t n, int cls_only,
+/* Runs on c->device with validated offsets and staged rows (xlm_cuda_forward). */
+static xlm_status forward(xlm_cuda *c, const size_t *offsets, size_t nseq, size_t n, int cls_only,
                           float *hidden) {
     CU(cudaSetDevice(c->device), "set device");
-    (void)cudaGetLastError(); /* see axl_cuda_forward in axl_cuda.h */
+    (void)cudaGetLastError(); /* see xlm_cuda_forward in xlm_cuda.h */
     cudaStream_t s = c->stream;
     CU(cudaMemcpyAsync(c->d_ids, c->h_ids, n * sizeof(uint32_t), cudaMemcpyHostToDevice, s),
        "upload ids");
@@ -439,9 +439,9 @@ static axl_status forward(axl_cuda *c, const size_t *offsets, size_t nseq, size_
     embed_kernel<<<(unsigned)n, LN_THREADS, 0, s>>>(c->d_ids, c->d_pos, c->word, c->pos, c->type,
                                                     c->ln_w, c->ln_b, c->x);
     LAUNCHED("embedding kernel");
-    const dim3 att_grid((unsigned)((n + ATT_ROWS - 1) / ATT_ROWS), AXL_HEADS);
-    axl_status st;
-    for (int li = 0; li < AXL_LAYERS; li++) {
+    const dim3 att_grid((unsigned)((n + ATT_ROWS - 1) / ATT_ROWS), XLM_HEADS);
+    xlm_status st;
+    for (int li = 0; li < XLM_LAYERS; li++) {
         const dlayer *L = &c->layer[li];
         if ((st = gemm(c, c->x, n, L->wqkv, c->qkv, H, QKV)))
             return st;
@@ -474,22 +474,22 @@ static axl_status forward(axl_cuda *c, const size_t *offsets, size_t nseq, size_
         CU(cudaMemcpyAsync(hidden, c->x, n * H * sizeof(float), cudaMemcpyDeviceToHost, s),
            "download");
     CU(cudaStreamSynchronize(s), "forward");
-    return AXL_OK;
+    return XLM_OK;
 }
 
-extern "C" axl_status axl_cuda_forward(axl_cuda *c, const uint32_t *ids, const size_t *offsets,
+extern "C" xlm_status xlm_cuda_forward(xlm_cuda *c, const uint32_t *ids, const size_t *offsets,
                                        size_t nseq, int cls_only, float *hidden) {
     size_t n;
-    axl_status v = axl_pack_rows(offsets, nseq, c->max_tokens, c->h_pos, c->h_kb, c->h_ke, &n);
+    xlm_status v = xlm_pack_rows(offsets, nseq, c->max_tokens, c->h_pos, c->h_kb, c->h_ke, &n);
     if (v)
         return v;
     for (size_t i = 0; i < n; i++) {
-        if (ids[i] >= AXL_VOCAB)
-            return axl_fail(AXL_ERROR_REQUEST, "token id %u out of range", ids[i]);
+        if (ids[i] >= XLM_VOCAB)
+            return xlm_fail(XLM_ERROR_REQUEST, "token id %u out of range", ids[i]);
         c->h_ids[i] = ids[i];
     }
     int prev = current_device();
-    axl_status st = forward(c, offsets, nseq, n, cls_only, hidden);
+    xlm_status st = forward(c, offsets, nseq, n, cls_only, hidden);
     if (st && c->stream)
         cudaStreamSynchronize(c->stream); /* no copy may still read the staging buffers */
     restore_device(prev);

@@ -3,9 +3,9 @@
 
 Usage: check_exports.py --os OS HEADER EXPORTS STATIC [SHARED]
 
-- EXPORTS (config/axl.exports) lists exactly the AXL_API functions in HEADER;
+- EXPORTS (config/xlm.exports) lists exactly the XLM_API functions in HEADER;
 - the shared library exports exactly EXPORTS (no internal symbol leaks);
-- every external symbol the static archive defines is in the axl_ namespace.
+- every external symbol the static archive defines is in the xlm_ namespace.
 
 On Windows the shared library is a DLL, whose export table is read from the
 PE file directly; MSVC and clang-cl objects also define COMDAT/selectany
@@ -18,7 +18,7 @@ import sys
 
 # Injected by the Universal CRT headers (inline stdio and fabsf, fenv.h's
 # default environment) and by MSVC intrinsics; selectany, folded by the linker.
-# The check still fails on any other non-axl_ symbol.
+# The check still fails on any other non-xlm_ symbol.
 WINDOWS_CRT_INLINE = {"snprintf", "vsnprintf", "fabsf", "__local_stdio_printf_options",
                       "_Fenv1", "__isa_available_default"}
 
@@ -63,7 +63,7 @@ def pe_exports(path):
 
 def header_api(path):
     text = re.sub(r"/\*.*?\*/", "", open(path, encoding="utf-8").read(), flags=re.S)
-    return set(re.findall(r"AXL_API\b[^;]*?\b(axl_\w+)\s*\(", text, re.S))
+    return set(re.findall(r"XLM_API\b[^;]*?\b(xlm_\w+)\s*\(", text, re.S))
 
 
 def listed(path):
@@ -93,9 +93,9 @@ def main():
     errors = []
     api, exp = header_api(header), listed(exports)
     for s in sorted(api - exp):
-        errors.append(f"{s}: AXL_API in {header} but missing from {exports}")
+        errors.append(f"{s}: XLM_API in {header} but missing from {exports}")
     for s in sorted(exp - api):
-        errors.append(f"{s}: in {exports} but not AXL_API in {header}")
+        errors.append(f"{s}: in {exports} but not XLM_API in {header}")
 
     if os_name == "darwin":
         static_syms = nm(["-g", "-U", static], os_name)
@@ -103,8 +103,8 @@ def main():
         static_syms = nm(["-g", "--defined-only", static], os_name)
     if os_name == "windows":
         static_syms = {x for x in static_syms if not windows_injected(x)}
-    for s in sorted(x for x in static_syms if not x.startswith("axl_")):
-        errors.append(f"{s}: defined by {static} outside the axl_ namespace")
+    for s in sorted(x for x in static_syms if not x.startswith("xlm_")):
+        errors.append(f"{s}: defined by {static} outside the xlm_ namespace")
 
     if shared and shared[0]:
         if os_name == "darwin":
@@ -112,7 +112,7 @@ def main():
         elif os_name == "windows":
             dyn = pe_exports(shared[0])
         else:
-            dyn = nm(["-D", "--defined-only", shared[0]], os_name) - {"AXL_1"}
+            dyn = nm(["-D", "--defined-only", shared[0]], os_name) - {"XLM_1"}
         for s in sorted(dyn - exp):
             errors.append(f"{s}: exported by {shared[0]} but not in {exports}")
         for s in sorted(exp - dyn):
@@ -121,7 +121,7 @@ def main():
     if errors:
         print("Export check failed:\n" + "\n".join("  " + e for e in errors))
         sys.exit(1)
-    print(f"Exports match: {len(exp)} AXL_API functions; static archive in the axl_ namespace"
+    print(f"Exports match: {len(exp)} XLM_API functions; static archive in the xlm_ namespace"
           + (f"; {shared[0]} exports exactly the list" if shared and shared[0] else ""))
 
 

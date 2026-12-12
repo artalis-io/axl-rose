@@ -4,25 +4,25 @@
  * functions it calls replaced by stubs that do anything their own checks
  * allow.
  *
- *   check_base64     b64_decode on every string of at most AXL_CBMC_LEN
+ *   check_base64     b64_decode on every string of at most XLM_CBMC_LEN
  *                    bytes: it accepts exactly the canonical padded
  *                    encodings, and decodes them to the bytes they encode;
  *   check_validate   charsmap_validate on every double array of at most
- *                    AXL_CBMC_UNITS units and string block of at most 3
+ *                    XLM_CBMC_UNITS units and string block of at most 3
  *                    bytes, over an alphabet narrowed to
- *                    AXL_CHARSMAP_LABELS labels: once it accepts, every
+ *                    XLM_CHARSMAP_LABELS labels: once it accepts, every
  *                    lookup (spm_precompiled's common_prefix_search, written
  *                    here without bounds checks) stays inside both arrays
  *                    and ends on a character boundary, every replacement
- *                    is at most AXL_CHARSMAP_MAX_REPLACEMENT bytes, and
+ *                    is at most XLM_CHARSMAP_MAX_REPLACEMENT bytes, and
  *                    charsmap_transform gives the same answer;
  *   check_load       charsmap_load on any decoded block of at most
- *                    AXL_CBMC_LEN bytes, with b64_decode and
+ *                    XLM_CBMC_LEN bytes, with b64_decode and
  *                    charsmap_validate stubbed: the double array is the
  *                    block's little-endian words, the strings are the rest,
  *                    and a failure leaves the tokenizer unset;
  *   check_trie       trie_build and trie_find on every set of at most
- *                    AXL_CBMC_KEYS pieces of at most two bytes: every piece
+ *                    XLM_CBMC_KEYS pieces of at most two bytes: every piece
  *                    is found with the id of its last duplicate, nothing
  *                    else is found, children are sorted by label;
  *   check_vocab      (and check_vocab_bytes, with the total narrowed)
@@ -32,7 +32,7 @@
  *                    piece is a key, and the pieces total at most
  *                    MAX_VOCAB_BYTES;
  *   check_keys       keys_exactly against its specification;
- *   check_build      axl_tokenizer_build with every helper stubbed: a
+ *   check_build      xlm_tokenizer_build with every helper stubbed: a
  *                    failure gives no tokenizer, success a complete one, and
  *                    the key array is freed on every path.
  *
@@ -60,28 +60,28 @@
  * tokenizer.c's include of math.h is guarded, so this definition stays. */
 #undef isfinite
 #define isfinite(x) __CPROVER_isfinited(x)
-#ifndef AXL_CHARSMAP_LABELS
-#define AXL_CHARSMAP_LABELS 4
+#ifndef XLM_CHARSMAP_LABELS
+#define XLM_CHARSMAP_LABELS 4
 #endif
 /* The size caps, narrowed so that the bounded inputs reach both sides of
  * them: replacements of up to 3 bytes against a cap of 1. The vocabulary's
  * total is a variable: check_vocab keeps the real 8 MiB (so the piece cap is
  * what stops a long piece), check_vocab_bytes narrows it to 18 against
  * vocabularies of up to five pieces (the four controls take 17 bytes). */
-#define AXL_CHARSMAP_MAX_REPLACEMENT 1u
+#define XLM_CHARSMAP_MAX_REPLACEMENT 1u
 #include <stddef.h>
 static size_t vocab_cap;
 #define MAX_VOCAB_BYTES vocab_cap
 #include "tokenizer.c"
 
-#ifndef AXL_CBMC_LEN
-#define AXL_CBMC_LEN 8
+#ifndef XLM_CBMC_LEN
+#define XLM_CBMC_LEN 8
 #endif
-#ifndef AXL_CBMC_UNITS
-#define AXL_CBMC_UNITS 4
+#ifndef XLM_CBMC_UNITS
+#define XLM_CBMC_UNITS 4
 #endif
-#ifndef AXL_CBMC_KEYS
-#define AXL_CBMC_KEYS 2
+#ifndef XLM_CBMC_KEYS
+#define XLM_CBMC_KEYS 2
 #endif
 
 size_t nondet_size(void);
@@ -93,9 +93,9 @@ char nondet_char(void);
 double nondet_double(void);
 _Bool nondet_bool(void);
 
-/* ---- foundation.c's axl_fail (compiled under another name) --------------- */
+/* ---- foundation.c's xlm_fail (compiled under another name) --------------- */
 
-axl_status axl_fail(axl_status status, const char *fmt, ...) {
+xlm_status xlm_fail(xlm_status status, const char *fmt, ...) {
     (void)fmt;
     return status;
 }
@@ -133,18 +133,18 @@ static void heap_release(void *context, void *p) {
     free(p);
 }
 
-static const axl_alloc heap = {NULL, heap_allocate, heap_reallocate, heap_release};
-static axl_arena arena = {&heap, NULL, 0, 0};
+static const xlm_alloc heap = {NULL, heap_allocate, heap_reallocate, heap_release};
+static xlm_arena arena = {&heap, NULL, 0, 0};
 
-/* axl_arena_alloc: a block of exactly the size asked for, or NULL. The
+/* xlm_arena_alloc: a block of exactly the size asked for, or NULL. The
  * arena's blocks live until the harness releases them. */
 #define ARENA_BLOCKS 8
 static void *arena_blocks[ARENA_BLOCKS];
 static size_t arena_count;
 
-void *contract_arena(axl_arena *a, size_t size, size_t align);
+void *contract_arena(xlm_arena *a, size_t size, size_t align);
 
-void *contract_arena(axl_arena *a, size_t size, size_t align) {
+void *contract_arena(xlm_arena *a, size_t size, size_t align) {
     (void)a, (void)align;
     if (nondet_bool())
         return NULL;
@@ -197,15 +197,15 @@ static void b64_encode(const uint8_t *b, size_t m, char *out) {
 void check_base64(void) {
     /* Soundness: whatever is accepted is the encoding of what comes out. */
     size_t n = nondet_size();
-    __CPROVER_assume(n <= AXL_CBMC_LEN);
+    __CPROVER_assume(n <= XLM_CBMC_LEN);
     char *s = malloc(n ? n : 1);
     for (size_t i = 0; i < n; i++)
         s[i] = nondet_char();
     uint8_t *out = NULL;
     size_t out_n = nondet_size();
-    if (b64_decode(&arena, s, n, &out, &out_n) == AXL_OK) {
+    if (b64_decode(&arena, s, n, &out, &out_n) == XLM_OK) {
         __CPROVER_assert(out_n >= 1 && (out_n + 2) / 3 * 4 == n, "the length round-trips");
-        char again[AXL_CBMC_LEN];
+        char again[XLM_CBMC_LEN];
         b64_encode(out, out_n, again);
         for (size_t i = 0; i < n; i++)
             __CPROVER_assert(again[i] == s[i], "the text is the canonical encoding of the bytes");
@@ -215,16 +215,16 @@ void check_base64(void) {
 
     /* Completeness: every non-empty byte string's encoding is accepted. */
     size_t m = nondet_size();
-    __CPROVER_assume(m >= 1 && m <= AXL_CBMC_LEN / 4 * 3);
-    uint8_t bytes[AXL_CBMC_LEN];
+    __CPROVER_assume(m >= 1 && m <= XLM_CBMC_LEN / 4 * 3);
+    uint8_t bytes[XLM_CBMC_LEN];
     for (size_t i = 0; i < m; i++)
         bytes[i] = nondet_uchar();
-    char text[AXL_CBMC_LEN];
+    char text[XLM_CBMC_LEN];
     b64_encode(bytes, m, text);
     out = NULL;
-    axl_status st = b64_decode(&arena, text, (m + 2) / 3 * 4, &out, &out_n);
-    __CPROVER_assert(st == AXL_OK || st == AXL_ERROR_OUT_OF_MEMORY, "an encoding is accepted");
-    if (st == AXL_OK) {
+    xlm_status st = b64_decode(&arena, text, (m + 2) / 3 * 4, &out, &out_n);
+    __CPROVER_assert(st == XLM_OK || st == XLM_ERROR_OUT_OF_MEMORY, "an encoding is accepted");
+    if (st == XLM_OK) {
         __CPROVER_assert(out_n == m, "to as many bytes");
         for (size_t i = 0; i < m; i++)
             __CPROVER_assert(out[i] == bytes[i], "to the same bytes");
@@ -259,7 +259,7 @@ static int64_t lookup(const uint32_t *a, size_t n, const uint8_t *norm, size_t n
             size_t e = v;
             while (e < norm_n && norm[e])
                 e++;
-            __CPROVER_assert(e - v <= AXL_CHARSMAP_MAX_REPLACEMENT,
+            __CPROVER_assert(e - v <= XLM_CHARSMAP_MAX_REPLACEMENT,
                              "a replacement is no longer than the cap");
             return (int64_t)v;
         }
@@ -268,7 +268,7 @@ static int64_t lookup(const uint32_t *a, size_t n, const uint8_t *norm, size_t n
 }
 
 void check_validate(void) {
-    size_t n = AXL_CBMC_UNITS, norm_n = nondet_size();
+    size_t n = XLM_CBMC_UNITS, norm_n = nondet_size();
     __CPROVER_assume(norm_n <= 3);
     uint32_t *a = malloc(n * sizeof *a);
     for (size_t i = 0; i < n; i++)
@@ -276,17 +276,17 @@ void check_validate(void) {
     uint8_t *norm = malloc(norm_n ? norm_n : 1);
     for (size_t i = 0; i < norm_n; i++)
         norm[i] = nondet_uchar();
-    if (charsmap_validate(&arena, a, n, norm, norm_n) == AXL_OK) {
+    if (charsmap_validate(&arena, a, n, norm, norm_n) == XLM_OK) {
         /* A key of n labels reaches every state a longer one can. */
-        uint8_t key[AXL_CBMC_UNITS];
+        uint8_t key[XLM_CBMC_UNITS];
         size_t k = nondet_size();
         __CPROVER_assume(k <= n);
         for (size_t i = 0; i < k; i++) {
             key[i] = nondet_uchar();
-            __CPROVER_assume(key[i] < AXL_CHARSMAP_LABELS);
+            __CPROVER_assume(key[i] < XLM_CHARSMAP_LABELS);
         }
         int64_t want = lookup(a, n, norm, norm_n, key, k);
-        axl_tokenizer t;
+        xlm_tokenizer t;
         t.da = a, t.da_n = n, t.norm = norm, t.norm_n = norm_n;
         __CPROVER_assert(charsmap_transform(&t, key, k) == want,
                          "charsmap_transform is the lookup");
@@ -301,40 +301,40 @@ static uint8_t *decoded;
 static size_t decoded_n;
 
 /* b64_decode (check_base64): an error, or any block of bytes. */
-axl_status contract_b64(axl_arena *a, const char *s, size_t n, uint8_t **out, size_t *out_n);
+xlm_status contract_b64(xlm_arena *a, const char *s, size_t n, uint8_t **out, size_t *out_n);
 
-axl_status contract_b64(axl_arena *a, const char *s, size_t n, uint8_t **out, size_t *out_n) {
+xlm_status contract_b64(xlm_arena *a, const char *s, size_t n, uint8_t **out, size_t *out_n) {
     (void)a, (void)s, (void)n;
     if (nondet_bool())
-        return AXL_ERROR_MODEL;
+        return XLM_ERROR_MODEL;
     size_t m = nondet_size();
-    __CPROVER_assume(m >= 1 && m <= AXL_CBMC_LEN);
+    __CPROVER_assume(m >= 1 && m <= XLM_CBMC_LEN);
     decoded = malloc(m);
     for (size_t i = 0; i < m; i++)
         decoded[i] = nondet_uchar();
     decoded_n = m;
     *out = decoded;
     *out_n = m;
-    return AXL_OK;
+    return XLM_OK;
 }
 
 /* charsmap_validate (check_validate): reads only the arrays it is given. */
-axl_status contract_validate(axl_arena *ar, const uint32_t *a, size_t n, const uint8_t *norm,
+xlm_status contract_validate(xlm_arena *ar, const uint32_t *a, size_t n, const uint8_t *norm,
                              size_t norm_n);
 
-axl_status contract_validate(axl_arena *ar, const uint32_t *a, size_t n, const uint8_t *norm,
+xlm_status contract_validate(xlm_arena *ar, const uint32_t *a, size_t n, const uint8_t *norm,
                              size_t norm_n) {
     (void)ar;
     __CPROVER_assert(n >= 1 && __CPROVER_r_ok(a, n * sizeof *a), "the double array exists");
     __CPROVER_assert(__CPROVER_r_ok(norm, norm_n), "the strings exist");
-    return nondet_bool() ? AXL_OK : AXL_ERROR_MODEL;
+    return nondet_bool() ? XLM_OK : XLM_ERROR_MODEL;
 }
 
 /* charsmap_load's one arena allocation, the double array: exactly the
  * units asked for, as a typed array. */
-void *contract_words(axl_arena *a, size_t size, size_t align);
+void *contract_words(xlm_arena *a, size_t size, size_t align);
 
-void *contract_words(axl_arena *a, size_t size, size_t align) {
+void *contract_words(xlm_arena *a, size_t size, size_t align) {
     (void)a, (void)align;
     __CPROVER_assert(size % sizeof(uint32_t) == 0, "the array is whole words");
     if (nondet_bool())
@@ -346,13 +346,13 @@ void *contract_words(axl_arena *a, size_t size, size_t align) {
 }
 
 void check_load(void) {
-    axl_json b64 = {.kind = AXL_JSON_STRING};
+    xlm_json b64 = {.kind = XLM_JSON_STRING};
     b64.u.string.data = "AAAA";
     b64.u.string.length = 4;
-    axl_tokenizer t;
+    xlm_tokenizer t;
     memset(&t, 0, sizeof t);
     decoded = NULL;
-    if (charsmap_load(&arena, &b64, &t) == AXL_OK) {
+    if (charsmap_load(&arena, &b64, &t) == XLM_OK) {
         __CPROVER_assert(t.da_n >= 1 && 4 + 4 * t.da_n + t.norm_n == decoded_n,
                          "the block is its size word, the array and the strings");
         __CPROVER_assert(t.norm == decoded + 4 + 4 * t.da_n, "the strings follow the array");
@@ -372,9 +372,9 @@ void check_load(void) {
 
 /* ---- check_trie ---------------------------------------------------------- */
 
-/* An array of k elements, 1 <= k <= 1 + 2 * AXL_CBMC_KEYS: as many as a trie
- * of AXL_CBMC_KEYS pieces of two bytes has nodes. */
-#define TRIE_MAX (1 + 2 * AXL_CBMC_KEYS)
+/* An array of k elements, 1 <= k <= 1 + 2 * XLM_CBMC_KEYS: as many as a trie
+ * of XLM_CBMC_KEYS pieces of two bytes has nodes. */
+#define TRIE_MAX (1 + 2 * XLM_CBMC_KEYS)
 #define TRIE_TYPED(T, k)                                                                           \
     ((k) == 1                    ? malloc(sizeof(T))                                               \
      : (k) == 2                  ? malloc(2 * sizeof(T))                                           \
@@ -392,9 +392,9 @@ void check_load(void) {
  * the arena. Any of them may fail. */
 static int heap_calls, trie_arena_calls;
 
-void *contract_heap(const axl_alloc *a, size_t size);
+void *contract_heap(const xlm_alloc *a, size_t size);
 
-void *contract_heap(const axl_alloc *a, size_t size) {
+void *contract_heap(const xlm_alloc *a, size_t size) {
     (void)a;
     int call = heap_calls++;
     __CPROVER_assert(call < 7, "seven heap arrays");
@@ -410,9 +410,9 @@ void *contract_heap(const axl_alloc *a, size_t size) {
     return TRIE_TYPED(int32_t, size / sizeof(int32_t));
 }
 
-void *contract_trie_arena(axl_arena *ar, size_t size, size_t align);
+void *contract_trie_arena(xlm_arena *ar, size_t size, size_t align);
 
-void *contract_trie_arena(axl_arena *ar, size_t size, size_t align) {
+void *contract_trie_arena(xlm_arena *ar, size_t size, size_t align) {
     (void)ar;
     int call = trie_arena_calls++;
     __CPROVER_assert(call < 4, "four arena arrays");
@@ -436,12 +436,12 @@ void *contract_trie_arena(axl_arena *ar, size_t size, size_t align) {
 }
 
 void check_trie(void) {
-    static uint8_t text[2 * AXL_CBMC_KEYS];
+    static uint8_t text[2 * XLM_CBMC_KEYS];
     for (size_t i = 0; i < sizeof text; i++)
         text[i] = nondet_uchar();
     size_t nk = nondet_size();
-    __CPROVER_assume(nk <= AXL_CBMC_KEYS);
-    piece_key given[AXL_CBMC_KEYS];
+    __CPROVER_assume(nk <= XLM_CBMC_KEYS);
+    piece_key given[XLM_CBMC_KEYS];
     for (size_t i = 0; i < nk; i++) {
         uint32_t n = nondet_u32();
         __CPROVER_assume(n <= 2);
@@ -450,9 +450,9 @@ void check_trie(void) {
     piece_key *keys = nk ? TYPED(piece_key, nk) : NULL;
     for (size_t i = 0; i < nk; i++)
         keys[i] = given[i];
-    axl_tokenizer t;
+    xlm_tokenizer t;
     memset(&t, 0, sizeof t);
-    if (trie_build(&arena, keys, nk, &t) == AXL_OK) {
+    if (trie_build(&arena, keys, nk, &t) == XLM_OK) {
         uint32_t longest = 0, total = 1;
         for (size_t i = 0; i < nk; i++) {
             total += given[i].n;
@@ -499,8 +499,8 @@ void check_trie(void) {
 
 /* ---- check_vocab --------------------------------------------------------- */
 
-static axl_json vocab_node, entries[5], pieces[5], scores[5];
-static axl_json *entry_items[5], *pair_items[10];
+static xlm_json vocab_node, entries[5], pieces[5], scores[5];
+static xlm_json *entry_items[5], *pair_items[10];
 
 static void vocab_check(void) {
     static const char *const texts[] = {"<s>", "<pad>", "</s>", "<unk>", "a", ""};
@@ -509,7 +509,7 @@ static void vocab_check(void) {
     for (size_t i = 0; i < nv; i++) {
         int k = nondet_int();
         __CPROVER_assume(k >= 0 && k <= 6);
-        pieces[i].kind = nondet_bool() ? AXL_JSON_STRING : AXL_JSON_NUMBER;
+        pieces[i].kind = nondet_bool() ? XLM_JSON_STRING : XLM_JSON_NUMBER;
         if (k < 6) {
             pieces[i].u.string.data = texts[k];
             pieces[i].u.string.length = strlen(texts[k]);
@@ -518,10 +518,10 @@ static void vocab_check(void) {
             pieces[i].u.string.length = nondet_size();
             __CPROVER_assume(pieces[i].u.string.length > MAX_PIECE_BYTES);
         }
-        scores[i].kind = nondet_bool() ? AXL_JSON_NUMBER : AXL_JSON_STRING;
+        scores[i].kind = nondet_bool() ? XLM_JSON_NUMBER : XLM_JSON_STRING;
         scores[i].u.number = nondet_double();
         __CPROVER_assume(isfinite(scores[i].u.number)); /* json.c's numbers are finite */
-        entries[i] = (axl_json){.kind = nondet_bool() ? AXL_JSON_ARRAY : AXL_JSON_OBJECT,
+        entries[i] = (xlm_json){.kind = nondet_bool() ? XLM_JSON_ARRAY : XLM_JSON_OBJECT,
                                 .u.array = {pair_items + 2 * i, nondet_size()}};
     }
     for (size_t i = 0; i < 5; i++) { /* every slot, whatever nv is */
@@ -529,12 +529,12 @@ static void vocab_check(void) {
         pair_items[2 * i] = &pieces[i];
         pair_items[2 * i + 1] = &scores[i];
     }
-    vocab_node = (axl_json){.kind = AXL_JSON_ARRAY, .u.array = {entry_items, nv}};
+    vocab_node = (xlm_json){.kind = XLM_JSON_ARRAY, .u.array = {entry_items, nv}};
     double *score = TYPED(double, nv);
     piece_key *keys = TYPED(piece_key, nv);
     size_t nk = nondet_size();
     double lowest = nondet_double();
-    if (vocab_load(&vocab_node, score, keys, &nk, &lowest) == AXL_OK) {
+    if (vocab_load(&vocab_node, score, keys, &nk, &lowest) == XLM_OK) {
         size_t controls = nv < 4 ? nv : 4;
         __CPROVER_assert(nk == nv - controls, "every piece but the controls is a key");
         for (size_t i = 0; i < controls; i++)
@@ -584,8 +584,8 @@ void check_keys(void) {
     static const char *const listed[] = {"ab", "a", "b"};
     static const char text[] = "ab\0a\0b\0ba"; /* every name, in one object */
     static const size_t at[] = {0, 3, 5, 7}, len[] = {2, 1, 1, 2};
-    static axl_json obj;
-    static axl_json_member members[3];
+    static xlm_json obj;
+    static xlm_json_member members[3];
     size_t count = nondet_size(), n_total = nondet_size(), n_required = nondet_size();
     __CPROVER_assume(count <= 3 && n_total <= 3 && n_required <= n_total);
     size_t which[3];
@@ -594,12 +594,12 @@ void check_keys(void) {
         __CPROVER_assume(which[i] < 4);
         for (size_t j = 0; j < i; j++)
             __CPROVER_assume(which[j] != which[i]);
-        members[i] = (axl_json_member){text + at[which[i]], len[which[i]], &obj};
+        members[i] = (xlm_json_member){text + at[which[i]], len[which[i]], &obj};
     }
-    obj.kind = nondet_bool() ? AXL_JSON_OBJECT : AXL_JSON_ARRAY;
+    obj.kind = nondet_bool() ? XLM_JSON_OBJECT : XLM_JSON_ARRAY;
     obj.u.object.count = count;
     obj.u.object.members = members;
-    bool want = obj.kind == AXL_JSON_OBJECT;
+    bool want = obj.kind == XLM_JSON_OBJECT;
     for (size_t i = 0; i < count; i++)
         want &= which[i] < n_total; /* listed[k] is name k */
     for (size_t k = 0; k < n_required; k++) {
@@ -615,114 +615,114 @@ void check_keys(void) {
 /* ---- check_build --------------------------------------------------------- */
 
 /* The shape checks: any answer. */
-bool contract_added(const axl_json *v);
+bool contract_added(const xlm_json *v);
 
-bool contract_added(const axl_json *v) {
+bool contract_added(const xlm_json *v) {
     (void)v;
     return nondet_bool();
 }
 
-bool contract_metaspace(const axl_json *v, bool decoder);
+bool contract_metaspace(const xlm_json *v, bool decoder);
 
-bool contract_metaspace(const axl_json *v, bool decoder) {
+bool contract_metaspace(const xlm_json *v, bool decoder) {
     (void)v, (void)decoder;
     return nondet_bool();
 }
 
-bool contract_post(const axl_json *v);
+bool contract_post(const xlm_json *v);
 
-bool contract_post(const axl_json *v) {
+bool contract_post(const xlm_json *v) {
     (void)v;
     return nondet_bool();
 }
 
 /* check_normalizer: an error, or the precompiled_charsmap node, which it
  * has checked is a string. */
-static axl_json charsmap_node = {.kind = AXL_JSON_STRING};
+static xlm_json charsmap_node = {.kind = XLM_JSON_STRING};
 
-axl_status contract_normalizer(const axl_json *v, const axl_json **charsmap, bool *strip_right);
+xlm_status contract_normalizer(const xlm_json *v, const xlm_json **charsmap, bool *strip_right);
 
-axl_status contract_normalizer(const axl_json *v, const axl_json **charsmap, bool *strip_right) {
+xlm_status contract_normalizer(const xlm_json *v, const xlm_json **charsmap, bool *strip_right) {
     (void)v;
     if (nondet_bool())
-        return AXL_ERROR_MODEL;
+        return XLM_ERROR_MODEL;
     *charsmap = &charsmap_node;
     *strip_right = nondet_bool();
-    return AXL_OK;
+    return XLM_OK;
 }
 
 /* charsmap_load (check_load): an error, or the charsmap set. */
 static uint32_t built_da[1];
 static uint8_t built_norm[1];
 
-axl_status contract_charsmap(axl_arena *ar, const axl_json *b64, axl_tokenizer *t);
+xlm_status contract_charsmap(xlm_arena *ar, const xlm_json *b64, xlm_tokenizer *t);
 
-axl_status contract_charsmap(axl_arena *ar, const axl_json *b64, axl_tokenizer *t) {
+xlm_status contract_charsmap(xlm_arena *ar, const xlm_json *b64, xlm_tokenizer *t) {
     (void)ar;
-    __CPROVER_assert(b64 && b64->kind == AXL_JSON_STRING, "the charsmap is a string");
+    __CPROVER_assert(b64 && b64->kind == XLM_JSON_STRING, "the charsmap is a string");
     if (nondet_bool())
-        return AXL_ERROR_MODEL;
+        return XLM_ERROR_MODEL;
     t->da = built_da, t->da_n = 1, t->norm = built_norm, t->norm_n = 0;
-    return AXL_OK;
+    return XLM_OK;
 }
 
 /* vocab_load (check_vocab): writes only the score and key arrays it is
  * given; an error, or at most one key per entry and a finite min_score. */
 static double built_min;
 
-axl_status contract_vocab(const axl_json *vocab, double *score, piece_key *keys, size_t *nk,
+xlm_status contract_vocab(const xlm_json *vocab, double *score, piece_key *keys, size_t *nk,
                           double *min_score);
 
-axl_status contract_vocab(const axl_json *vocab, double *score, piece_key *keys, size_t *nk,
+xlm_status contract_vocab(const xlm_json *vocab, double *score, piece_key *keys, size_t *nk,
                           double *min_score) {
     size_t nv = vocab->u.array.count;
     __CPROVER_assert(__CPROVER_w_ok(score, nv * sizeof *score), "the scores have room");
     __CPROVER_assert(__CPROVER_w_ok(keys, nv * sizeof *keys), "the keys have room");
     if (nondet_bool())
-        return AXL_ERROR_MODEL;
+        return XLM_ERROR_MODEL;
     size_t n = nondet_size();
     __CPROVER_assume(n <= nv);
     built_min = nondet_double();
     __CPROVER_assume(isfinite(built_min));
     *nk = n;
     *min_score = built_min;
-    return AXL_OK;
+    return XLM_OK;
 }
 
 /* trie_build (check_trie): reads the keys it is given; an error, or done. */
-axl_status contract_trie(axl_arena *ar, piece_key *keys, size_t nk, axl_tokenizer *t);
+xlm_status contract_trie(xlm_arena *ar, piece_key *keys, size_t nk, xlm_tokenizer *t);
 
-axl_status contract_trie(axl_arena *ar, piece_key *keys, size_t nk, axl_tokenizer *t) {
+xlm_status contract_trie(xlm_arena *ar, piece_key *keys, size_t nk, xlm_tokenizer *t) {
     (void)ar, (void)t;
     __CPROVER_assert(__CPROVER_r_ok(keys, nk * sizeof *keys), "the keys exist");
-    return nondet_bool() ? AXL_OK : AXL_ERROR_MODEL;
+    return nondet_bool() ? XLM_OK : XLM_ERROR_MODEL;
 }
 
 /* keys_exactly (check_keys): any answer. check_build's objects hold every
  * required key, which is what a true answer guarantees. */
-bool contract_keys(const axl_json *obj, const char *const *keys, size_t n_required, size_t n_total);
+bool contract_keys(const xlm_json *obj, const char *const *keys, size_t n_required, size_t n_total);
 
-bool contract_keys(const axl_json *obj, const char *const *keys, size_t n_required,
+bool contract_keys(const xlm_json *obj, const char *const *keys, size_t n_required,
                    size_t n_total) {
     (void)obj, (void)keys, (void)n_required, (void)n_total;
     return nondet_bool();
 }
 
-/* axl_json_u64 for check_build: false for anything but a number, else any
+/* xlm_json_u64 for check_build: false for anything but a number, else any
  * value or false. */
-bool contract_u64(const axl_json *v, uint64_t *out);
+bool contract_u64(const xlm_json *v, uint64_t *out);
 
-bool contract_u64(const axl_json *v, uint64_t *out) {
-    if (!v || v->kind != AXL_JSON_NUMBER || nondet_bool())
+bool contract_u64(const xlm_json *v, uint64_t *out) {
+    if (!v || v->kind != XLM_JSON_NUMBER || nondet_bool())
         return false;
     *out = nondet_u64();
     return true;
 }
 
 #define BUILD_NODES 6 /* a success needs five: "1.0", null, "Unigram", a number, a vocabulary */
-static axl_json build_nodes[BUILD_NODES];
+static xlm_json build_nodes[BUILD_NODES];
 
-static axl_json *any_build_node(void) {
+static xlm_json *any_build_node(void) {
     size_t i = nondet_size();
     __CPROVER_assume(i < BUILD_NODES);
     return &build_nodes[i];
@@ -738,44 +738,44 @@ void check_build(void) {
                                       "post_processor", "decoder",    "model"};
     static const char *const model_keys[] = {"type", "unk_id", "vocab", "byte_fallback"};
     static const char *const strings[] = {"1.0", "Unigram", "x"};
-    static axl_json root, model;
-    static axl_json_member root_members[9], model_members[4];
+    static xlm_json root, model;
+    static xlm_json_member root_members[9], model_members[4];
     for (size_t n = 0; n < BUILD_NODES; n++) {
         int k = nondet_int();
-        __CPROVER_assume(k >= AXL_JSON_NULL && k <= AXL_JSON_OBJECT && k != AXL_JSON_OBJECT);
-        build_nodes[n].kind = (axl_json_kind)k;
-        if (k == AXL_JSON_STRING) {
+        __CPROVER_assume(k >= XLM_JSON_NULL && k <= XLM_JSON_OBJECT && k != XLM_JSON_OBJECT);
+        build_nodes[n].kind = (xlm_json_kind)k;
+        if (k == XLM_JSON_STRING) {
             size_t s = nondet_size();
             __CPROVER_assume(s < 3);
             build_nodes[n].u.string.data = strings[s];
             build_nodes[n].u.string.length = s == 0 ? 3 : s == 1 ? 7 : 1;
-        } else if (k == AXL_JSON_ARRAY) {
+        } else if (k == XLM_JSON_ARRAY) {
             build_nodes[n].u.array.items = NULL; /* read only by vocab_load */
-            build_nodes[n].u.array.count = nondet_bool() ? AXL_VOCAB : nondet_size();
+            build_nodes[n].u.array.count = nondet_bool() ? XLM_VOCAB : nondet_size();
         }
     }
     size_t mc = nondet_bool() ? 4 : 3;
     for (size_t i = 0; i < mc; i++)
         model_members[i] =
-            (axl_json_member){model_keys[i], strlen(model_keys[i]), any_build_node()};
-    model.kind = AXL_JSON_OBJECT;
+            (xlm_json_member){model_keys[i], strlen(model_keys[i]), any_build_node()};
+    model.kind = XLM_JSON_OBJECT;
     model.u.object.members = model_members;
     model.u.object.count = mc;
     for (size_t i = 0; i < 9; i++)
-        root_members[i] = (axl_json_member){top[i], strlen(top[i]),
+        root_members[i] = (xlm_json_member){top[i], strlen(top[i]),
                                             i == 8 && nondet_bool() ? &model : any_build_node()};
-    root.kind = AXL_JSON_OBJECT;
+    root.kind = XLM_JSON_OBJECT;
     root.u.object.members = root_members;
     root.u.object.count = 9;
 
-    axl_tokenizer *t = (axl_tokenizer *)&root; /* stale output, to be cleared */
-    axl_status s = axl_tokenizer_build(&arena, &root, &t);
-    if (s == AXL_OK) {
-#ifdef AXL_CBMC_REACH
+    xlm_tokenizer *t = (xlm_tokenizer *)&root; /* stale output, to be cleared */
+    xlm_status s = xlm_tokenizer_build(&arena, &root, &t);
+    if (s == XLM_OK) {
+#ifdef XLM_CBMC_REACH
         __CPROVER_assert(0, "a success is reachable"); /* must fail: not vacuous */
 #endif
         __CPROVER_assert(t != NULL, "a tokenizer");
-        __CPROVER_assert(t->vocab_size == AXL_VOCAB && t->unk_id == AXL_TOKEN_UNK,
+        __CPROVER_assert(t->vocab_size == XLM_VOCAB && t->unk_id == XLM_TOKEN_UNK,
                          "of the model's vocabulary");
         __CPROVER_assert(t->da == built_da && t->score != NULL, "with its charsmap and scores");
         __CPROVER_assert(t->unk_score == built_min - UNK_PENALTY, "unknowns score below the rest");
@@ -789,9 +789,9 @@ void check_build(void) {
 
 /* check_added_tokens, check_normalizer, check_metaspace and
  * check_post_processor read a JSON tree in three ways only: a node's kind;
- * a string through axl_json_is_string against a literal; a number through
- * axl_json_u64 compared with a constant. Member names are read through
- * axl_json_get and keys_exactly, against literals. The leaf checks below
+ * a string through xlm_json_is_string against a literal; a number through
+ * xlm_json_u64 compared with a constant. Member names are read through
+ * xlm_json_get and keys_exactly, against literals. The leaf checks below
  * show that each of these depends on the bytes only through equality with
  * the literal or the constant. So a string equal to none of the literals the
  * four functions use behaves like "x" in every comparison they make, and a
@@ -811,7 +811,7 @@ void check_build(void) {
  * - a leaf (an extra item or member) has any kind, with an empty array or
  *   object.
  * Member names are distinct, as the parser makes them; their order does not
- * matter to axl_json_get or keys_exactly (check_keys). The specification is
+ * matter to xlm_json_get or keys_exactly (check_keys). The specification is
  * the pattern itself: shape_match() says which trees are the expected ones,
  * independently of tokenizer.c.
  *
@@ -873,57 +873,57 @@ void check_layout_table(void) {
 
 /* ---- leaf checks ---------------------------------------------------------- */
 
-static axl_json leaf;
-static char leaf_bytes[AXL_CBMC_LEN], literal_bytes[AXL_CBMC_LEN + 1];
+static xlm_json leaf;
+static char leaf_bytes[XLM_CBMC_LEN], literal_bytes[XLM_CBMC_LEN + 1];
 
-/* axl_json_is_string on any node, string of up to AXL_CBMC_LEN bytes and
- * literal of up to AXL_CBMC_LEN bytes: true exactly when the node is a
+/* xlm_json_is_string on any node, string of up to XLM_CBMC_LEN bytes and
+ * literal of up to XLM_CBMC_LEN bytes: true exactly when the node is a
  * string equal to the literal. */
 void check_leaf_string(void) {
     size_t n = nondet_size(), m = nondet_size();
-    __CPROVER_assume(n <= AXL_CBMC_LEN && m <= AXL_CBMC_LEN);
-    for (size_t i = 0; i < AXL_CBMC_LEN; i++) {
+    __CPROVER_assume(n <= XLM_CBMC_LEN && m <= XLM_CBMC_LEN);
+    for (size_t i = 0; i < XLM_CBMC_LEN; i++) {
         leaf_bytes[i] = nondet_char();
         literal_bytes[i] = nondet_char();
         __CPROVER_assume(literal_bytes[i] != 0 || i >= m);
     }
     literal_bytes[m] = 0;
     int k = nondet_int();
-    __CPROVER_assume(k >= AXL_JSON_NULL && k <= AXL_JSON_OBJECT);
-    leaf.kind = (axl_json_kind)k;
+    __CPROVER_assume(k >= XLM_JSON_NULL && k <= XLM_JSON_OBJECT);
+    leaf.kind = (xlm_json_kind)k;
     leaf.u.string.data = leaf_bytes;
     leaf.u.string.length = n;
-    bool equal = k == AXL_JSON_STRING && n == m;
+    bool equal = k == XLM_JSON_STRING && n == m;
     for (size_t i = 0; i < n && i < m; i++)
         equal &= leaf_bytes[i] == literal_bytes[i];
-    const axl_json *v = nondet_bool() ? NULL : &leaf;
-    __CPROVER_assert(axl_json_is_string(v, literal_bytes) == (v && equal),
-                     "axl_json_is_string is equality with the literal");
+    const xlm_json *v = nondet_bool() ? NULL : &leaf;
+    __CPROVER_assert(xlm_json_is_string(v, literal_bytes) == (v && equal),
+                     "xlm_json_is_string is equality with the literal");
 }
 
-/* axl_json_u64 compared with each constant: true exactly when the node is a
+/* xlm_json_u64 compared with each constant: true exactly when the node is a
  * number equal to it, for every double. */
 void check_leaf_u64(void) {
     int k = nondet_int();
-    __CPROVER_assume(k >= AXL_JSON_NULL && k <= AXL_JSON_OBJECT);
-    leaf.kind = (axl_json_kind)k;
+    __CPROVER_assume(k >= XLM_JSON_NULL && k <= XLM_JSON_OBJECT);
+    leaf.kind = (xlm_json_kind)k;
     leaf.u.number = nondet_double();
     size_t c = nondet_size();
     __CPROVER_assume(c >= 1 && c < N_NUMBERS);
     uint64_t want = (uint64_t)layout_numbers[c], got = nondet_u64();
-    const axl_json *v = nondet_bool() ? NULL : &leaf;
-    bool ok = axl_json_u64(v, &got);
+    const xlm_json *v = nondet_bool() ? NULL : &leaf;
+    bool ok = xlm_json_u64(v, &got);
     __CPROVER_assert((ok && got == want) ==
-                         (v && k == AXL_JSON_NUMBER && leaf.u.number == layout_numbers[c]),
-                     "axl_json_u64 then == c is equality with c");
+                         (v && k == XLM_JSON_NUMBER && leaf.u.number == layout_numbers[c]),
+                     "xlm_json_u64 then == c is equality with c");
 }
 
-/* axl_json_get on any node and an object of up to three members with
+/* xlm_json_get on any node and an object of up to three members with
  * distinct names of up to two bytes, for a key of up to two bytes: the
  * member of that name, or NULL. */
 void check_leaf_get(void) {
-    static axl_json values[3];
-    static axl_json_member members[3];
+    static xlm_json values[3];
+    static xlm_json_member members[3];
     static char names[3][2], key[3];
     size_t count = nondet_size(), m = nondet_size();
     __CPROVER_assume(count <= 3 && m <= 2);
@@ -937,25 +937,25 @@ void check_leaf_get(void) {
         __CPROVER_assume(len <= 2);
         names[i][0] = nondet_char();
         names[i][1] = nondet_char();
-        members[i] = (axl_json_member){names[i], len, &values[i]};
+        members[i] = (xlm_json_member){names[i], len, &values[i]};
         for (size_t j = 0; j < i; j++)
             __CPROVER_assume(members[j].key_length != len ||
                              (len >= 1 && names[j][0] != names[i][0]) ||
                              (len == 2 && names[j][1] != names[i][1]));
     }
     int k = nondet_int();
-    __CPROVER_assume(k >= AXL_JSON_NULL && k <= AXL_JSON_OBJECT);
-    leaf.kind = (axl_json_kind)k;
+    __CPROVER_assume(k >= XLM_JSON_NULL && k <= XLM_JSON_OBJECT);
+    leaf.kind = (xlm_json_kind)k;
     leaf.u.object.members = members;
     leaf.u.object.count = count;
-    const axl_json *want = NULL;
+    const xlm_json *want = NULL;
     for (size_t i = 0; i < count; i++)
         if (members[i].key_length == m && (m < 1 || names[i][0] == key[0]) &&
             (m < 2 || names[i][1] == key[1]))
             want = &values[i];
-    const axl_json *v = nondet_bool() ? NULL : &leaf;
-    __CPROVER_assert(axl_json_get(v, key) == (v && k == AXL_JSON_OBJECT ? want : NULL),
-                     "axl_json_get is the member of that name");
+    const xlm_json *v = nondet_bool() ? NULL : &leaf;
+    __CPROVER_assert(xlm_json_get(v, key) == (v && k == XLM_JSON_OBJECT ? want : NULL),
+                     "xlm_json_get is the member of that name");
 }
 
 /* ---- patterns and trees --------------------------------------------------- */
@@ -981,7 +981,7 @@ struct pat {
     const pat_member *members; /* P_OBJ */
 };
 
-/* Every node is a shadow node: the axl_json the library reads, and a plain
+/* Every node is a shadow node: the xlm_json the library reads, and a plain
  * copy of it (kind, value, children, member names) that the specification
  * reads. The copy has no union, which CBMC 6.11's simplifier mishandles in
  * the recursive matcher (see vocab_load). Every object is allocated with its
@@ -992,7 +992,7 @@ typedef struct snode snode;
 #define QUESTIONS 6
 
 struct snode {
-    axl_json j; /* first: the library's view */
+    xlm_json j; /* first: the library's view */
     int kind;
     size_t si;    /* the string: layout_strings[si] */
     size_t ni;    /* the number: layout_numbers[ni] */
@@ -1037,10 +1037,10 @@ static void shape_free(void) {
 /* A leaf: any kind, any table string, any table number, empty containers. */
 static snode *shape_leaf(void) {
     int kind = nondet_int();
-    __CPROVER_assume(kind >= AXL_JSON_NULL && kind <= AXL_JSON_OBJECT);
+    __CPROVER_assume(kind >= XLM_JSON_NULL && kind <= XLM_JSON_OBJECT);
     snode *v = SHAPE_NEW(snode, 1);
     v->kind = kind;
-    v->j.kind = (axl_json_kind)kind;
+    v->j.kind = (xlm_json_kind)kind;
     v->kids = NULL;
     v->count = 0;
     v->slots = 0;
@@ -1052,15 +1052,15 @@ static snode *shape_leaf(void) {
     v->ni = d;
     for (size_t q = 0; q < QUESTIONS; q++)
         v->answer[q] = nondet_bool();
-    if (kind == AXL_JSON_STRING) {
+    if (kind == XLM_JSON_STRING) {
         v->j.u.string.data = layout_strings[i].s;
         v->j.u.string.length = layout_strings[i].n;
-    } else if (kind == AXL_JSON_NUMBER) {
+    } else if (kind == XLM_JSON_NUMBER) {
         v->j.u.number = layout_numbers[d];
-    } else if (kind == AXL_JSON_ARRAY) {
+    } else if (kind == XLM_JSON_ARRAY) {
         v->j.u.array.items = NULL;
         v->j.u.array.count = 0;
-    } else if (kind == AXL_JSON_OBJECT) {
+    } else if (kind == XLM_JSON_OBJECT) {
         v->j.u.object.members = NULL;
         v->j.u.object.count = 0;
     }
@@ -1104,7 +1104,7 @@ static snode *shape_build(const forms *f) {
         if (f->p[a]->type == P_ARR && f->p[a]->n > m)
             m = f->p[a]->n;
     snode **items = SHAPE_NEW(snode *, m + 1);
-    axl_json **jitems = SHAPE_NEW(axl_json *, m + 1);
+    xlm_json **jitems = SHAPE_NEW(xlm_json *, m + 1);
     for (size_t i = 0; i < m; i++) {
         forms g = {{NULL}, 0};
         for (size_t a = 0; a < f->n; a++)
@@ -1138,7 +1138,7 @@ static snode *shape_build(const forms *f) {
     snode **child = SHAPE_NEW(snode *, nk + 1);
     size_t *name = SHAPE_NEW(size_t, nk + 1);
     bool *present = SHAPE_NEW(bool, nk + 1);
-    axl_json_member *members = SHAPE_NEW(axl_json_member, nk + 1);
+    xlm_json_member *members = SHAPE_NEW(xlm_json_member, nk + 1);
     size_t used = 0;
     for (size_t j = 0; j < nk; j++) {
         forms g = {{NULL}, 0};
@@ -1153,7 +1153,7 @@ static snode *shape_build(const forms *f) {
         name[j] = lit_index(names[j]);
         present[j] = nondet_bool();
         if (present[j])
-            members[used++] = (axl_json_member){names[j], strlen(names[j]), &child[j]->j};
+            members[used++] = (xlm_json_member){names[j], strlen(names[j]), &child[j]->j};
     }
     size_t e = nondet_size();
     __CPROVER_assume(e < N_STRINGS);
@@ -1161,14 +1161,14 @@ static snode *shape_build(const forms *f) {
     if (has_extra) {
         for (size_t j = 0; j < nk; j++)
             __CPROVER_assume(!present[j] || name[j] != e);
-        members[used++] = (axl_json_member){layout_strings[e].s, layout_strings[e].n, &extra->j};
+        members[used++] = (xlm_json_member){layout_strings[e].s, layout_strings[e].n, &extra->j};
     }
-    if (v->kind == AXL_JSON_ARRAY) {
+    if (v->kind == XLM_JSON_ARRAY) {
         v->kids = items;
         v->count = count;
         v->j.u.array.items = jitems;
         v->j.u.array.count = count;
-    } else if (v->kind == AXL_JSON_OBJECT) {
+    } else if (v->kind == XLM_JSON_OBJECT) {
         v->slots = nk;
         v->name = name;
         v->child = child;
@@ -1203,26 +1203,26 @@ static bool shape_match(const pat *p, const snode *v) {
         return false;
     switch (p->type) {
     case P_STR:
-        return v->kind == AXL_JSON_STRING && v->si == lit_index(p->s);
+        return v->kind == XLM_JSON_STRING && v->si == lit_index(p->s);
     case P_ANYSTR:
-        return v->kind == AXL_JSON_STRING;
+        return v->kind == XLM_JSON_STRING;
     case P_TRUE:
-        return v->kind == AXL_JSON_TRUE;
+        return v->kind == XLM_JSON_TRUE;
     case P_FALSE:
-        return v->kind == AXL_JSON_FALSE;
+        return v->kind == XLM_JSON_FALSE;
     case P_U64:
-        return v->kind == AXL_JSON_NUMBER && layout_numbers[v->ni] == (double)p->u;
+        return v->kind == XLM_JSON_NUMBER && layout_numbers[v->ni] == (double)p->u;
     case P_OPAQUE:
         return v->answer[p->u];
     case P_ARR:
-        if (v->kind != AXL_JSON_ARRAY || v->count != p->n)
+        if (v->kind != XLM_JSON_ARRAY || v->count != p->n)
             return false;
         for (size_t i = 0; i < p->n; i++)
             if (!shape_match(p->items[i], v->kids[i]))
                 return false;
         return true;
     default: { /* P_OBJ */
-        if (v->kind != AXL_JSON_OBJECT)
+        if (v->kind != XLM_JSON_OBJECT)
             return false;
         size_t required = 0;
         for (size_t i = 0; i <= v->slots; i++) {
@@ -1248,7 +1248,7 @@ static bool shape_match(const pat *p, const snode *v) {
 
 /* The member of that name in the plain copy, or NULL. */
 static const snode *shape_get(const snode *v, const char *key) {
-    if (!v || v->kind != AXL_JSON_OBJECT)
+    if (!v || v->kind != XLM_JSON_OBJECT)
         return NULL;
     size_t k = lit_index(key);
     for (size_t i = 0; i < v->slots; i++)
@@ -1257,7 +1257,7 @@ static const snode *shape_get(const snode *v, const char *key) {
     return v->has_extra && v->extra_name == k ? v->extra : NULL;
 }
 
-static const axl_json *shape_json(const snode *v) {
+static const xlm_json *shape_json(const snode *v) {
     return v ? &v->j : NULL;
 }
 
@@ -1275,37 +1275,37 @@ static const pat p_meta = STR("\xE2\x96\x81");
 /* ---- the helpers, stubbed to their checked specifications ----------------- */
 
 /* On the trees above, the helpers the layout functions call are replaced by
- * their specifications, computed on table indices: axl_json_is_string is
- * equality with the literal (check_leaf_string), axl_json_get the member of
+ * their specifications, computed on table indices: xlm_json_is_string is
+ * equality with the literal (check_leaf_string), xlm_json_get the member of
  * that name (check_leaf_get), keys_exactly its specification (check_keys),
- * axl_json_u64 true with the value exactly for a whole number
+ * xlm_json_u64 true with the value exactly for a whole number
  * (check_leaf_u64). Every literal they are given must be in the table. */
-bool contract_is_string(const axl_json *v, const char *literal);
+bool contract_is_string(const xlm_json *v, const char *literal);
 
-bool contract_is_string(const axl_json *v, const char *literal) {
+bool contract_is_string(const xlm_json *v, const char *literal) {
     size_t k = lit_index(literal);
-    return v && v->kind == AXL_JSON_STRING && ((const snode *)v)->si == k;
+    return v && v->kind == XLM_JSON_STRING && ((const snode *)v)->si == k;
 }
 
-const axl_json *contract_get(const axl_json *obj, const char *key);
+const xlm_json *contract_get(const xlm_json *obj, const char *key);
 
-const axl_json *contract_get(const axl_json *obj, const char *key) {
+const xlm_json *contract_get(const xlm_json *obj, const char *key) {
     size_t k = lit_index(key);
-    if (!obj || obj->kind != AXL_JSON_OBJECT)
+    if (!obj || obj->kind != XLM_JSON_OBJECT)
         return NULL;
     return shape_json(shape_get((const snode *)obj, layout_strings[k].s));
 }
 
-bool contract_layout_keys(const axl_json *obj, const char *const *keys, size_t n_required,
+bool contract_layout_keys(const xlm_json *obj, const char *const *keys, size_t n_required,
                           size_t n_total);
 
-bool contract_layout_keys(const axl_json *obj, const char *const *keys, size_t n_required,
+bool contract_layout_keys(const xlm_json *obj, const char *const *keys, size_t n_required,
                           size_t n_total) {
     size_t k[MAX_KEYS];
     __CPROVER_assert(n_required <= n_total && n_total <= MAX_KEYS, "a key list");
     for (size_t j = 0; j < n_total; j++)
         k[j] = lit_index(keys[j]);
-    if (!obj || obj->kind != AXL_JSON_OBJECT)
+    if (!obj || obj->kind != XLM_JSON_OBJECT)
         return false;
     const snode *o = (const snode *)obj;
     bool ok = true;
@@ -1328,10 +1328,10 @@ bool contract_layout_keys(const axl_json *obj, const char *const *keys, size_t n
 
 static const uint64_t layout_whole[] = {0, 0, 1, 2, 3, MASK_ID}; /* layout_numbers, whole */
 
-bool contract_layout_u64(const axl_json *v, uint64_t *out);
+bool contract_layout_u64(const xlm_json *v, uint64_t *out);
 
-bool contract_layout_u64(const axl_json *v, uint64_t *out) {
-    if (!v || v->kind != AXL_JSON_NUMBER || ((const snode *)v)->ni == 0)
+bool contract_layout_u64(const xlm_json *v, uint64_t *out) {
+    if (!v || v->kind != XLM_JSON_NUMBER || ((const snode *)v)->ni == 0)
         return false;
     *out = layout_whole[((const snode *)v)->ni];
     return true;
@@ -1388,9 +1388,9 @@ ADDED_TOKEN_CHECK(3)
 ADDED_TOKEN_CHECK(4)
 
 /* added_token, stubbed: node e's answer to question i, as checked above. */
-bool contract_added_token(const axl_json *e, size_t i);
+bool contract_added_token(const xlm_json *e, size_t i);
 
-bool contract_added_token(const axl_json *e, size_t i) {
+bool contract_added_token(const xlm_json *e, size_t i) {
     __CPROVER_assert(i < 5, "a control token");
     return e && ((const snode *)e)->answer[i];
 }
@@ -1449,9 +1449,9 @@ REPLACE_CHECK(0)
 REPLACE_CHECK(1)
 
 /* is_replace, stubbed: node n's answer to its content's question. */
-bool contract_is_replace(const axl_json *n, const char *content);
+bool contract_is_replace(const xlm_json *n, const char *content);
 
-bool contract_is_replace(const axl_json *n, const char *content) {
+bool contract_is_replace(const xlm_json *n, const char *content) {
     size_t q = !strcmp(content, replace_questions[0].content)   ? 0
                : !strcmp(content, replace_questions[1].content) ? 1
                                                                 : 2;
@@ -1474,13 +1474,13 @@ static const pat p_normalizer = OBJ(normalizer_members);
  * Precompiled step's string and strip_right says which chain it is. */
 void check_shape_normalizer(void) {
     const snode *v = shape_tree(&p_normalizer);
-    const axl_json *charsmap = NULL;
+    const xlm_json *charsmap = NULL;
     bool strip_right = nondet_bool();
-    axl_status s = check_normalizer(shape_json(v), &charsmap, &strip_right);
-    __CPROVER_assert((s == AXL_OK) == shape_match(&p_normalizer, v),
+    xlm_status s = check_normalizer(shape_json(v), &charsmap, &strip_right);
+    __CPROVER_assert((s == XLM_OK) == shape_match(&p_normalizer, v),
                      "check_normalizer accepts exactly the expected trees");
-    __CPROVER_assert(s == AXL_OK || s == AXL_ERROR_MODEL, "a model error otherwise");
-    if (s == AXL_OK) {
+    __CPROVER_assert(s == XLM_OK || s == XLM_ERROR_MODEL, "a model error otherwise");
+    if (s == XLM_OK) {
         const snode *chain = shape_get(v, "normalizers");
         __CPROVER_assert(charsmap == shape_json(shape_get(chain->kids[0], "precompiled_charsmap")),
                          "the charsmap is the Precompiled step's");
@@ -1514,7 +1514,7 @@ ITEM(p_item_b, "Sequence", "B");
 SPECIAL(p_special_s, "<s>", 0);
 SPECIAL(p_special_end, "</s>", 2);
 /* special_tokens with only the member a question reads (template_special
- * reads st only through axl_json_get(st, name)). */
+ * reads st only through xlm_json_get(st, name)). */
 static const pat_member special_s_only[] = {{"<s>", &p_special_s, false}};
 static const pat_member special_end_only[] = {{"</s>", &p_special_end, false}};
 static const pat p_special_s_only = OBJ(special_s_only), p_special_end_only = OBJ(special_end_only);
@@ -1584,16 +1584,16 @@ SPECIAL_CHECK(1)
 
 /* The two, stubbed: the answer of node e (or of st's member name) to its
  * question, as checked above. */
-bool contract_template_item(const axl_json *e, const char *kind, const char *id);
+bool contract_template_item(const xlm_json *e, const char *kind, const char *id);
 
-bool contract_template_item(const axl_json *e, const char *kind, const char *id) {
+bool contract_template_item(const xlm_json *e, const char *kind, const char *id) {
     size_t q = item_question(kind, id);
     return e && ((const snode *)e)->answer[q];
 }
 
-bool contract_template_special(const axl_json *st, const char *name, uint64_t id);
+bool contract_template_special(const xlm_json *st, const char *name, uint64_t id);
 
-bool contract_template_special(const axl_json *st, const char *name, uint64_t id) {
+bool contract_template_special(const xlm_json *st, const char *name, uint64_t id) {
     size_t q = special_question(name, id);
     const snode *m = shape_get((const snode *)st, name);
     return m && m->answer[q];

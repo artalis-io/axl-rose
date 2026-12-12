@@ -9,10 +9,10 @@ The crate version is read from <crate>/Cargo.toml. OUTPUT defaults to stdout.
 The output is deterministic: the same tables.rs always yields the same bytes.
 
 The generated header holds exactly the data grapheme.c consults:
-  - axl_gcb_ranges: the crate's grapheme_cat_table (sorted, disjoint ranges;
+  - xlm_gcb_ranges: the crate's grapheme_cat_table (sorted, disjoint ranges;
     code points not covered are GC_Any, as in the crate's lookup)
-  - axl_incb_extend_ranges: derived_property::InCB_Extend_table
-  - axl_incb_linkers: the code points matched by is_incb_linker
+  - xlm_incb_extend_ranges: derived_property::InCB_Extend_table
+  - xlm_incb_linkers: the code points matched by is_incb_linker
 Extended_Pictographic and InCB=Consonant are categories inside the grapheme
 table in this crate, so they need no separate tables.
 
@@ -146,44 +146,44 @@ def main():
     w(" * unicode-segmentation: Copyright The Rust Project Developers, MIT OR Apache-2.0.")
     w(" * Data derived from the Unicode Character Database, Unicode License v3.")
     w(" */")
-    w("#ifndef AXL_GRAPHEME_TABLES_H")
-    w("#define AXL_GRAPHEME_TABLES_H")
+    w("#ifndef XLM_GRAPHEME_TABLES_H")
+    w("#define XLM_GRAPHEME_TABLES_H")
     w("")
     w("#include <stdint.h>")
     w("")
-    w('#define AXL_GRAPHEME_CRATE_VERSION "%s"' % crate_version)
-    w('#define AXL_GRAPHEME_UNICODE_VERSION "%s"' % uver)
-    w('#define AXL_GRAPHEME_TABLES_SHA256 "%s"' % sha)
+    w('#define XLM_GRAPHEME_CRATE_VERSION "%s"' % crate_version)
+    w('#define XLM_GRAPHEME_UNICODE_VERSION "%s"' % uver)
+    w('#define XLM_GRAPHEME_TABLES_SHA256 "%s"' % sha)
     w("")
     w("/* Order matches the crate's GraphemeCat enum. */")
     w("enum {")
     for i, c in enumerate(CATS):
-        w("    AXL_GC_%s = %d," % (c, i))
+        w("    XLM_GC_%s = %d," % (c, i))
     w("};")
     w("")
     w("typedef struct {")
     w("    uint32_t lo, hi;")
-    w("} axl_grapheme_range;")
+    w("} xlm_grapheme_range;")
     w("")
     w("/* grapheme_cat_table: %d sorted disjoint ranges; uncovered code points are Any. */" % len(gcb))
-    w("static const axl_grapheme_range axl_gcb_ranges[%d] = {" % len(gcb))
+    w("static const xlm_grapheme_range xlm_gcb_ranges[%d] = {" % len(gcb))
     for i in range(0, len(gcb), 4):
         w("    " + " ".join("{0x%05X, 0x%05X}," % (lo, hi) for lo, hi, _ in gcb[i:i + 4]))
     w("};")
     w("")
-    w("static const uint8_t axl_gcb_cats[%d] = {" % len(gcb))
+    w("static const uint8_t xlm_gcb_cats[%d] = {" % len(gcb))
     for i in range(0, len(gcb), 24):
         w("    " + " ".join("%d," % r[2] for r in gcb[i:i + 24]))
     w("};")
     w("")
     w("/* derived_property::InCB_Extend_table: %d ranges. */" % len(incb_ext))
-    w("static const axl_grapheme_range axl_incb_extend_ranges[%d] = {" % len(incb_ext))
+    w("static const xlm_grapheme_range xlm_incb_extend_ranges[%d] = {" % len(incb_ext))
     for i in range(0, len(incb_ext), 4):
         w("    " + " ".join("{0x%05X, 0x%05X}," % r for r in incb_ext[i:i + 4]))
     w("};")
     w("")
     w("/* is_incb_linker: %d code points, sorted. */" % len(linkers))
-    w("static const uint32_t axl_incb_linkers[%d] = {" % len(linkers))
+    w("static const uint32_t xlm_incb_linkers[%d] = {" % len(linkers))
     for i in range(0, len(linkers), 8):
         w("    " + " ".join("0x%05X," % c for c in linkers[i:i + 8]))
     w("};")

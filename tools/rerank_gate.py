@@ -7,13 +7,13 @@ prepare: for a Phase 0 evaluation set, take the BGE-M3 dense + 0.3 sparse first
   Phase 0 reference configuration: transformers AutoModelForSequenceClassification
   (bge-reranker-v2-m3, FP32), longest_first truncation to 1024 tokens.
 
-compare: per-pair logit agreement between Axl Rose (axl-rerank output) and the
-  reference, and nDCG@10 / MRR@10 of first stage, reference rerank and Axl Rose
+compare: per-pair logit agreement between Xlm Rose (xlm-rerank output) and the
+  reference, and nDCG@10 / MRR@10 of first stage, reference rerank and Xlm Rose
   rerank (passage scores max-pooled per relevance unit).
 
 Usage:
   rerank_gate.py prepare --set SETDIR --emb EMBDIR --out DIR [--depth 10]
-  rerank_gate.py compare --set SETDIR --dir DIR --axl axl.jsonl
+  rerank_gate.py compare --set SETDIR --dir DIR --xlm xlm.jsonl
 """
 
 import argparse
@@ -75,26 +75,26 @@ def prepare(a):
 def compare(a):
     corpus, queries, qrels = load_set(a.set)
     meta = [json.loads(l) for l in open(a.dir / "meta.jsonl")]
-    axl = {r["id"]: r for r in map(json.loads, open(a.axl))}
-    diffs = np.array([abs(axl[m["id"]]["score"] - m["reference"]) for m in meta])
+    xlm = {r["id"]: r for r in map(json.loads, open(a.xlm))}
+    diffs = np.array([abs(xlm[m["id"]]["score"] - m["reference"]) for m in meta])
     cidx = {c["id"]: i for i, c in enumerate(corpus)}
     qidx = {q["id"]: i for i, q in enumerate(queries)}
     qids, dids = [q["id"] for q in queries], [c["id"] for c in corpus]
     docs = [c["doc"] for c in corpus] if "doc" in corpus[0] else None
     out = {"set": a.set.name, "pairs": len(meta), "logit_max_abs_diff": float(diffs.max()),
            "logit_mean_abs_diff": float(diffs.mean()),
-           "truncated_pairs": int(sum(axl[m["id"]]["truncated"] for m in meta))}
+           "truncated_pairs": int(sum(xlm[m["id"]]["truncated"] for m in meta))}
     order_same = 0
     for qid in qids:
         ms = [m for m in meta if m["qid"] == qid]
         ref = sorted(ms, key=lambda m: -m["reference"])
-        ours = sorted(ms, key=lambda m: -axl[m["id"]]["score"])
+        ours = sorted(ms, key=lambda m: -xlm[m["id"]]["score"])
         order_same += [m["id"] for m in ref] == [m["id"] for m in ours]
     out["queries_with_identical_order"] = f"{order_same}/{len(qids)}"
-    for name, key in (("first_stage", "first_stage"), ("reference_rerank", "reference"), ("axl_rose_rerank", "axl")):
+    for name, key in (("first_stage", "first_stage"), ("reference_rerank", "reference"), ("xlm_rose_rerank", "xlm")):
         S = np.full((len(qids), len(dids)), -np.inf, dtype=np.float64)
         for m in meta:
-            S[qidx[m["qid"]], cidx[m["cid"]]] = axl[m["id"]]["score"] if key == "axl" else m[key]
+            S[qidx[m["qid"]], cidx[m["cid"]]] = xlm[m["id"]]["score"] if key == "xlm" else m[key]
         sub = {q: qrels[q] for q in qids if q in qrels}
         out[name] = evaluate(run_from_scores(S, qids, dids, docs), sub)
     print(json.dumps(out, indent=1))
@@ -111,7 +111,7 @@ def main():
     c = sp.add_parser("compare")
     c.add_argument("--set", type=Path, required=True)
     c.add_argument("--dir", type=Path, required=True)
-    c.add_argument("--axl", type=Path, required=True)
+    c.add_argument("--xlm", type=Path, required=True)
     a = ap.parse_args()
     prepare(a) if a.cmd == "prepare" else compare(a)
 

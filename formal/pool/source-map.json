@@ -1,8 +1,8 @@
 {
-  "scope": "Pool.tla: the internal thread pool (axl_pool_for, pool_work, pool_main, axl_pool_destroy in src/engine/pool.c) with one mutex, two condition variables, broadcast, spurious wakeups, generations, chunk claiming and shutdown; the same protocol on POSIX threads and on Win32 SRW locks and condition variables, which also may wake spuriously. Jobs run in sequence by one caller, as the session contract requires (src/engine/session.c). Pool.lean: the chunk arithmetic of src/core/plan.c. Not a C11 memory-model or compiler proof: the mutex is assumed to order every access it protects.",
+  "scope": "Pool.tla: the internal thread pool (xlm_pool_for, pool_work, pool_main, xlm_pool_destroy in src/engine/pool.c) with one mutex, two condition variables, broadcast, spurious wakeups, generations, chunk claiming and shutdown; the same protocol on POSIX threads and on Win32 SRW locks and condition variables, which also may wake spuriously. Jobs run in sequence by one caller, as the session contract requires (src/engine/session.c). Pool.lean: the chunk arithmetic of src/core/plan.c. Not a C11 memory-model or compiler proof: the mutex is assumed to order every access it protects.",
   "files": {
-    "src/core/plan.c": "79fa26c0917c1a42cbbad045be67be3822b1f751fda7ccb83f7d88553b42ed5b",
-    "src/engine/pool.c": "a08efd54b1acfcb298dc4c38629945f5ef86453a813c00fa8a3177f6716aa447",
-    "src/engine/session.c": "1681c3ef906da7f6a920033c8eb2aff90b9aae40bc1505997eabd5e309c4b729"
+    "src/core/plan.c": "ccdc9cd42ec4b9873bd71a989150e863d3bb5ad51a3e3f5989995acca63f83bb",
+    "src/engine/pool.c": "62731a6584a47b74dc0bd675451821f9f2a2c069312a218a6d3fe82f047123f5",
+    "src/engine/session.c": "1de42d9905291acb87b94d84e1fceec013e79252f1f665b4226a9a072888befb"
   }
 }

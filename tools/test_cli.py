@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Input handling of the command-line clients (make check, with the models).
 
-  test_cli.py AXL_EMBED AXL_RERANK ARTEFACTS
+  test_cli.py XLM_EMBED XLM_RERANK ARTEFACTS
 
 Each case writes a JSONL input, runs the client and requires its exit status
 and a fragment of its error message:
@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 
-MAX_TEXT = 16 << 20  # AXL_MAX_TEXT_BYTES
+MAX_TEXT = 16 << 20  # XLM_MAX_TEXT_BYTES
 
 
 def run(argv, data, want_status, want_text, failures, name):

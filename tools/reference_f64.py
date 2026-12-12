@@ -4,7 +4,7 @@
 Development tool only. Reads the converted artefact directly (no transformers
 model code) and runs the encoder in float64 with query-chunked attention, so
 8192-token inputs fit in memory. Used to judge whether differences between
-Axl Rose and the FP32 torch reference come from Axl Rose or from the reference.
+Xlm Rose and the FP32 torch reference come from Xlm Rose or from the reference.
 
 Usage: reference_f64.py --artefact DIR --golden DIR --case NAME --out FILE.npz
 Writes: hidden (final, float64 [n,1024]), sparse_token (float64 [n]), dense (float64 [1024]).

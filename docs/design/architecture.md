@@ -1,6 +1,6 @@
-# Axl Rose: design (draft 1, 2026-12-06)
+# Xlm Rose: design (draft 1, 2026-12-06)
 
-Axl Rose is a C11 inference library for the XLM-RoBERTa (XLM-R) encoder
+Xlm Rose is a C11 inference library for the XLM-RoBERTa (XLM-R) encoder
 family. It produces **dense embeddings, sparse lexical weights and reranking
 scores** for two models:
 
@@ -13,7 +13,7 @@ It is the third Artalis inference engine:
 |---|---|
 | Inkleberry Finn | Reasoning and generation |
 | Jev Bush | Probabilistic decisions |
-| Axl Rose | Retrieval intelligence |
+| Xlm Rose | Retrieval intelligence |
 
 The scope comes from Phase 0 qualification; the evidence is in
 `artalis-io/docintel-qualification`, `docs/phase0-findings.md`.
@@ -39,9 +39,9 @@ Non-goals:
 ## 2. Boundary with Hull
 
 ```
-documents ─► extraction worker ─► Hull ──(texts)──► libaxl ──(dense, sparse)──► Hull: store, quantise, index
-query ─────────────────────────► Hull ──(text)───► libaxl ──(dense, sparse)──► Hull: candidates, fusion
-                                 Hull ──(query, passages)──► libaxl ──(scores)──► Hull: ranking, provenance
+documents ─► extraction worker ─► Hull ──(texts)──► libxlm ──(dense, sparse)──► Hull: store, quantise, index
+query ─────────────────────────► Hull ──(text)───► libxlm ──(dense, sparse)──► Hull: candidates, fusion
+                                 Hull ──(query, passages)──► libxlm ──(scores)──► Hull: ranking, provenance
 ```
 
 The library returns FP32 dense vectors and sparse `(token_id, weight)`
@@ -57,7 +57,7 @@ session objects.
   plus `sparse_linear.pt`, both pickles. A development-time converter,
   `tools/convert.py` (Python, never needed at runtime), writes one
   `model.safetensors` containing the encoder and the `sparse_linear` head,
-  plus `axl-manifest.json`. The manifest records the source revision, the
+  plus `xlm-manifest.json`. The manifest records the source revision, the
   source file SHA-256s, the output SHA-256 and the tensor table. The reranker
   ships as safetensors and is used as published, verified against its manifest.
 - **Strict validation, as in Jev Bush:** tensor names, shapes and dtypes are
@@ -93,9 +93,9 @@ session objects.
 special-token strings such as `<s>` stay literal text; only the engine inserts
 control tokens. This deliberately differs from the HF default, which matches
 added tokens inside text. The 100k-passage equivalence gate compares against
-HF with `split_special_tokens=True`, which treats them literally as Axl Rose
+HF with `split_special_tokens=True`, which treats them literally as Xlm Rose
 does. A separate test qualifies the deviation: it documents and checks what
-HF's default does with such strings and what Axl Rose does.
+HF's default does with such strings and what Xlm Rose does.
 
 **Reference semantics (finding, 2026-12-06):** the reference is the published
 `tokenizer.json` as executed by HF `tokenizers` 0.23.3, which is what
@@ -106,7 +106,7 @@ normalisers. On 13,046 real qualification texts, 312 (2.4%) differ, all in
 exactly one way: text ending in whitespace gets a final `▁` (id 6) under
 `tokenizer.json` and none under v5. Random code-point soup adds rare cases
 around U+0085/U+2029. The reranker's file strips trailing whitespace, so it
-agrees with v5 on real text. **Decision:** Axl Rose follows `tokenizer.json`
+agrees with v5 on real text. **Decision:** Xlm Rose follows `tokenizer.json`
 exactly. Hull strips trailing whitespace from passages and queries before
 embedding (canonical text for provenance), so both behaviours coincide.
 
@@ -145,9 +145,9 @@ eps 1e-5, 8,194 absolute positions, one token type, vocabulary 250,002.
   `out_proj(tanh(dense(h0)))`, giving one raw logit; `tanh` is the strict
   kernel. The caller decides whether to apply a sigmoid. Pairs are
   `<s> q </s></s> p </s>`. **Truncation policy (decision, M2):**
-  - `AXL_TRUNCATE_PASSAGE` (default) caps the query at `max_query_tokens`
+  - `XLM_TRUNCATE_PASSAGE` (default) caps the query at `max_query_tokens`
     (256) and gives the passage the rest of `max_tokens` (1024).
-  - `AXL_TRUNCATE_LONGEST_FIRST` reproduces HF for exact comparison.
+  - `XLM_TRUNCATE_LONGEST_FIRST` reproduces HF for exact comparison.
 
   Applications score passages and pool per document, never whole truncated
   documents (the AILA finding).
@@ -177,37 +177,37 @@ how Hull integrates so it can schedule and account for threads. No OpenMP
 requirement. A model is
 immutable and shareable; a session owns its workspace, and one call runs at a
 time per session, as in Jev Bush. Since 2026-12-11 this is enforced: an
-overlapping `axl_embed` or `axl_rerank` on a busy session fails with
-`AXL_ERROR_INVALID_ARGUMENT` (an atomic busy flag per session).
+overlapping `xlm_embed` or `xlm_rerank` on a busy session fails with
+`XLM_ERROR_INVALID_ARGUMENT` (an atomic busy flag per session).
 
-## 8. API sketch (prefix `axl_`, ABI conventions from Jev Bush and Inkleberry)
+## 8. API sketch (prefix `xlm_`, ABI conventions from Jev Bush and Inkleberry)
 
 ```c
-typedef uint32_t axl_status;            /* AXL_OK, AXL_ERROR_INVALID_ARGUMENT, _IO, _MODEL, _REQUEST, _OUT_OF_MEMORY, _INTERNAL */
-typedef struct axl_model axl_model;     /* immutable, thread-safe; one per checkpoint */
-typedef struct axl_session axl_session; /* workspace + thread pool; one call at a time */
+typedef uint32_t xlm_status;            /* XLM_OK, XLM_ERROR_INVALID_ARGUMENT, _IO, _MODEL, _REQUEST, _OUT_OF_MEMORY, _INTERNAL */
+typedef struct xlm_model xlm_model;     /* immutable, thread-safe; one per checkpoint */
+typedef struct xlm_session xlm_session; /* workspace + thread pool; one call at a time */
 
-typedef struct { const char *data; size_t length; } axl_string;   /* counted UTF-8 */
+typedef struct { const char *data; size_t length; } xlm_string;   /* counted UTF-8 */
 
-axl_status axl_model_load(const char *dir, const axl_model_options *opt, axl_model **out); /* allocator, log, struct_size, api_version */
-axl_status axl_session_create(const axl_model *m, const axl_session_options *opt, axl_session **out); /* threads, max_tokens, max_batch */
+xlm_status xlm_model_load(const char *dir, const xlm_model_options *opt, xlm_model **out); /* allocator, log, struct_size, api_version */
+xlm_status xlm_session_create(const xlm_model *m, const xlm_session_options *opt, xlm_session **out); /* threads, max_tokens, max_batch */
 
 /* BGE-M3 */
-typedef struct { uint32_t token_id; float weight; uint32_t first_offset; } axl_sparse_term;
-typedef struct { float *dense; size_t dense_dim; axl_sparse_term *sparse; size_t sparse_count;
-                 uint32_t tokens; uint32_t truncated; } axl_embedding;
-axl_status axl_embed(axl_session *s, const axl_string *texts, size_t n, uint32_t flags /* AXL_DENSE|AXL_SPARSE */,
-                     uint32_t max_tokens, axl_embedding **out);   /* free with axl_embeddings_free(out, n) */
+typedef struct { uint32_t token_id; float weight; uint32_t first_offset; } xlm_sparse_term;
+typedef struct { float *dense; size_t dense_dim; xlm_sparse_term *sparse; size_t sparse_count;
+                 uint32_t tokens; uint32_t truncated; } xlm_embedding;
+xlm_status xlm_embed(xlm_session *s, const xlm_string *texts, size_t n, uint32_t flags /* XLM_DENSE|XLM_SPARSE */,
+                     uint32_t max_tokens, xlm_embedding **out);   /* free with xlm_embeddings_free(out, n) */
 
 /* bge-reranker-v2-m3 */
-axl_status axl_rerank(axl_session *s, axl_string query, const axl_string *passages, size_t n,
-                      const axl_rerank_limits *lim, float *scores_out);  /* raw logits; caller-owned buffer */
+xlm_status xlm_rerank(xlm_session *s, xlm_string query, const xlm_string *passages, size_t n,
+                      const xlm_rerank_limits *lim, float *scores_out);  /* raw logits; caller-owned buffer */
 
 /* tokenizer, exposed for testing and for Hull offset mapping */
-axl_status axl_tokenize(const axl_model *m, axl_string text, axl_tokens **out);
+xlm_status xlm_tokenize(const xlm_model *m, xlm_string text, xlm_tokens **out);
 
-const char *axl_version(void); uint32_t axl_api_version(void); axl_status axl_get_abi_info(axl_abi_info *);
-const char *axl_status_string(axl_status); const char *axl_last_error(void); /* thread-local */
+const char *xlm_version(void); uint32_t xlm_api_version(void); xlm_status xlm_get_abi_info(xlm_abi_info *);
+const char *xlm_status_string(xlm_status); const char *xlm_last_error(void); /* thread-local */
 ```
 
 Every public struct carries `struct_size`, and options carry `api_version`.
@@ -251,5 +251,5 @@ definition.
 passages, on Unicode normalisation, Hungarian accents (precomposed and
 combining), unusual whitespace, combining character sequences, multilingual
 scripts and maximum-length truncation. The pickle converter stays strictly
-offline and outside the production runtime; Axl Rose reads only validated
+offline and outside the production runtime; Xlm Rose reads only validated
 safetensors artefacts.

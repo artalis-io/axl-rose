@@ -1,7 +1,7 @@
 /*
- * axl-embed: embed a JSONL file of {"id", "text"} records with BGE-M3.
+ * xlm-embed: embed a JSONL file of {"id", "text"} records with BGE-M3.
  *
- *   axl-embed MODEL_DIR IN.jsonl OUT_PREFIX [--threads N] [--max-tokens N]
+ *   xlm-embed MODEL_DIR IN.jsonl OUT_PREFIX [--threads N] [--max-tokens N]
  *             [--kernels NAME] [--skip-weight-hash]
  *
  * Texts are embedded in batches of 64 (packed into one forward pass up to the
@@ -16,22 +16,22 @@
 #include <string.h>
 #include <time.h>
 
-#include "axl.h"
+#include "xlm.h"
 #include "cli_util.h"
 #include "internal.h"
 
 int main(int argc, char **argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: axl-embed MODEL_DIR IN.jsonl OUT_PREFIX [--threads N] "
+        fprintf(stderr, "usage: xlm-embed MODEL_DIR IN.jsonl OUT_PREFIX [--threads N] "
                         "[--max-tokens N] [--kernels NAME] [--skip-weight-hash]\n");
         return 2;
     }
     unsigned threads = 8, max_tokens = 0;
     const char *kernels = NULL;
-    axl_model_options mo = AXL_MODEL_OPTIONS_INIT;
+    xlm_model_options mo = XLM_MODEL_OPTIONS_INIT;
     for (int i = 4; i < argc; i++) {
         if (!strcmp(argv[i], "--skip-weight-hash"))
-            mo.flags |= AXL_LOAD_SKIP_WEIGHT_HASH;
+            mo.flags |= XLM_LOAD_SKIP_WEIGHT_HASH;
         else if (i + 1 < argc && !strcmp(argv[i], "--threads"))
             threads = (unsigned)atoi(argv[++i]);
         else if (i + 1 < argc && !strcmp(argv[i], "--max-tokens"))
@@ -39,25 +39,25 @@ int main(int argc, char **argv) {
         else if (i + 1 < argc && !strcmp(argv[i], "--kernels"))
             kernels = argv[++i];
     }
-    axl_model *m = NULL;
-    if (axl_model_load(argv[1], &mo, &m)) {
-        fprintf(stderr, "load: %s\n", axl_last_error());
+    xlm_model *m = NULL;
+    if (xlm_model_load(argv[1], &mo, &m)) {
+        fprintf(stderr, "load: %s\n", xlm_last_error());
         return 1;
     }
-    axl_session_options so = AXL_SESSION_OPTIONS_INIT;
-    so.mode = threads > 1 ? AXL_EXEC_POOL : AXL_EXEC_SERIAL;
+    xlm_session_options so = XLM_SESSION_OPTIONS_INIT;
+    so.mode = threads > 1 ? XLM_EXEC_POOL : XLM_EXEC_SERIAL;
     so.threads = threads;
     so.kernels = kernels;
-    axl_session *s = NULL;
-    if (axl_session_create(m, &so, &s)) {
-        fprintf(stderr, "session: %s\n", axl_last_error());
+    xlm_session *s = NULL;
+    if (xlm_session_create(m, &so, &s)) {
+        fprintf(stderr, "session: %s\n", xlm_last_error());
         return 1;
     }
-    axl_alloc A;
-    axl_alloc_init(&A, NULL);
-    axl_mapping in;
-    if (axl_map_file(argv[2], &in)) {
-        fprintf(stderr, "%s\n", axl_last_error());
+    xlm_alloc A;
+    xlm_alloc_init(&A, NULL);
+    xlm_mapping in;
+    if (xlm_map_file(argv[2], &in)) {
+        fprintf(stderr, "%s\n", xlm_last_error());
         return 1;
     }
     char path[4096];
@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "cannot write %s.*\n", argv[3]);
         return 1;
     }
-    axl_embed_options eo = AXL_EMBED_OPTIONS_INIT;
+    xlm_embed_options eo = XLM_EMBED_OPTIONS_INIT;
     eo.max_tokens = max_tokens;
     const char *p = (const char *)in.data, *end = p + in.size;
     size_t count = 0, tokens = 0;
@@ -78,13 +78,13 @@ int main(int argc, char **argv) {
 
     enum { BATCH = 64 };
 
-    axl_arena ar;
-    axl_string texts[BATCH];
-    const axl_json *ids[BATCH];
+    xlm_arena ar;
+    xlm_string texts[BATCH];
+    const xlm_json *ids[BATCH];
     size_t line = 0;
     while (p < end) {
         size_t k = 0, first = line + 1;
-        axl_arena_init(&ar, &A, 1 << 20);
+        xlm_arena_init(&ar, &A, 1 << 20);
         const char *rec;
         size_t len;
         int got;
@@ -93,22 +93,22 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "line %zu: longer than %zu bytes\n", line, CLI_MAX_LINE(1));
                 return 1;
             }
-            axl_json *r;
-            if (axl_json_parse(&ar, rec, len, "input", &r)) {
-                fprintf(stderr, "line %zu: %s\n", line, axl_last_error());
+            xlm_json *r;
+            if (xlm_json_parse(&ar, rec, len, "input", &r)) {
+                fprintf(stderr, "line %zu: %s\n", line, xlm_last_error());
                 return 1;
             }
-            const axl_json *id = axl_json_get(r, "id"), *text = axl_json_get(r, "text");
-            if (!id || id->kind != AXL_JSON_STRING || !text || text->kind != AXL_JSON_STRING) {
+            const xlm_json *id = xlm_json_get(r, "id"), *text = xlm_json_get(r, "text");
+            if (!id || id->kind != XLM_JSON_STRING || !text || text->kind != XLM_JSON_STRING) {
                 fprintf(stderr, "line %zu: need string id and text\n", line);
                 return 1;
             }
             ids[k] = id;
-            texts[k++] = (axl_string){text->u.string.data, text->u.string.length};
+            texts[k++] = (xlm_string){text->u.string.data, text->u.string.length};
         }
-        axl_embedding *e = NULL;
-        if (k && axl_embed(s, texts, k, &eo, &e)) {
-            fprintf(stderr, "batch from line %zu: %s\n", first, axl_last_error());
+        xlm_embedding *e = NULL;
+        if (k && xlm_embed(s, texts, k, &eo, &e)) {
+            fprintf(stderr, "batch from line %zu: %s\n", first, xlm_last_error());
             return 1;
         }
         for (size_t i = 0; i < k; i++) {
@@ -124,8 +124,8 @@ int main(int argc, char **argv) {
             tokens += e[i].tokens;
         }
         if (k)
-            axl_embeddings_free(s, e, k);
-        axl_arena_free(&ar);
+            xlm_embeddings_free(s, e, k);
+        xlm_arena_free(&ar);
         count += k;
         timespec_get(&t1, TIME_UTC);
         double sec = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-9;
@@ -138,8 +138,8 @@ int main(int argc, char **argv) {
             (double)tokens / sec);
     int bad = close_output(fd, "dense output");
     bad |= close_output(fs, "sparse output");
-    axl_unmap(&in);
-    axl_session_free(s);
-    axl_model_free(m);
+    xlm_unmap(&in);
+    xlm_session_free(s);
+    xlm_model_free(m);
     return bad;
 }

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Offline converter: published checkpoints -> validated Axl Rose artefacts.
+"""Offline converter: published checkpoints -> validated Xlm Rose artefacts.
 
 DEVELOPMENT TOOL ONLY. It runs offline on a trusted workstation and is never
-part of the production runtime; Axl Rose itself reads only the safetensors
-artefacts this tool writes, validated against axl-manifest.json.
+part of the production runtime; Xlm Rose itself reads only the safetensors
+artefacts this tool writes, validated against xlm-manifest.json.
 
   convert.py --model bge-m3             --source <HF snapshot dir of BAAI/bge-m3>             --out DIR
   convert.py --model bge-reranker-v2-m3 --source <HF snapshot dir of BAAI/bge-reranker-v2-m3> --out DIR
 
 Writes DIR/model.safetensors (FP32, canonical tensor names, sorted, header
-padded to 8 bytes), DIR/tokenizer.json (byte copy), DIR/axl-manifest.json.
+padded to 8 bytes), DIR/tokenizer.json (byte copy), DIR/xlm-manifest.json.
 The pickle (pytorch_model.bin, sparse_linear.pt) is read with
 torch.load(weights_only=True), which refuses arbitrary objects.
 
@@ -33,7 +33,7 @@ import torch
 from safetensors import safe_open
 from safetensors.torch import save_file
 
-FORMAT = "axl-rose-artefact/1"
+FORMAT = "xlm-rose-artefact/1"
 WIDENED = {}  # tensor -> source dtype, for tensors widened exactly to FP32
 LAYERS, HIDDEN, FFN, VOCAB, POSITIONS = 24, 1024, 4096, 250002, 8194
 
@@ -179,7 +179,7 @@ def main():
         "converter": {"script_sha256": sha256(Path(__file__)), "torch": torch.__version__,
                       "python": platform.python_version()},
     }
-    (a.out / "axl-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (a.out / "xlm-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(json.dumps({"out": str(a.out), "tensors": len(tensors), **manifest["files"]}, indent=1))
 
 

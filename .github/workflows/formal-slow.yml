@@ -24,5 +24,5 @@ jobs:
       - name: Check (GNU time reports the largest process's peak memory)
         run: /usr/bin/time -v make -j4 formal-check FORMAL_ARGS="$FORMAL_ARGS"
         env:
-          AXL_JAVA: java
+          XLM_JAVA: java
           FORMAL_ARGS: ${{ inputs.args || '--area tokenizer --slow' }}

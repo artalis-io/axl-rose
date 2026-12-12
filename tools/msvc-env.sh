@@ -28,10 +28,10 @@
 #   make CC=cl
 #
 # The target follows the machine: arm64 on ARM64 Windows (MSYS2 itself may run there under x64
-# emulation, so the CPU is read from PROCESSOR_IDENTIFIER), x64 otherwise. AXL_MSVC_ARCH=x64|arm64
+# emulation, so the CPU is read from PROCESSOR_IDENTIFIER), x64 otherwise. XLM_MSVC_ARCH=x64|arm64
 # overrides it.
 #
-# Axl Rose builds with MSVC and clang-cl through the same Make graph as every other toolchain
+# Xlm Rose builds with MSVC and clang-cl through the same Make graph as every other toolchain
 # (see mk/toolchain.mk).
 # What that needs is cl.exe, link.exe and lib.exe on PATH plus the INCLUDE/LIB/LIBPATH that
 # vcvars64.bat sets. MSYS makes it awkward in three specific ways, all of which have cost real
@@ -57,10 +57,10 @@
 #
 # Safe to source repeatedly; the work is skipped once it has succeeded.
 
-axl_msvc_env_setup() {
+xlm_msvc_env_setup() {
     local vswhere vsroot vcvars dump line key toolsdir tmpbat arch component bat host
 
-    arch="${AXL_MSVC_ARCH:-}"
+    arch="${XLM_MSVC_ARCH:-}"
     if [ -z "$arch" ]; then
         case "${PROCESSOR_IDENTIFIER:-}${PROCESSOR_ARCHITEW6432:-}${PROCESSOR_ARCHITECTURE:-}" in
             *ARMv8*|*ARM64*|*Arm64*) arch=arm64 ;;
@@ -70,10 +70,10 @@ axl_msvc_env_setup() {
     case "$arch" in
         x64) component=Microsoft.VisualStudio.Component.VC.Tools.x86.x64; bat=vcvars64.bat ;;
         arm64) component=Microsoft.VisualStudio.Component.VC.Tools.ARM64; bat=vcvarsarm64.bat ;;
-        *) echo "msvc-env.sh: AXL_MSVC_ARCH must be x64 or arm64, not $arch" >&2; return 1 ;;
+        *) echo "msvc-env.sh: XLM_MSVC_ARCH must be x64 or arm64, not $arch" >&2; return 1 ;;
     esac
 
-    if [ -n "${AXL_MSVC_ENV_READY:-}" ]; then
+    if [ -n "${XLM_MSVC_ENV_READY:-}" ]; then
         return 0
     fi
 
@@ -106,7 +106,7 @@ axl_msvc_env_setup() {
     # Note `cmd.exe /c` rather than the usual MSYS `cmd //c` idiom: //c only collapses to /c while MSYS
     # path conversion is ON, and this needs it off. Left as //c with conversion disabled, cmd never
     # sees a switch at all and blocks forever waiting on stdin.
-    tmpbat="${TMPDIR:-/tmp}/axl-vcvars-$$.bat"
+    tmpbat="${TMPDIR:-/tmp}/xlm-vcvars-$$.bat"
     {
         echo '@echo off'
         echo "call \"$(cygpath -w "$vcvars")\" >nul 2>&1"
@@ -154,14 +154,14 @@ EOF
     export MSYS_NO_PATHCONV=1                          # Git Bash: argument conversion
     export MSYS2_ARG_CONV_EXCL='*'                     # MSYS2: argument conversion
     export MSYS2_ENV_CONV_EXCL='INCLUDE;LIB;LIBPATH'   # MSYS2: environment conversion
-    export AXL_MSVC_ARCH="$arch"
-    export AXL_MSVC_ENV_READY=1
+    export XLM_MSVC_ARCH="$arch"
+    export XLM_MSVC_ENV_READY=1
 }
 
 # The contract is not "cl is on PATH", it is "a link will succeed". Checking that here means a broken
 # environment reports itself in one line at source time, instead of surfacing later as an LNK1181 in
 # the middle of a build.
-axl_msvc_env_verify() {
+xlm_msvc_env_verify() {
     local d tool found=0
     for tool in cl link lib; do
         case "$(command -v "$tool")" in
@@ -184,10 +184,10 @@ axl_msvc_env_verify() {
     return 0
 }
 
-if axl_msvc_env_setup && axl_msvc_env_verify; then
-    echo "msvc-env.sh: MSVC ready, $AXL_MSVC_ARCH ($(cl 2>&1 | head -1 | tr -d '\r')); build with: make CC=cl"
+if xlm_msvc_env_setup && xlm_msvc_env_verify; then
+    echo "msvc-env.sh: MSVC ready, $XLM_MSVC_ARCH ($(cl 2>&1 | head -1 | tr -d '\r')); build with: make CC=cl"
 else
     echo "msvc-env.sh: setup failed; CC=cl builds will not work." >&2
-    unset AXL_MSVC_ENV_READY
+    unset XLM_MSVC_ENV_READY
     return 1
 fi

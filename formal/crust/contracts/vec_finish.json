@@ -1,2 +1,2 @@
 [{"function":"vec_finish","linkage":"internal","evidence":"definition","permissions":[{"parameter":1,"permission":"exclusive"},{"parameter":1,"member":"items","permission":"owned"}],"effects":[{"consume":{"parameter":1,"member":"items"}}],"result":{"void":true}},
- {"function":"axl_free","linkage":"external","effect":"consume","parameter":1,"evidence":"assumed"}]
+ {"function":"xlm_free","linkage":"external","effect":"consume","parameter":1,"evidence":"assumed"}]

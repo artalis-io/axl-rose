@@ -1,6 +1,6 @@
 /-
 Bounds checks of the safetensors loader: src/core/bounds.c as
-axl_safetensors_parse (src/model/safetensors.c) calls it.
+xlm_safetensors_parse (src/model/safetensors.c) calls it.
 
 * Tables (`decide`): SafetensorsData.lean is exported from the C functions by
   formal/safetensors/driver.c, exhaustively over small domains and over edge
@@ -10,32 +10,32 @@ axl_safetensors_parse (src/model/safetensors.c) calls it.
   wrap modulo 2^64 (`% U`), and a subtraction is only evaluated after the
   comparison that makes it exact, as in the C code.
 
-The parser's two loops are exported too: the shape product (axl_st_shape,
+The parser's two loops are exported too: the shape product (xlm_st_shape,
 specified by `shapeFold`) and the tiling walk over the sorted ranges
-(axl_st_tiles, `tilesSpec`). What remains in axl_safetensors_parse is
-straight-line: it forms base + begin only after axl_st_range_ok, which is
+(xlm_st_tiles, `tilesSpec`). What remains in xlm_safetensors_parse is
+straight-line: it forms base + begin only after xlm_st_range_ok, which is
 reviewed against source-map.json.
 -/
 import SafetensorsData
 set_option maxRecDepth 100000
 set_option maxHeartbeats 4000000
-namespace AxlSafetensors
+namespace XlmSafetensors
 
 def U : Nat := 18446744073709551616     -- 2^64
 def maxU : Nat := 18446744073709551615  -- UINT64_MAX
-def maxHeader : Nat := 4194304          -- AXL_ST_MAX_HEADER
+def maxHeader : Nat := 4194304          -- XLM_ST_MAX_HEADER
 
 def b2n (b : Bool) : Nat := if b then 1 else 0
 
-/-- axl_u64_mul_ok -/
+/-- xlm_u64_mul_ok -/
 def mulOk (a b : Nat) : Bool := b == 0 || decide (a ≤ maxU / b)
-/-- axl_st_header_ok -/
+/-- xlm_st_header_ok -/
 def headerOk (size h : Nat) : Bool :=
   decide (8 ≤ size) && decide (2 ≤ h) && decide (h ≤ maxHeader) && decide (h ≤ size - 8)
-/-- axl_st_range_ok: [b, e) in a data section of ds bytes, n elements of es bytes. -/
+/-- xlm_st_range_ok: [b, e) in a data section of ds bytes, n elements of es bytes. -/
 def rangeOk (b e ds n es : Nat) : Bool :=
   decide (b ≤ e) && decide (e ≤ ds) && mulOk n es && (e - b == (n * es) % U)
-/-- axl_st_tile: (accepted, cursor after). -/
+/-- xlm_st_tile: (accepted, cursor after). -/
 def tileStep (c b s : Nat) : Bool × Nat := if b == c then (true, (c + s) % U) else (false, c)
 
 /-! Coverage: each table holds its whole domain, in the driver's order. -/
@@ -115,7 +115,7 @@ theorem tensor_in_file (size h b e n es : Nat) (hh : headerOk size h = true)
   omega
 
 /-- The shape loop: elems starts at 1 and is multiplied by each dimension
-after axl_u64_mul_ok accepts it. -/
+after xlm_u64_mul_ok accepts it. -/
 def shapeFold : Nat → List Nat → Option Nat
   | acc, [] => some acc
   | acc, d :: ds => if mulOk acc d then shapeFold (acc * d % U) ds else none
@@ -147,7 +147,7 @@ def tileRun : Nat → List (Nat × Nat) → Option Nat
   | c, [] => some c
   | c, r :: rs => if r.1 = c then tileRun ((c + r.2) % U) rs else none
 
-/-- If every range passed axl_st_range_ok (so begin + size ≤ data size) and
+/-- If every range passed xlm_st_range_ok (so begin + size ≤ data size) and
 the loop ends at the data size, the ranges partition [c, ds): their sizes
 add up, none starts before c, and each ends before the next begins. -/
 theorem tiles_exact : ∀ (rs : List (Nat × Nat)) (c ds : Nat), ds ≤ maxU →
@@ -178,14 +178,14 @@ theorem tiles_exact : ∀ (rs : List (Nat × Nat)) (c ds : Nat), ds ≤ maxU →
 
 /-! The exported loops. -/
 
-/-- axl_st_shape over the first `rank` dimensions: (accepted, element count),
+/-- xlm_st_shape over the first `rank` dimensions: (accepted, element count),
 the count 0 when rejected (the driver's default). -/
 def shapeSpec (rank : Nat) (ds : List Nat) : Bool × Nat :=
   match shapeFold 1 (ds.take rank) with
   | some p => (true, p)
   | none => (false, 0)
 
-/-- axl_st_tiles from cursor c: (index where the walk stopped, cursor there). -/
+/-- xlm_st_tiles from cursor c: (index where the walk stopped, cursor there). -/
 def tilesSpec : Nat → List (Nat × Nat) → Nat × Nat
   | c, [] => (0, c)
   | c, r :: rs => if r.1 = c then ((tilesSpec ((c + r.2) % U) rs).1 + 1, (tilesSpec ((c + r.2) % U) rs).2)
@@ -251,7 +251,7 @@ theorem tiles_accept : ∀ (rs : List (Nat × Nat)) (c d : Nat),
       exact ih _ d (Prod.ext h.1 h.2)
     · simp at h
 
-/-- The parser's acceptance: every range passed axl_st_range_ok (inside the
+/-- The parser's acceptance: every range passed xlm_st_range_ok (inside the
 data section of ds bytes), the walk passed all of them and stopped at ds.
 Then the ranges partition the data section. -/
 theorem tiles_partition (rs : List (Nat × Nat)) (ds : Nat) (hds : ds ≤ maxU)
@@ -297,4 +297,4 @@ theorem entry_bytes (rank : Nat) (dims : List Nat) (p b e ds es : Nat)
 #print axioms tiles_accept
 #print axioms tiles_partition
 #print axioms entry_bytes
-end AxlSafetensors
+end XlmSafetensors

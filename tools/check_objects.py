@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boundary checks on the built library (make objects-check; Linux, GNU binutils).
 
-  check_objects.py LIBAXL.a [--self-test]
+  check_objects.py LIBXLM.a [--self-test]
 
 Mechanical versions of two separations the axis audits otherwise proved by
 hand (2026-12-12):

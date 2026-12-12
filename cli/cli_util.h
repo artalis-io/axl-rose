@@ -2,13 +2,13 @@
  * Helpers shared by the command-line clients.
  * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
  */
-#ifndef AXL_CLI_UTIL_H
-#define AXL_CLI_UTIL_H
+#ifndef XLM_CLI_UTIL_H
+#define XLM_CLI_UTIL_H
 
 #include <stdio.h>
 #include <string.h>
 
-#include "axl.h"
+#include "xlm.h"
 
 /* Writes s[0, n) as a JSON string: quotes, backslashes and control bytes
  * (including NUL) escaped; other bytes (valid UTF-8 from the input) copied. */
@@ -48,10 +48,10 @@ static inline int next_line(const char **p, const char *end, size_t max, size_t 
     return 0;
 }
 
-/* Longest input line accepted: each text at most AXL_MAX_TEXT_BYTES, which
+/* Longest input line accepted: each text at most XLM_MAX_TEXT_BYTES, which
  * JSON escaping (\u0001) can make six times longer, plus 64 KiB for the
  * rest of the record. */
-#define CLI_MAX_LINE(texts) ((size_t)(texts) * 6u * AXL_MAX_TEXT_BYTES + (64u << 10))
+#define CLI_MAX_LINE(texts) ((size_t)(texts) * 6u * XLM_MAX_TEXT_BYTES + (64u << 10))
 
 /* Closes an output stream; nonzero (after a message) if any write failed. */
 static inline int close_output(FILE *f, const char *what) {

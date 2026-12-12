@@ -1,5 +1,5 @@
 /*
- * Canonical scalar math for the Axl Rose reference backend.
+ * Canonical scalar math for the Xlm Rose reference backend.
  *
  * Every function here defines the bits the reference produces: IEEE
  * additions, multiplications, divisions and sqrt in a fixed order, no libm
@@ -11,16 +11,16 @@
  *
  * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
  *
- * axl_expf and axl_tanhf are adapted from Jev Bush's strict dg_expf and
- * dg_tanhf (0BSD), which follow Cephes. axl_erff is a port of FreeBSD msun s_erff.c (fdlibm):
+ * xlm_expf and xlm_tanhf are adapted from Jev Bush's strict dg_expf and
+ * dg_tanhf (0BSD), which follow Cephes. xlm_erff is a port of FreeBSD msun s_erff.c (fdlibm):
  *   Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
  *   Developed at SunPro, a Sun Microsystems, Inc. business.
  *   Permission to use, copy, modify, and distribute this software is freely
  *   granted, provided that this notice is preserved.
  *   Conversion to float by Ian Lance Taylor, Cygnus Support.
  */
-#ifndef AXL_KERNELS_H
-#define AXL_KERNELS_H
+#ifndef XLM_KERNELS_H
+#define XLM_KERNELS_H
 
 #include <float.h>
 #include <math.h>
@@ -33,7 +33,7 @@
  * would change them silently (2026-12-12 axis audit). */
 #if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD != 0
 #error                                                                                             \
-    "Axl Rose's canonical numerics need FLT_EVAL_METHOD == 0 (on 32-bit x86: -msse2 -mfpmath=sse)."
+    "Xlm Rose's canonical numerics need FLT_EVAL_METHOD == 0 (on 32-bit x86: -msse2 -mfpmath=sse)."
 #endif
 
 #if defined(__clang__)
@@ -42,7 +42,7 @@
 #pragma fp_contract(off)
 #endif
 
-static inline float axl_f32_bits(uint32_t u) {
+static inline float xlm_f32_bits(uint32_t u) {
     float x;
     memcpy(&x, &u, sizeof x);
     return x;
@@ -54,20 +54,20 @@ static inline float axl_f32_bits(uint32_t u) {
  * exactly its rounding error 2^-24, unfused 0 or (rounding upward) 2^-23,
  * whatever the caller's rounding mode. The inputs pass through volatile so
  * the expression is evaluated at run time, under this TU's flags. */
-static inline int axl_fp_contracts(void) {
+static inline int xlm_fp_contracts(void) {
     volatile uint32_t ua = 0x3F800800u, uc = 0xBF801000u;
-    float a = axl_f32_bits(ua), c = axl_f32_bits(uc);
-    return a * a + c == axl_f32_bits(0x33800000u); /* 2^-24 */
+    float a = xlm_f32_bits(ua), c = xlm_f32_bits(uc);
+    return a * a + c == xlm_f32_bits(0x33800000u); /* 2^-24 */
 }
 
-static inline uint32_t axl_bits_f32(float x) {
+static inline uint32_t xlm_bits_f32(float x) {
     uint32_t u;
     memcpy(&u, &x, sizeof u);
     return u;
 }
 
 /* Sum of a[i]*b[i], n a multiple of 8, canonical lane order. */
-static inline float axl_dot8(const float *a, const float *b, size_t n) {
+static inline float xlm_dot8(const float *a, const float *b, size_t n) {
     float l0 = 0, l1 = 0, l2 = 0, l3 = 0, l4 = 0, l5 = 0, l6 = 0, l7 = 0;
     for (size_t i = 0; i < n; i += 8) {
         l0 = l0 + a[i] * b[i];
@@ -83,7 +83,7 @@ static inline float axl_dot8(const float *a, const float *b, size_t n) {
 }
 
 /* Sum of a[i], n a multiple of 8, canonical lane order. */
-static inline float axl_sum8(const float *a, size_t n) {
+static inline float xlm_sum8(const float *a, size_t n) {
     float l0 = 0, l1 = 0, l2 = 0, l3 = 0, l4 = 0, l5 = 0, l6 = 0, l7 = 0;
     for (size_t i = 0; i < n; i += 8) {
         l0 = l0 + a[i];
@@ -99,7 +99,7 @@ static inline float axl_sum8(const float *a, size_t n) {
 }
 
 /* e^x: Cephes-style range reduction and minimax polynomial (from Jev Bush). */
-static inline float axl_expf(float x) {
+static inline float xlm_expf(float x) {
     if (x != x)
         return x;
     if (x > 88.72283935546875f)
@@ -118,15 +118,15 @@ static inline float axl_expf(float x) {
     p = p * r + 5.0000001201e-1f;
     p = p * (r * r) + r + 1.0f;
     if (e > 127)
-        return p * axl_f32_bits(254u << 23) * 2.0f;
+        return p * xlm_f32_bits(254u << 23) * 2.0f;
     if (e < -126)
-        return p * axl_f32_bits((uint32_t)(e + 253) << 23) * 0x1p-126f;
-    return p * axl_f32_bits((uint32_t)(e + 127) << 23);
+        return p * xlm_f32_bits((uint32_t)(e + 253) << 23) * 0x1p-126f;
+    return p * xlm_f32_bits((uint32_t)(e + 127) << 23);
 }
 
 /* tanh(x): odd polynomial below 0.625, 1 - 2/(e^2|x| + 1) above, +-1 from 10
  * (from Jev Bush's strict dg_tanhf). */
-static inline float axl_tanhf(float x) {
+static inline float xlm_tanhf(float x) {
     float a = x < 0 ? -x : x;
     if (a < 0x1p-12f)
         return x;
@@ -140,12 +140,12 @@ static inline float axl_tanhf(float x) {
     }
     if (a >= 10.0f)
         return x < 0 ? -1.0f : 1.0f;
-    float t = 1.0f - 2.0f / (axl_expf(a + a) + 1.0f);
+    float t = 1.0f - 2.0f / (xlm_expf(a + a) + 1.0f);
     return x < 0 ? -t : t;
 }
 
-/* erf(x): fdlibm s_erff.c, with axl_expf in place of expf. */
-static inline float axl_erff(float x) {
+/* erf(x): fdlibm s_erff.c, with xlm_expf in place of expf. */
+static inline float xlm_erff(float x) {
     static const float erx = 8.42697144e-01f, efx = 1.28379166e-01f, efx8 = 1.02703333e+00f,
                        pp0 = 1.28379166e-01f, pp1 = -3.36030394e-01f, pp2 = -1.86261395e-03f,
                        qq1 = 3.12324315e-01f, qq2 = 2.16070414e-02f, qq3 = -1.98859372e-03f,
@@ -156,7 +156,7 @@ static inline float axl_erff(float x) {
                        sa2 = 4.10799170e+00f, sa3 = 5.53855181e-01f, rb0 = -9.86496918e-03f,
                        rb1 = -5.48049808e-01f, rb2 = -1.84115684e+00f, sb1 = 4.87132740e+00f,
                        sb2 = 3.04982710e+00f, sb3 = -7.61900663e-01f, tiny = 1e-30f;
-    int32_t hx = (int32_t)axl_bits_f32(x), ix = hx & 0x7fffffff;
+    int32_t hx = (int32_t)xlm_bits_f32(x), ix = hx & 0x7fffffff;
     if (ix >= 0x7f800000) {
         int32_t i = (int32_t)(((uint32_t)hx >> 31) << 1);
         return (float)(1 - i) + 1.0f / x;
@@ -186,14 +186,14 @@ static inline float axl_erff(float x) {
         R = rb0 + s * (rb1 + s * rb2);
         S = 1.0f + s * (sb1 + s * (sb2 + s * sb3));
     }
-    float z = axl_f32_bits((uint32_t)hx & 0xffffe000u);
-    float r = axl_expf(-z * z - 0.5625f) * axl_expf((z - x) * (z + x) + R / S);
+    float z = xlm_f32_bits((uint32_t)hx & 0xffffe000u);
+    float r = xlm_expf(-z * z - 0.5625f) * xlm_expf((z - x) * (z + x) + R / S);
     return hx >= 0 ? 1.0f - r / x : r / x - 1.0f;
 }
 
 /* Exact GELU, 0.5 x (1 + erf(x / sqrt 2)), as torch.nn.functional.gelu (approximate="none"). */
-static inline float axl_gelu(float x) {
-    return 0.5f * x * (1.0f + axl_erff(x * 0.70710678118654752f));
+static inline float xlm_gelu(float x) {
+    return 0.5f * x * (1.0f + xlm_erff(x * 0.70710678118654752f));
 }
 
 #endif

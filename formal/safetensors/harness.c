@@ -2,23 +2,23 @@
  * CBMC harnesses for safetensors.c's straight-line code.
  *
  * The parser's loops are exported to Lean (formal/safetensors): the shape
- * product (axl_st_shape), the range check (axl_st_range_ok) and the tiling
- * walk (axl_st_tiles). What is left is code that forms pointers from those
+ * product (xlm_st_shape), the range check (xlm_st_range_ok) and the tiling
+ * walk (xlm_st_tiles). What is left is code that forms pointers from those
  * results: the header length read from the file, the data section after it,
  * each tensor's data pointer, the arrays for tensors and ranges, the sort,
  * and the index into the tensors for the error message. Two checks cover it:
  *
  *   check_entry   tensor_entry on one header entry of any shape (dtype,
  *                 shape and data_offsets nodes of any kind and count), with
- *                 axl_st_shape and axl_st_range_ok stubbed to what the Lean
+ *                 xlm_st_shape and xlm_st_range_ok stubbed to what the Lean
  *                 theorems prove (shape_elems, range_bounds) and
- *                 axl_json_u64 returning any value;
- *   check_parse   axl_safetensors_parse on a file of at most AXL_CBMC_LEN
- *                 bytes with any header length, axl_json_parse returning any
+ *                 xlm_json_u64 returning any value;
+ *   check_parse   xlm_safetensors_parse on a file of at most XLM_CBMC_LEN
+ *                 bytes with any header length, xlm_json_parse returning any
  *                 header of up to three members (tensors, __metadata__ or
  *                 bad names), tensor_entry by its contract and every
- *                 allocation free to fail. axl_st_header_ok and
- *                 axl_st_tiles are the library's (bounds.c).
+ *                 allocation free to fail. xlm_st_header_ok and
+ *                 xlm_st_tiles are the library's (bounds.c).
  *
  * CBMC checks every pointer formed and every access, that no arithmetic
  * wraps, and the asserted contracts: an accepted tensor's bytes lie inside
@@ -28,11 +28,11 @@
  */
 #include "safetensors.c"
 
-#ifndef AXL_CBMC_MEMBERS
-#define AXL_CBMC_MEMBERS 3
+#ifndef XLM_CBMC_MEMBERS
+#define XLM_CBMC_MEMBERS 3
 #endif
-#ifndef AXL_CBMC_LEN
-#define AXL_CBMC_LEN 16
+#ifndef XLM_CBMC_LEN
+#define XLM_CBMC_LEN 16
 #endif
 
 size_t nondet_size(void);
@@ -41,9 +41,9 @@ int nondet_int(void);
 unsigned char nondet_uchar(void);
 _Bool nondet_bool(void);
 
-/* ---- foundation.c's axl_fail (compiled under another name) --------------- */
+/* ---- foundation.c's xlm_fail (compiled under another name) --------------- */
 
-axl_status axl_fail(axl_status status, const char *fmt, ...) {
+xlm_status xlm_fail(xlm_status status, const char *fmt, ...) {
     (void)fmt;
     return status;
 }
@@ -102,29 +102,29 @@ bool contract_range(uint64_t begin, uint64_t end, uint64_t data_size, uint64_t e
     return true;
 }
 
-/* axl_json_u64: false for anything but a number, else any value or false. */
-bool contract_u64(const axl_json *v, uint64_t *out);
+/* xlm_json_u64: false for anything but a number, else any value or false. */
+bool contract_u64(const xlm_json *v, uint64_t *out);
 
-bool contract_u64(const axl_json *v, uint64_t *out) {
-    if (!v || v->kind != AXL_JSON_NUMBER || nondet_bool())
+bool contract_u64(const xlm_json *v, uint64_t *out) {
+    if (!v || v->kind != XLM_JSON_NUMBER || nondet_bool())
         return false;
     *out = nondet_u64();
     return true;
 }
 
-static axl_json_kind any_kind(void) {
+static xlm_json_kind any_kind(void) {
     int k = nondet_int();
-    __CPROVER_assume(k >= AXL_JSON_NULL && k <= AXL_JSON_OBJECT);
-    return (axl_json_kind)k;
+    __CPROVER_assume(k >= XLM_JSON_NULL && k <= XLM_JSON_OBJECT);
+    return (xlm_json_kind)k;
 }
 
 /* ---- check_entry --------------------------------------------------------- */
 
-static axl_json numbers[5];
-static axl_json *number_items[5];
+static xlm_json numbers[5];
+static xlm_json *number_items[5];
 
-static axl_json *any_array(axl_json *a, size_t most) {
-    a->kind = nondet_bool() ? AXL_JSON_ARRAY : any_kind();
+static xlm_json *any_array(xlm_json *a, size_t most) {
+    a->kind = nondet_bool() ? XLM_JSON_ARRAY : any_kind();
     size_t n = nondet_size();
     __CPROVER_assume(n <= most);
     a->u.array.count = n;
@@ -137,20 +137,20 @@ static axl_json *any_array(axl_json *a, size_t most) {
 void check_entry(void) {
     static const char *const names[] = {"dtype", "shape", "data_offsets", "x"};
     static const char *const dtypes[] = {"F32", "F16", "BF16", "I32", "F64"};
-    static axl_json value, dt, sh, off;
-    static axl_json_member members[4];
+    static xlm_json value, dt, sh, off;
+    static xlm_json_member members[4];
     for (size_t i = 0; i < 5; i++) {
-        numbers[i].kind = nondet_bool() ? AXL_JSON_NUMBER : any_kind();
+        numbers[i].kind = nondet_bool() ? XLM_JSON_NUMBER : any_kind();
         number_items[i] = &numbers[i];
     }
     int d = nondet_int();
     __CPROVER_assume(d >= 0 && d < 5);
-    dt.kind = nondet_bool() ? AXL_JSON_STRING : any_kind();
+    dt.kind = nondet_bool() ? XLM_JSON_STRING : any_kind();
     dt.u.string.data = dtypes[d];
     dt.u.string.length = strlen(dtypes[d]);
     any_array(&sh, 5);
     any_array(&off, 3);
-    axl_json *const nodes[] = {&dt, &sh, &off, &numbers[0]};
+    xlm_json *const nodes[] = {&dt, &sh, &off, &numbers[0]};
     size_t count = nondet_size();
     __CPROVER_assume(count <= 4);
     for (size_t i = 0; i < count; i++) {
@@ -160,20 +160,20 @@ void check_entry(void) {
         members[i].key_length = strlen(names[k]);
         members[i].value = nodes[v];
     }
-    value.kind = nondet_bool() ? AXL_JSON_OBJECT : any_kind();
+    value.kind = nondet_bool() ? XLM_JSON_OBJECT : any_kind();
     value.u.object.count = count;
     value.u.object.members = members;
-    axl_json_member m = {"w", 1, &value};
+    xlm_json_member m = {"w", 1, &value};
 
     size_t block = nondet_size(), at = nondet_size();
-    __CPROVER_assume(block >= 1 && block <= AXL_CBMC_LEN && at <= block);
+    __CPROVER_assume(block >= 1 && block <= XLM_CBMC_LEN && at <= block);
     uint8_t *data = malloc(block);
     const uint8_t *base = data + at;
     uint64_t data_size = block - at;
     size_t index = nondet_size();
-    axl_tensor x;
-    axl_st_range r;
-    if (tensor_entry(&m, base, data_size, index, &x, &r) == AXL_OK) {
+    xlm_tensor x;
+    xlm_st_range r;
+    if (tensor_entry(&m, base, data_size, index, &x, &r) == XLM_OK) {
         __CPROVER_assert(r.begin <= data_size && r.size <= data_size - r.begin,
                          "the range lies in the data section");
         __CPROVER_assert(x.data == base + r.begin && x.size == r.size, "the tensor is its range");
@@ -185,27 +185,27 @@ void check_entry(void) {
 
 /* ---- check_parse --------------------------------------------------------- */
 
-static axl_json root, values[AXL_CBMC_MEMBERS], inner[2 * AXL_CBMC_MEMBERS];
-static axl_json_member root_members[AXL_CBMC_MEMBERS], inner_members[2 * AXL_CBMC_MEMBERS];
+static xlm_json root, values[XLM_CBMC_MEMBERS], inner[2 * XLM_CBMC_MEMBERS];
+static xlm_json_member root_members[XLM_CBMC_MEMBERS], inner_members[2 * XLM_CBMC_MEMBERS];
 
-/* axl_json_parse: an error, or any header of up to AXL_CBMC_MEMBERS
+/* xlm_json_parse: an error, or any header of up to XLM_CBMC_MEMBERS
  * members, named __metadata__ or otherwise (empty, with a NUL), each value
  * of any kind and, as an object, of up to two members of any kind. The text
  * it is handed must lie in the file. */
-axl_status contract_parse(axl_arena *arena, const char *text, size_t length, const char *what,
-                          axl_json **out);
+xlm_status contract_parse(xlm_arena *arena, const char *text, size_t length, const char *what,
+                          xlm_json **out);
 
-axl_status contract_parse(axl_arena *arena, const char *text, size_t length, const char *what,
-                          axl_json **out) {
+xlm_status contract_parse(xlm_arena *arena, const char *text, size_t length, const char *what,
+                          xlm_json **out) {
     (void)arena, (void)what;
     __CPROVER_assert(__CPROVER_r_ok(text, length), "the header lies in the file");
     *out = NULL;
     if (nondet_bool())
-        return AXL_ERROR_MODEL;
+        return XLM_ERROR_MODEL;
     static const char *const keys[] = {"__metadata__", "w", "", "a\0b"};
     static const size_t lengths[] = {12, 1, 0, 3};
     size_t n = nondet_size();
-    __CPROVER_assume(n <= AXL_CBMC_MEMBERS);
+    __CPROVER_assume(n <= XLM_CBMC_MEMBERS);
     for (size_t i = 0; i < n; i++) {
         int k = nondet_int();
         size_t mn = nondet_size();
@@ -223,40 +223,40 @@ axl_status contract_parse(axl_arena *arena, const char *text, size_t length, con
         values[i].u.object.count = mn;
         values[i].u.object.members = inner_members + 2 * i;
     }
-    root.kind = nondet_bool() ? AXL_JSON_OBJECT : any_kind();
+    root.kind = nondet_bool() ? XLM_JSON_OBJECT : any_kind();
     root.u.object.count = n;
     root.u.object.members = root_members;
     *out = &root;
-    return AXL_OK;
+    return XLM_OK;
 }
 
 /* tensor_entry (check_entry): an error, or a range inside the data section
  * and the tensor over it. */
-axl_status contract_entry(const axl_json_member *m, const uint8_t *base, uint64_t data_size,
-                          size_t index, axl_tensor *x, axl_st_range *r);
+xlm_status contract_entry(const xlm_json_member *m, const uint8_t *base, uint64_t data_size,
+                          size_t index, xlm_tensor *x, xlm_st_range *r);
 
-axl_status contract_entry(const axl_json_member *m, const uint8_t *base, uint64_t data_size,
-                          size_t index, axl_tensor *x, axl_st_range *r) {
+xlm_status contract_entry(const xlm_json_member *m, const uint8_t *base, uint64_t data_size,
+                          size_t index, xlm_tensor *x, xlm_st_range *r) {
     __CPROVER_assert(__CPROVER_w_ok(x, sizeof *x) && __CPROVER_w_ok(r, sizeof *r),
                      "the entry's slots exist");
     if (nondet_bool())
-        return AXL_ERROR_MODEL;
+        return XLM_ERROR_MODEL;
     uint64_t b = nondet_u64(), size = nondet_u64();
     __CPROVER_assume(b <= data_size && size <= data_size - b);
     x->name = m->key;
     x->data = base + b;
     x->size = size;
-    *r = (axl_st_range){b, size, index};
-    return AXL_OK;
+    *r = (xlm_st_range){b, size, index};
+    return XLM_OK;
 }
 
-/* axl_arena_alloc: the parser's first allocation is the tensors, its second
+/* xlm_arena_alloc: the parser's first allocation is the tensors, its second
  * the ranges; each is an array of exactly the elements asked for, or NULL. */
-void *contract_alloc(axl_arena *arena, size_t size, size_t align);
+void *contract_alloc(xlm_arena *arena, size_t size, size_t align);
 
 static void *allocated[2]; /* the arena's, released by the harness */
 
-/* An array of exactly k elements of type T (k <= AXL_CBMC_MEMBERS, as
+/* An array of exactly k elements of type T (k <= XLM_CBMC_MEMBERS, as
  * (n ? n : 1) is for the header's n members): a typed object of constant
  * size, so that CBMC keeps it as an array. */
 #define TYPED(T, size)                                                                             \
@@ -265,36 +265,36 @@ static void *allocated[2]; /* the arena's, released by the harness */
      : (size) == 3 * sizeof(T) ? malloc(3 * sizeof(T))                                             \
                                : (__CPROVER_assert(0, "an allocation of 1..3 elements"), NULL))
 
-void *contract_alloc(axl_arena *arena, size_t size, size_t align) {
+void *contract_alloc(xlm_arena *arena, size_t size, size_t align) {
     static int calls;
     (void)arena, (void)align;
     __CPROVER_assert(calls < 2, "two allocations");
     if (nondet_bool())
         return NULL;
-    allocated[calls] = calls == 0 ? TYPED(axl_tensor, size) : TYPED(axl_st_range, size);
+    allocated[calls] = calls == 0 ? TYPED(xlm_tensor, size) : TYPED(xlm_st_range, size);
     return allocated[calls++];
 }
 
 void check_parse(void) {
     size_t size = nondet_size();
-    __CPROVER_assume(size <= AXL_CBMC_LEN);
+    __CPROVER_assume(size <= XLM_CBMC_LEN);
     uint8_t *data = malloc(size ? size : 1);
     for (size_t i = 0; i < size; i++)
         data[i] = nondet_uchar();
-    axl_mapping file = {data, size, NULL};
-    static axl_arena arena;
-    axl_safetensors out;
-    out.tensors = (axl_tensor *)data, out.count = nondet_size(),
+    xlm_mapping file = {data, size, NULL};
+    static xlm_arena arena;
+    xlm_safetensors out;
+    out.tensors = (xlm_tensor *)data, out.count = nondet_size(),
     out.metadata = &root; /* stale output, to be cleared */
-    axl_status s = axl_safetensors_parse(&arena, &file, &out);
-    if (s != AXL_OK) {
+    xlm_status s = xlm_safetensors_parse(&arena, &file, &out);
+    if (s != XLM_OK) {
         __CPROVER_assert(!out.tensors && !out.count && !out.metadata, "a failure leaves no output");
     } else {
-        __CPROVER_assert(out.count <= AXL_CBMC_MEMBERS, "tensors from the header");
-        __CPROVER_assume(out.count <= AXL_CBMC_MEMBERS);
+        __CPROVER_assert(out.count <= XLM_CBMC_MEMBERS, "tensors from the header");
+        __CPROVER_assume(out.count <= XLM_CBMC_MEMBERS);
         __CPROVER_assert(!out.metadata ||
-                             (out.metadata >= values && out.metadata < values + AXL_CBMC_MEMBERS &&
-                              out.metadata->kind == AXL_JSON_OBJECT),
+                             (out.metadata >= values && out.metadata < values + XLM_CBMC_MEMBERS &&
+                              out.metadata->kind == XLM_JSON_OBJECT),
                          "metadata from the header");
         uint64_t hlen = 0;
         for (int i = 7; i >= 0; i--)

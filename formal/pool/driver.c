@@ -10,10 +10,10 @@ int main(void) {
     int sep = 0;
     for (size_t threads = 1; threads <= 9; threads++)
         for (size_t n = 1; n <= 160; n++) {
-            size_t chunk = axl_pool_chunk(n, threads), next = 0, claims = 0, covered = 0;
+            size_t chunk = xlm_pool_chunk(n, threads), next = 0, claims = 0, covered = 0;
             size_t longest = 0, shortest = (size_t)-1, contiguous = 1;
             while (next < n) {
-                size_t e = axl_pool_claim_end(next, n, chunk);
+                size_t e = xlm_pool_claim_end(next, n, chunk);
                 if (e <= next)
                     contiguous = 0, e = n;
                 size_t len = e - next;

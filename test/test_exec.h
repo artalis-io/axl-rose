@@ -1,12 +1,12 @@
 /* Test helpers shared by test_api and test_rerank: a caller executor over
  * fresh threads, and a non-default floating-point environment. */
-#ifndef AXL_TEST_EXEC_H
-#define AXL_TEST_EXEC_H
+#ifndef XLM_TEST_EXEC_H
+#define XLM_TEST_EXEC_H
 
 #include <fenv.h>
 #include <stdint.h>
 
-#include "axl.h"
+#include "xlm.h"
 #include "test_platform.h"
 
 /* Caller executor: static split of [0, n) over `context` fresh threads (at
@@ -14,14 +14,14 @@
  * perturbed environment below (new threads do not inherit the creator's on
  * every platform). */
 typedef struct {
-    axl_task_fn fn;
+    xlm_task_fn fn;
     void *arg;
     size_t b, e;
     int restored; /* the task left the thread's environment as it found it */
 } test_slice;
 
 static int caller_calls;
-/* The stack axl.h promises is enough for executor threads: 256 KiB. */
+/* The stack xlm.h promises is enough for executor threads: 256 KiB. */
 #define TEST_EXEC_STACK (256u << 10)
 /* Written by the calling thread only: before a thread starts, after join. */
 static int test_perturb_workers;
@@ -39,18 +39,18 @@ static void *test_slice_main(void *p) {
     return NULL;
 }
 
-static void caller_for(void *context, size_t n, axl_task_fn fn, void *arg) {
+static void caller_for(void *context, size_t n, xlm_task_fn fn, void *arg) {
     size_t t = (size_t)(uintptr_t)context;
     caller_calls++;
-    axl_test_thread th[16];
+    xlm_test_thread th[16];
     test_slice sl[16];
     for (size_t i = 0; i < t; i++) {
         sl[i] = (test_slice){fn, arg, n * i / t, n * (i + 1) / t, 1};
-        if (axl_test_thread_start(&th[i], test_slice_main, &sl[i], TEST_EXEC_STACK))
+        if (xlm_test_thread_start(&th[i], test_slice_main, &sl[i], TEST_EXEC_STACK))
             abort(); /* a test executor that cannot start threads cannot test anything */
     }
     for (size_t i = 0; i < t; i++) {
-        axl_test_thread_join(&th[i]);
+        xlm_test_thread_join(&th[i]);
         if (!sl[i].restored)
             test_worker_restored = 0;
     }
@@ -58,8 +58,8 @@ static void caller_for(void *context, size_t n, axl_task_fn fn, void *arg) {
 
 /* Rounding upward plus flush-to-zero (and denormals-are-zero on x86): each
  * changes canonical bits if the library ran in it. */
-#define TEST_FTZ_ON() axl_test_ftz_on()
-#define TEST_FTZ_IS_ON() axl_test_ftz_all()
+#define TEST_FTZ_ON() xlm_test_ftz_on()
+#define TEST_FTZ_IS_ON() xlm_test_ftz_all()
 
 static void set_perturbed_fpenv(void) {
     fesetround(FE_UPWARD);

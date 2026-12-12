@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""M1 retrieval gate: Axl Rose embeddings vs the Phase 0 FlagEmbedding reference.
+"""M1 retrieval gate: Xlm Rose embeddings vs the Phase 0 FlagEmbedding reference.
 
 Development tool only. Compares per-vector agreement (dense cosine, sparse
 weights) and end-to-end retrieval quality (nDCG@10, Recall@100, MRR@10 for
 dense, sparse and dense+0.3*sparse) on a Phase 0 evaluation set, using the
 qualification repository's evaluator.
 
-Usage: compare_retrieval.py --set DIR --ref-emb DIR --axl-corpus PREFIX --axl-queries PREFIX
+Usage: compare_retrieval.py --set DIR --ref-emb DIR --xlm-corpus PREFIX --xlm-queries PREFIX
        [--qualification /path/to/docintel-qualification]
 """
 
@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 
-def load_axl(prefix):
+def load_xlm(prefix):
     rows = [json.loads(l) for l in open(f"{prefix}.sparse.jsonl")]
     dense = np.fromfile(f"{prefix}.dense.f32", dtype=np.float32).reshape(len(rows), 1024)
     sparse = [{int(k): v for k, v in r["sparse"].items()} for r in rows]
@@ -29,8 +29,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--set", type=Path, required=True)
     ap.add_argument("--ref-emb", type=Path, required=True)
-    ap.add_argument("--axl-corpus", required=True)
-    ap.add_argument("--axl-queries", required=True)
+    ap.add_argument("--xlm-corpus", required=True)
+    ap.add_argument("--xlm-queries", required=True)
     ap.add_argument("--qualification", type=Path,
                     default=Path.home() / "artalis.io/src/docintel-qualification")
     a = ap.parse_args()
@@ -38,8 +38,8 @@ def main():
     from run_retrieval import evaluate, load_set, run_from_scores, sparse_scores
 
     corpus, queries, qrels = load_set(a.set)
-    cid, D, Ds = load_axl(a.axl_corpus)
-    qid, Q, Qs = load_axl(a.axl_queries)
+    cid, D, Ds = load_xlm(a.xlm_corpus)
+    qid, Q, Qs = load_xlm(a.xlm_queries)
     assert cid == [c["id"] for c in corpus] and qid == [q["id"] for q in queries], "id order mismatch"
     RD, RQ = np.load(a.ref_emb / "corpus.npy"), np.load(a.ref_emb / "queries.npy")
     load = lambda f: [{int(k): v for k, v in d.items()} for d in json.loads((a.ref_emb / f).read_text())]
@@ -65,16 +65,16 @@ def main():
            "sparse_id_mismatches": sdm, "retrieval": {}}
     qids, dids = [q["id"] for q in queries], [c["id"] for c in corpus]
     docs = [c["doc"] for c in corpus] if "doc" in corpus[0] else None
-    for name, (dq, dd, sq, sd) in {"axl-rose": (Q, D, Qs, Ds), "reference": (RQ, RD, RQs, RDs)}.items():
+    for name, (dq, dd, sq, sd) in {"xlm-rose": (Q, D, Qs, Ds), "reference": (RQ, RD, RQs, RDs)}.items():
         dense = dq @ dd.T
         sp = sparse_scores(sq, sd)
         for v, S in {"dense": dense, "sparse": sp, "dense+0.3sparse": dense + 0.3 * sp}.items():
             out["retrieval"][f"{name}/{v}"] = evaluate(run_from_scores(S, qids, dids, docs), qrels)
     print(json.dumps(out, indent=1))
     for v in ("dense", "sparse", "dense+0.3sparse"):
-        x, y = out["retrieval"][f"axl-rose/{v}"], out["retrieval"][f"reference/{v}"]
-        print(f"{v:16} nDCG@10 axl {x['ndcg@10']:.4f} ref {y['ndcg@10']:.4f} (d {x['ndcg@10'] - y['ndcg@10']:+.4f})  "
-              f"R@100 axl {x['recall@100']:.4f} ref {y['recall@100']:.4f}", file=sys.stderr)
+        x, y = out["retrieval"][f"xlm-rose/{v}"], out["retrieval"][f"reference/{v}"]
+        print(f"{v:16} nDCG@10 xlm {x['ndcg@10']:.4f} ref {y['ndcg@10']:.4f} (d {x['ndcg@10'] - y['ndcg@10']:+.4f})  "
+              f"R@100 xlm {x['recall@100']:.4f} ref {y['recall@100']:.4f}", file=sys.stderr)
 
 
 if __name__ == "__main__":

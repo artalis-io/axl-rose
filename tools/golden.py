@@ -3,7 +3,7 @@
 
 For each case, token ids are produced once with the HF tokenizer and then fed
 to transformers' XLMRobertaModel (FP32, CPU, eager attention, unpadded) loaded
-from the *converted* Axl Rose artefact, so the reference and the engine read
+from the *converted* Xlm Rose artefact, so the reference and the engine read
 identical weights. Saved per case (safetensors):
 
   ids               int32 [n]
@@ -91,7 +91,7 @@ def main():
             raise SystemExit(f"unknown cases: {unknown}")
         cases = {k: v for k, v in cases.items() if k in a.case}
     a.out.mkdir(parents=True, exist_ok=True)
-    manifest = {"artefact_model_sha256": json.loads((a.artefact / "axl-manifest.json").read_text())["files"],
+    manifest = {"artefact_model_sha256": json.loads((a.artefact / "xlm-manifest.json").read_text())["files"],
                 "torch": torch.__version__, "threads": a.threads, "cases": {}}
     for name, ids in cases.items():
         n = len(ids)

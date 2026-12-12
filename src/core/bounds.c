@@ -9,32 +9,32 @@
 
 #include "internal.h"
 
-bool axl_u64_mul_ok(uint64_t a, uint64_t b) {
+bool xlm_u64_mul_ok(uint64_t a, uint64_t b) {
     return b == 0 || a <= UINT64_MAX / b;
 }
 
-bool axl_st_header_ok(uint64_t file_size, uint64_t header_length) {
-    return file_size >= 8 && header_length >= 2 && header_length <= AXL_ST_MAX_HEADER &&
+bool xlm_st_header_ok(uint64_t file_size, uint64_t header_length) {
+    return file_size >= 8 && header_length >= 2 && header_length <= XLM_ST_MAX_HEADER &&
            header_length <= file_size - 8;
 }
 
-bool axl_st_range_ok(uint64_t begin, uint64_t end, uint64_t data_size, uint64_t elems,
+bool xlm_st_range_ok(uint64_t begin, uint64_t end, uint64_t data_size, uint64_t elems,
                      uint64_t elem_size) {
-    return begin <= end && end <= data_size && axl_u64_mul_ok(elems, elem_size) &&
+    return begin <= end && end <= data_size && xlm_u64_mul_ok(elems, elem_size) &&
            end - begin == elems * elem_size;
 }
 
-bool axl_st_tile(uint64_t *cursor, uint64_t begin, uint64_t size) {
+bool xlm_st_tile(uint64_t *cursor, uint64_t begin, uint64_t size) {
     if (begin != *cursor)
         return false;
     *cursor += size;
     return true;
 }
 
-bool axl_st_shape(uint32_t rank, const uint64_t *dims, uint64_t *elems) {
+bool xlm_st_shape(uint32_t rank, const uint64_t *dims, uint64_t *elems) {
     uint64_t p = 1;
     for (uint32_t d = 0; d < rank; d++) {
-        if (!axl_u64_mul_ok(p, dims[d]))
+        if (!xlm_u64_mul_ok(p, dims[d]))
             return false;
         p *= dims[d];
     }
@@ -42,14 +42,14 @@ bool axl_st_shape(uint32_t rank, const uint64_t *dims, uint64_t *elems) {
     return true;
 }
 
-size_t axl_st_tiles(const axl_st_range *ranges, size_t n, uint64_t *cursor) {
+size_t xlm_st_tiles(const xlm_st_range *ranges, size_t n, uint64_t *cursor) {
     size_t i = 0;
-    while (i < n && axl_st_tile(cursor, ranges[i].begin, ranges[i].size))
+    while (i < n && xlm_st_tile(cursor, ranges[i].begin, ranges[i].size))
         i++;
     return i;
 }
 
-size_t axl_json_string_end(const unsigned char *s, size_t n) {
+size_t xlm_json_string_end(const unsigned char *s, size_t n) {
     size_t i = 0;
     while (i < n && s[i] != '"') {
         if (s[i] == '\\' && n - i > 1) /* skip the escaped byte, never past n */
@@ -59,7 +59,7 @@ size_t axl_json_string_end(const unsigned char *s, size_t n) {
     return i;
 }
 
-size_t axl_utf8_valid(const unsigned char *p, size_t avail) {
+size_t xlm_utf8_valid(const unsigned char *p, size_t avail) {
     if (avail == 0)
         return 0;
     unsigned c = p[0];
@@ -106,49 +106,49 @@ static int hex4(const unsigned char *p, unsigned *out) {
     return 1;
 }
 
-int axl_json_string_step(const unsigned char *p, size_t avail, unsigned char out[4],
+int xlm_json_string_step(const unsigned char *p, size_t avail, unsigned char out[4],
                          size_t *consumed, size_t *produced) {
     unsigned c = p[0];
     if (c < 0x20)
-        return AXL_JSON_STR_CONTROL;
+        return XLM_JSON_STR_CONTROL;
     if (c != '\\') {
-        size_t k = axl_utf8_valid(p, avail);
+        size_t k = xlm_utf8_valid(p, avail);
         if (!k)
-            return AXL_JSON_STR_BAD_UTF8;
+            return XLM_JSON_STR_BAD_UTF8;
         memcpy(out, p, k);
         *consumed = *produced = k;
-        return AXL_JSON_STR_OK;
+        return XLM_JSON_STR_OK;
     }
     if (avail < 2)
-        return AXL_JSON_STR_TRUNCATED_ESCAPE;
+        return XLM_JSON_STR_TRUNCATED_ESCAPE;
     static const char simple[] = "\"\\/bfnrt", value[] = "\"\\/\b\f\n\r\t";
     const char *e = p[1] ? strchr(simple, p[1]) : NULL;
     if (e) {
         out[0] = (unsigned char)value[e - simple];
         *consumed = 2, *produced = 1;
-        return AXL_JSON_STR_OK;
+        return XLM_JSON_STR_OK;
     }
     if (p[1] != 'u')
-        return AXL_JSON_STR_BAD_ESCAPE;
+        return XLM_JSON_STR_BAD_ESCAPE;
     unsigned cp, lo;
     if (avail < 6 || !hex4(p + 2, &cp))
-        return AXL_JSON_STR_BAD_U;
+        return XLM_JSON_STR_BAD_U;
     size_t used = 6;
     if (cp >= 0xDC00 && cp <= 0xDFFF)
-        return AXL_JSON_STR_LOW_SURROGATE;
+        return XLM_JSON_STR_LOW_SURROGATE;
     if (cp >= 0xD800 && cp <= 0xDBFF) {
         if (avail < 12 || p[6] != '\\' || p[7] != 'u' || !hex4(p + 8, &lo) || lo < 0xDC00 ||
             lo > 0xDFFF)
-            return AXL_JSON_STR_HIGH_SURROGATE;
+            return XLM_JSON_STR_HIGH_SURROGATE;
         cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
         used = 12;
     }
     *consumed = used;
-    *produced = axl_utf8_put(out, cp);
-    return AXL_JSON_STR_OK;
+    *produced = xlm_utf8_put(out, cp);
+    return XLM_JSON_STR_OK;
 }
 
-size_t axl_utf8_put(unsigned char *o, uint32_t cp) {
+size_t xlm_utf8_put(unsigned char *o, uint32_t cp) {
     if (cp < 0x80)
         return o[0] = (unsigned char)cp, 1;
     if (cp < 0x800)
@@ -164,64 +164,64 @@ size_t axl_utf8_put(unsigned char *o, uint32_t cp) {
     return 4;
 }
 
-int axl_json_number_next(int state, unsigned char c) {
+int xlm_json_number_next(int state, unsigned char c) {
     bool digit = c >= '0' && c <= '9', e = c == 'e' || c == 'E';
     switch (state) {
-    case AXL_JSON_NUM_START:
+    case XLM_JSON_NUM_START:
         if (c == '-')
-            return AXL_JSON_NUM_MINUS;
-        return c == '0' ? AXL_JSON_NUM_ZERO : digit ? AXL_JSON_NUM_INT : AXL_JSON_NUM_STOP;
-    case AXL_JSON_NUM_MINUS:
-        return c == '0' ? AXL_JSON_NUM_ZERO : digit ? AXL_JSON_NUM_INT : AXL_JSON_NUM_STOP;
-    case AXL_JSON_NUM_ZERO:
-        return c == '.' ? AXL_JSON_NUM_DOT : e ? AXL_JSON_NUM_E : AXL_JSON_NUM_STOP;
-    case AXL_JSON_NUM_INT:
-        return digit      ? AXL_JSON_NUM_INT
-               : c == '.' ? AXL_JSON_NUM_DOT
-               : e        ? AXL_JSON_NUM_E
-                          : AXL_JSON_NUM_STOP;
-    case AXL_JSON_NUM_DOT:
-        return digit ? AXL_JSON_NUM_FRAC : AXL_JSON_NUM_STOP;
-    case AXL_JSON_NUM_FRAC:
-        return digit ? AXL_JSON_NUM_FRAC : e ? AXL_JSON_NUM_E : AXL_JSON_NUM_STOP;
-    case AXL_JSON_NUM_E:
+            return XLM_JSON_NUM_MINUS;
+        return c == '0' ? XLM_JSON_NUM_ZERO : digit ? XLM_JSON_NUM_INT : XLM_JSON_NUM_STOP;
+    case XLM_JSON_NUM_MINUS:
+        return c == '0' ? XLM_JSON_NUM_ZERO : digit ? XLM_JSON_NUM_INT : XLM_JSON_NUM_STOP;
+    case XLM_JSON_NUM_ZERO:
+        return c == '.' ? XLM_JSON_NUM_DOT : e ? XLM_JSON_NUM_E : XLM_JSON_NUM_STOP;
+    case XLM_JSON_NUM_INT:
+        return digit      ? XLM_JSON_NUM_INT
+               : c == '.' ? XLM_JSON_NUM_DOT
+               : e        ? XLM_JSON_NUM_E
+                          : XLM_JSON_NUM_STOP;
+    case XLM_JSON_NUM_DOT:
+        return digit ? XLM_JSON_NUM_FRAC : XLM_JSON_NUM_STOP;
+    case XLM_JSON_NUM_FRAC:
+        return digit ? XLM_JSON_NUM_FRAC : e ? XLM_JSON_NUM_E : XLM_JSON_NUM_STOP;
+    case XLM_JSON_NUM_E:
         if (c == '+' || c == '-')
-            return AXL_JSON_NUM_ESIGN;
-        return digit ? AXL_JSON_NUM_EXP : AXL_JSON_NUM_STOP;
-    case AXL_JSON_NUM_ESIGN:
-    case AXL_JSON_NUM_EXP:
-        return digit ? AXL_JSON_NUM_EXP : AXL_JSON_NUM_STOP;
+            return XLM_JSON_NUM_ESIGN;
+        return digit ? XLM_JSON_NUM_EXP : XLM_JSON_NUM_STOP;
+    case XLM_JSON_NUM_ESIGN:
+    case XLM_JSON_NUM_EXP:
+        return digit ? XLM_JSON_NUM_EXP : XLM_JSON_NUM_STOP;
     default:
-        return AXL_JSON_NUM_STOP;
+        return XLM_JSON_NUM_STOP;
     }
 }
 
-int axl_json_number_status(int state) {
+int xlm_json_number_status(int state) {
     switch (state) {
-    case AXL_JSON_NUM_ZERO:
-    case AXL_JSON_NUM_INT:
-    case AXL_JSON_NUM_FRAC:
-    case AXL_JSON_NUM_EXP:
-        return AXL_JSON_NUM_OK;
-    case AXL_JSON_NUM_DOT:
-        return AXL_JSON_NUM_BAD_FRACTION;
-    case AXL_JSON_NUM_E:
-    case AXL_JSON_NUM_ESIGN:
-        return AXL_JSON_NUM_BAD_EXPONENT;
+    case XLM_JSON_NUM_ZERO:
+    case XLM_JSON_NUM_INT:
+    case XLM_JSON_NUM_FRAC:
+    case XLM_JSON_NUM_EXP:
+        return XLM_JSON_NUM_OK;
+    case XLM_JSON_NUM_DOT:
+        return XLM_JSON_NUM_BAD_FRACTION;
+    case XLM_JSON_NUM_E:
+    case XLM_JSON_NUM_ESIGN:
+        return XLM_JSON_NUM_BAD_EXPONENT;
     default:
-        return AXL_JSON_NUM_BAD_NUMBER;
+        return XLM_JSON_NUM_BAD_NUMBER;
     }
 }
 
-int axl_json_number_scan(const unsigned char *p, size_t avail, size_t *len) {
-    int state = AXL_JSON_NUM_START;
+int xlm_json_number_scan(const unsigned char *p, size_t avail, size_t *len) {
+    int state = XLM_JSON_NUM_START;
     size_t i = 0;
     for (; i < avail; i++) {
-        int next = axl_json_number_next(state, p[i]);
-        if (next == AXL_JSON_NUM_STOP)
+        int next = xlm_json_number_next(state, p[i]);
+        if (next == XLM_JSON_NUM_STOP)
             break;
         state = next;
     }
     *len = i;
-    return axl_json_number_status(state);
+    return xlm_json_number_status(state);
 }

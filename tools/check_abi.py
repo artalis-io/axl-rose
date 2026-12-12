@@ -16,7 +16,7 @@ def covered_by_header(header):
     text = open(header, encoding="utf-8").read()
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     keys = set()
-    for body, name in re.findall(r"typedef struct\s*\{(.*?)\}\s*(axl_\w+)\s*;", text, re.S):
+    for body, name in re.findall(r"typedef struct\s*\{(.*?)\}\s*(xlm_\w+)\s*;", text, re.S):
         keys.add(f"sizeof {name}")
         for decl in body.split(";"):
             decl = decl.strip()
@@ -25,9 +25,9 @@ def covered_by_header(header):
             fn = re.search(r"\(\s*\*\s*(\w+)\s*\)", decl)
             member = fn.group(1) if fn else re.findall(r"(\w+)\s*(?:\[[^]]*\])?$", decl)[0]
             keys.add(f"offsetof {name}.{member}")
-    keys.update(re.findall(r"\b(AXL_[A-Z0-9_]+)\s*=", text))
-    keys.update(m for m in re.findall(r"#define\s+(AXL_[A-Z0-9_]+)\s+\S", text)
-                if not m.endswith("_INIT") and m not in ("AXL_API", "AXL_ROSE_H"))
+    keys.update(re.findall(r"\b(XLM_[A-Z0-9_]+)\s*=", text))
+    keys.update(m for m in re.findall(r"#define\s+(XLM_[A-Z0-9_]+)\s+\S", text)
+                if not m.endswith("_INIT") and m not in ("XLM_API", "XLM_ROSE_H"))
     return keys
 
 
@@ -40,7 +40,7 @@ def main():
     for key in sorted(set(fixture) | set(current)):
         if fixture.get(key) != current.get(key):
             errors.append(f"{key}: fixture {fixture.get(key)}, built {current.get(key)}")
-    header = sys.argv[3] if len(sys.argv) == 4 else "include/axl.h"
+    header = sys.argv[3] if len(sys.argv) == 4 else "include/xlm.h"
     for key in sorted(covered_by_header(header) - set(current)):
         errors.append(f"{key}: declared in {header} but not probed by test/abi_contract.c")
     if errors:

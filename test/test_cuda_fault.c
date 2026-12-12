@@ -4,14 +4,14 @@
  *   test_cuda_fault ARTEFACTS_DIR [DEVICE]
  *
  * 1. Device selection: malformed and absent devices are rejected with
- *    AXL_ERROR_INVALID_ARGUMENT, no session, and the caller's current device
+ *    XLM_ERROR_INVALID_ARGUMENT, no session, and the caller's current device
  *    unchanged.
  * 2. A pending launch error left by the caller (invalid launch configuration)
  *    is cleared, not reported, and the result passes the tolerance gate.
- * 3. Device out of memory (AXL_TEST_GPU_OOM=1, discrete GPUs only): device
+ * 3. Device out of memory (XLM_TEST_GPU_OOM=1, discrete GPUs only): device
  *    memory is filled so that session creation fails at several points
  *    (context objects, weights, workspace). Each failure is
- *    AXL_ERROR_OUT_OF_MEMORY with no session and no device memory leaked. A
+ *    XLM_ERROR_OUT_OF_MEMORY with no session and no device memory leaked. A
  *    forward pass under memory pressure either succeeds or fails cleanly, and
  *    the same session works once memory is released.
  * 4. A sticky device fault (an illegal address from a PTX kernel the test
@@ -30,7 +30,7 @@
 
 #include <cuda_runtime_api.h>
 
-#include "axl.h"
+#include "xlm.h"
 #include "test_platform.h"
 
 static int failures;
@@ -39,7 +39,7 @@ static int failures;
         if (!(c)) {                                                                                \
             fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__);                                   \
             fprintf(stderr, __VA_ARGS__);                                                          \
-            fprintf(stderr, " [%s]\n", axl_last_error());                                          \
+            fprintf(stderr, " [%s]\n", xlm_last_error());                                          \
             failures++;                                                                            \
         }                                                                                          \
     } while (0)
@@ -56,7 +56,7 @@ static const char *TEXTS[2] = {
 static const char PTX[] = ".version 8.0\n"
                           ".target sm_75\n"
                           ".address_size 64\n"
-                          ".visible .entry axl_fault(.param .u64 p)\n"
+                          ".visible .entry xlm_fault(.param .u64 p)\n"
                           "{\n"
                           "  .reg .u64 %rd<2>;\n"
                           "  .reg .u32 %r<2>;\n"
@@ -96,11 +96,11 @@ static double cosine(const float *a, const float *b) {
 
 /* Embeds TEXTS and checks the dense rows against ref (when given) with the
  * backend gate. Returns the status; *out (when given) keeps the result. */
-static axl_status embed(axl_session *s, const axl_embedding *ref, const char *what,
-                        axl_embedding **out) {
-    axl_string t[2] = {{TEXTS[0], strlen(TEXTS[0])}, {TEXTS[1], strlen(TEXTS[1])}};
-    axl_embedding *e = (axl_embedding *)1;
-    axl_status st = axl_embed(s, t, 2, NULL, &e);
+static xlm_status embed(xlm_session *s, const xlm_embedding *ref, const char *what,
+                        xlm_embedding **out) {
+    xlm_string t[2] = {{TEXTS[0], strlen(TEXTS[0])}, {TEXTS[1], strlen(TEXTS[1])}};
+    xlm_embedding *e = (xlm_embedding *)1;
+    xlm_status st = xlm_embed(s, t, 2, NULL, &e);
     if (st) {
         CHECK(!e, "%s: failed embed left a result", what);
         return st;
@@ -112,7 +112,7 @@ static axl_status embed(axl_session *s, const axl_embedding *ref, const char *wh
     if (out)
         *out = e;
     else
-        axl_embeddings_free(s, e, 2);
+        xlm_embeddings_free(s, e, 2);
     return st;
 }
 
@@ -148,7 +148,7 @@ static size_t fill_leave(size_t leave) {
 
 /* ---- steps ---------------------------------------------------------------------------- */
 
-static void test_devices(axl_model *m) {
+static void test_devices(xlm_model *m) {
     int count = 0;
     CHECK(cudaGetDeviceCount(&count) == cudaSuccess, "device count");
     char absent[16];
@@ -156,10 +156,10 @@ static void test_devices(axl_model *m) {
     const char *bad[] = {"cuda:", "cuda:-1", "cuda:1234", "cuda:0x", "cuda: 0", absent};
     int before = current_device();
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
-        axl_session_options so = AXL_SESSION_OPTIONS_INIT;
+        xlm_session_options so = XLM_SESSION_OPTIONS_INIT;
         so.kernels = bad[i];
-        axl_session *s = (axl_session *)1;
-        CHECK(axl_session_create(m, &so, &s) == AXL_ERROR_INVALID_ARGUMENT && !s, "\"%s\" rejected",
+        xlm_session *s = (xlm_session *)1;
+        CHECK(xlm_session_create(m, &so, &s) == XLM_ERROR_INVALID_ARGUMENT && !s, "\"%s\" rejected",
               bad[i]);
         CHECK(current_device() == before, "\"%s\" changed the current device", bad[i]);
     }
@@ -167,37 +167,37 @@ static void test_devices(axl_model *m) {
            sizeof bad / sizeof *bad, count);
 }
 
-static void test_pending_error(axl_session *gpu, const axl_embedding *ref) {
+static void test_pending_error(xlm_session *gpu, const xlm_embedding *ref) {
     cudaError_t e = launch_fault(4096, 0), pending = cudaPeekAtLastError();
     CHECK(e != cudaSuccess && pending == e, "invalid launch: %s, pending %s", cudaGetErrorString(e),
           cudaGetErrorString(pending));
-    CHECK(embed(gpu, ref, "after a pending launch error", NULL) == AXL_OK,
+    CHECK(embed(gpu, ref, "after a pending launch error", NULL) == XLM_OK,
           "embed after a pending launch error");
     CHECK(cudaPeekAtLastError() == cudaSuccess, "pending launch error not cleared");
     printf("pending launch error (%s): cleared; embed within the gate\n", cudaGetErrorName(e));
 }
 
-static void test_oom(axl_model *m, const char *device, axl_session *gpu, const axl_embedding *ref) {
-    const char *env = getenv("AXL_TEST_GPU_OOM");
+static void test_oom(xlm_model *m, const char *device, xlm_session *gpu, const xlm_embedding *ref) {
+    const char *env = getenv("XLM_TEST_GPU_OOM");
     struct cudaDeviceProp prop;
     int d = current_device();
     if (!env || strcmp(env, "1")) {
-        printf("device out of memory: skipped (set AXL_TEST_GPU_OOM=1 on a dedicated GPU)\n");
+        printf("device out of memory: skipped (set XLM_TEST_GPU_OOM=1 on a dedicated GPU)\n");
         return;
     }
     if (cudaGetDeviceProperties(&prop, d) != cudaSuccess || prop.integrated) {
         printf("device out of memory: skipped (integrated GPU shares host memory)\n");
         return;
     }
-    axl_session_options so = AXL_SESSION_OPTIONS_INIT;
+    xlm_session_options so = XLM_SESSION_OPTIONS_INIT;
     so.kernels = device;
 
     /* Footprint of one session (weights, workspace, cuBLAS handle). */
     size_t f0 = device_free();
-    axl_session *s = NULL;
-    CHECK(axl_session_create(m, &so, &s) == AXL_OK, "footprint session");
+    xlm_session *s = NULL;
+    CHECK(xlm_session_create(m, &so, &s) == XLM_OK, "footprint session");
     size_t footprint = f0 - device_free();
-    axl_session_free(s);
+    xlm_session_free(s);
     printf("device out of memory: session footprint %.0f MiB, %.0f MiB free\n",
            (double)footprint / MIB, (double)f0 / MIB);
 
@@ -219,7 +219,7 @@ static void test_oom(axl_model *m, const char *device, axl_session *gpu, const a
         printf("device out of memory: allocations beyond free device memory succeed (driver "
                "sysmem fallback); creation failures are not reachable here\n");
 
-    /* Creation under pressure: the deeper levels fail later in axl_cuda_create. */
+    /* Creation under pressure: the deeper levels fail later in xlm_cuda_create. */
     size_t leave[] = {16 * MIB, footprint / 4, footprint * 3 / 4, footprint - 256 * MIB,
                       footprint - 32 * MIB};
     int failed = 0;
@@ -227,24 +227,24 @@ static void test_oom(axl_model *m, const char *device, axl_session *gpu, const a
         size_t avail = fill_leave(leave[i]);
         for (int rep = 0; rep < 2; rep++) {
             size_t before = device_free();
-            s = (axl_session *)1;
-            axl_status st = axl_session_create(m, &so, &s);
-            if (st == AXL_OK) {
-                CHECK(s && embed(s, ref, "created under pressure", NULL) == AXL_OK,
+            s = (xlm_session *)1;
+            xlm_status st = xlm_session_create(m, &so, &s);
+            if (st == XLM_OK) {
+                CHECK(s && embed(s, ref, "created under pressure", NULL) == XLM_OK,
                       "session created with %.0f MiB free fails", (double)avail / MIB);
-                axl_session_free(s);
+                xlm_session_free(s);
                 printf("  %.0f MiB free: created\n", (double)avail / MIB);
                 break;
             }
             failed += rep == 0;
-            CHECK(st == AXL_ERROR_OUT_OF_MEMORY && !s,
+            CHECK(st == XLM_ERROR_OUT_OF_MEMORY && !s,
                   "%.0f MiB free: status %d, want out of memory", (double)avail / MIB, (int)st);
             size_t after = device_free();
             CHECK(after + 8 * MIB >= before, "%.0f MiB free: failed create leaked %.1f MiB",
                   (double)avail / MIB, ((double)before - (double)after) / MIB);
             if (rep == 0)
                 printf("  %.0f MiB free: out of memory (%s); %.1f MiB not returned\n",
-                       (double)avail / MIB, axl_last_error(),
+                       (double)avail / MIB, xlm_last_error(),
                        ((double)before - (double)after) / MIB);
         }
     }
@@ -252,35 +252,35 @@ static void test_oom(axl_model *m, const char *device, axl_session *gpu, const a
 
     /* A forward pass with no device memory left: cuBLAS may need scratch. */
     size_t avail = fill_leave(0);
-    axl_status st = embed(gpu, ref, "forward under pressure", NULL);
-    CHECK(st == AXL_OK || st == AXL_ERROR_OUT_OF_MEMORY || st == AXL_ERROR_INTERNAL,
+    xlm_status st = embed(gpu, ref, "forward under pressure", NULL);
+    CHECK(st == XLM_OK || st == XLM_ERROR_OUT_OF_MEMORY || st == XLM_ERROR_INTERNAL,
           "forward under pressure: status %d", (int)st);
     printf("  forward with %.0f MiB free: %s\n", (double)avail / MIB,
-           st ? axl_last_error() : "ok, within the gate");
+           st ? xlm_last_error() : "ok, within the gate");
     fill_release();
-    CHECK(embed(gpu, ref, "after memory released", NULL) == AXL_OK, "session after pressure");
+    CHECK(embed(gpu, ref, "after memory released", NULL) == XLM_OK, "session after pressure");
     printf("device out of memory: %d creation failure(s), each out of memory; session recovers\n",
            failed);
 }
 
-static void test_sticky(axl_model *m, const char *device, axl_session *gpu, axl_session *cpu,
-                        const axl_embedding *ref) {
+static void test_sticky(xlm_model *m, const char *device, xlm_session *gpu, xlm_session *cpu,
+                        const xlm_embedding *ref) {
     CHECK(launch_fault(1, 16) == cudaSuccess, "fault kernel launch");
     cudaError_t e = cudaDeviceSynchronize();
     CHECK(e == cudaErrorIllegalAddress, "fault kernel: %s", cudaGetErrorString(e));
     for (int rep = 0; rep < 2; rep++) {
-        axl_status st = embed(gpu, NULL, "after a sticky fault", NULL);
-        CHECK(st == AXL_ERROR_INTERNAL, "embed %d after a sticky fault: status %d", rep, (int)st);
+        xlm_status st = embed(gpu, NULL, "after a sticky fault", NULL);
+        CHECK(st == XLM_ERROR_INTERNAL, "embed %d after a sticky fault: status %d", rep, (int)st);
         if (rep == 0)
-            printf("sticky fault: embed fails: %s\n", axl_last_error());
+            printf("sticky fault: embed fails: %s\n", xlm_last_error());
     }
-    axl_session_options so = AXL_SESSION_OPTIONS_INIT;
+    xlm_session_options so = XLM_SESSION_OPTIONS_INIT;
     so.kernels = device;
-    axl_session *s = (axl_session *)1;
-    axl_status st = axl_session_create(m, &so, &s);
-    CHECK(st != AXL_OK && !s, "new GPU session after a sticky fault: status %d", (int)st);
-    printf("sticky fault: new GPU session refused: %s\n", axl_last_error());
-    CHECK(embed(cpu, ref, "cpu after a sticky fault", NULL) == AXL_OK, "cpu session");
+    xlm_session *s = (xlm_session *)1;
+    xlm_status st = xlm_session_create(m, &so, &s);
+    CHECK(st != XLM_OK && !s, "new GPU session after a sticky fault: status %d", (int)st);
+    printf("sticky fault: new GPU session refused: %s\n", xlm_last_error());
+    CHECK(embed(cpu, ref, "cpu after a sticky fault", NULL) == XLM_OK, "cpu session");
     printf("sticky fault: CPU session still within the gate\n");
 }
 
@@ -296,39 +296,39 @@ int main(int argc, char **argv) {
 
     cudaLibrary_t lib;
     if (cudaLibraryLoadData(&lib, PTX, NULL, NULL, 0, NULL, NULL, 0) != cudaSuccess ||
-        cudaLibraryGetKernel(&fault_kernel, lib, "axl_fault") != cudaSuccess) {
+        cudaLibraryGetKernel(&fault_kernel, lib, "xlm_fault") != cudaSuccess) {
         fprintf(stderr, "test_cuda_fault: cannot load the fault kernel: %s\n",
                 cudaGetErrorString(cudaGetLastError()));
         return 1;
     }
 
-    axl_model_options mo = AXL_MODEL_OPTIONS_INIT;
-    mo.flags = AXL_LOAD_SKIP_WEIGHT_HASH;
-    axl_model *m = NULL;
-    if (axl_model_load(dir, &mo, &m)) {
-        fprintf(stderr, "load: %s\n", axl_last_error());
+    xlm_model_options mo = XLM_MODEL_OPTIONS_INIT;
+    mo.flags = XLM_LOAD_SKIP_WEIGHT_HASH;
+    xlm_model *m = NULL;
+    if (xlm_model_load(dir, &mo, &m)) {
+        fprintf(stderr, "load: %s\n", xlm_last_error());
         return 1;
     }
     test_devices(m);
 
-    axl_session *cpu = NULL, *gpu = NULL;
-    axl_session_options so = AXL_SESSION_OPTIONS_INIT;
-    CHECK(axl_session_create(m, &so, &cpu) == AXL_OK, "cpu session");
+    xlm_session *cpu = NULL, *gpu = NULL;
+    xlm_session_options so = XLM_SESSION_OPTIONS_INIT;
+    CHECK(xlm_session_create(m, &so, &cpu) == XLM_OK, "cpu session");
     so.kernels = device;
-    CHECK(axl_session_create(m, &so, &gpu) == AXL_OK, "gpu session");
-    axl_embedding *ref = NULL;
-    if (cpu && gpu && embed(cpu, NULL, "cpu reference", &ref) == AXL_OK) {
-        CHECK(embed(gpu, ref, "gpu", NULL) == AXL_OK, "gpu embed");
+    CHECK(xlm_session_create(m, &so, &gpu) == XLM_OK, "gpu session");
+    xlm_embedding *ref = NULL;
+    if (cpu && gpu && embed(cpu, NULL, "cpu reference", &ref) == XLM_OK) {
+        CHECK(embed(gpu, ref, "gpu", NULL) == XLM_OK, "gpu embed");
         test_pending_error(gpu, ref);
         test_oom(m, device, gpu, ref);
         test_sticky(m, device, gpu, cpu, ref);
     }
     if (ref)
-        axl_embeddings_free(cpu, ref, 2);
-    axl_session_free(gpu);
+        xlm_embeddings_free(cpu, ref, 2);
+    xlm_session_free(gpu);
     printf("sticky fault: GPU session freed\n");
-    axl_session_free(cpu);
-    axl_model_free(m);
+    xlm_session_free(cpu);
+    xlm_model_free(m);
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

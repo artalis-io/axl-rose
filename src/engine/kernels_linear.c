@@ -2,7 +2,7 @@
  * Linear layers y = x W^T + b (optionally GELU) as register-blocked tiles.
  *
  * Every backend computes each output with exactly the canonical arithmetic of
- * axl_dot8 (src/engine/kernels.h): eight lanes, lane l accumulating
+ * xlm_dot8 (src/engine/kernels.h): eight lanes, lane l accumulating
  * x[i] * w[i] for i = l (mod 8) in ascending i with a separate multiply and
  * add, combined as ((l0+l1)+(l2+l3))+((l4+l5)+(l6+l7)), then + bias. Tiles
  * only interleave independent outputs, so the canonical tiers ("scalar",
@@ -22,23 +22,23 @@
 /* GCC, Clang and clang-cl define __aarch64__; MSVC on ARM64 defines _M_ARM64. */
 #if (defined(__aarch64__) && defined(__ARM_NEON)) || defined(_M_ARM64)
 #include <arm_neon.h>
-#define AXL_HAVE_NEON 1
+#define XLM_HAVE_NEON 1
 #endif
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
 #include <immintrin.h>
-#define AXL_HAVE_AVX2 1
-#define AXL_TARGET_AVX2 __attribute__((target("avx2")))
-#define AXL_TARGET_AVX2_FMA __attribute__((target("avx2,fma")))
+#define XLM_HAVE_AVX2 1
+#define XLM_TARGET_AVX2 __attribute__((target("avx2")))
+#define XLM_TARGET_AVX2_FMA __attribute__((target("avx2,fma")))
 #elif defined(_M_X64) && defined(_MSC_VER)
 /* MSVC compiles AVX2 intrinsics without a target attribute or /arch flag. */
 #include <immintrin.h>
-#define AXL_HAVE_AVX2 1
-#define AXL_TARGET_AVX2
-#define AXL_TARGET_AVX2_FMA
+#define XLM_HAVE_AVX2 1
+#define XLM_TARGET_AVX2
+#define XLM_TARGET_AVX2_FMA
 #endif
-#if AXL_HAVE_AVX2 && defined(_MSC_VER)
+#if XLM_HAVE_AVX2 && defined(_MSC_VER)
 #include <intrin.h>
-#define AXL_CPUID_MSVC 1 /* cl and clang-cl: no __builtin_cpu_supports runtime */
+#define XLM_CPUID_MSVC 1 /* cl and clang-cl: no __builtin_cpu_supports runtime */
 #endif
 
 #if defined(__clang__)
@@ -51,7 +51,7 @@ enum { TILE_R = 4, TILE_O = 2 };
 
 static inline float finish(float v, const float *b, size_t o, int gelu) {
     v = v + b[o];
-    return gelu ? axl_gelu(v) : v;
+    return gelu ? xlm_gelu(v) : v;
 }
 
 /* ---- portable reference tile ------------------------------------------------------------ */
@@ -60,12 +60,12 @@ static void tile_scalar(const float *x, size_t in, const float *w, const float *
                         size_t out, size_t r0, size_t r1, size_t o0, size_t o1, int gelu) {
     for (size_t r = r0; r < r1; r++)
         for (size_t o = o0; o < o1; o++)
-            y[r * out + o] = finish(axl_dot8(x + r * in, w + o * in, in), b, o, gelu);
+            y[r * out + o] = finish(xlm_dot8(x + r * in, w + o * in, in), b, o, gelu);
 }
 
 /* ---- NEON: 4 rows x 2 outputs, two float32x4 accumulators (lanes 0-3, 4-7) each ---------- */
 
-#if AXL_HAVE_NEON
+#if XLM_HAVE_NEON
 static inline float combine8(float32x4_t lo, float32x4_t hi) {
     /* [l0+l1, l2+l3, l4+l5, l6+l7] then ((l0+l1)+(l2+l3)) and ((l4+l5)+(l6+l7)) */
     float32x4_t p = vpaddq_f32(lo, hi);
@@ -155,8 +155,8 @@ static void tile_neon_fma(const float *x, size_t in, const float *w, const float
 
 /* ---- AVX2: 4 rows x 2 outputs, one __m256 accumulator (lanes 0-7) each ---------------------- */
 
-#if AXL_HAVE_AVX2
-AXL_TARGET_AVX2 static inline float avx2_combine(__m256 a) {
+#if XLM_HAVE_AVX2
+XLM_TARGET_AVX2 static inline float avx2_combine(__m256 a) {
     /* hadd within 128-bit halves: [l0+l1, l2+l3, ., . | l4+l5, l6+l7, ., .], then pairwise again.
      */
     __m256 p = _mm256_hadd_ps(a, a);
@@ -164,7 +164,7 @@ AXL_TARGET_AVX2 static inline float avx2_combine(__m256 a) {
     return _mm_cvtss_f32(_mm256_castps256_ps128(q)) + _mm_cvtss_f32(_mm256_extractf128_ps(q, 1));
 }
 
-AXL_TARGET_AVX2 static void tile_avx2(const float *x, size_t in, const float *w, const float *b,
+XLM_TARGET_AVX2 static void tile_avx2(const float *x, size_t in, const float *w, const float *b,
                                       float *y, size_t out, size_t r0, size_t r1, size_t o0,
                                       size_t o1, int gelu) {
     size_t r = r0;
@@ -208,7 +208,7 @@ AXL_TARGET_AVX2 static void tile_avx2(const float *x, size_t in, const float *w,
 }
 
 /* Non-canonical opt-in tier (see tile_neon_fma). */
-AXL_TARGET_AVX2_FMA static void tile_avx2_fma(const float *x, size_t in, const float *w,
+XLM_TARGET_AVX2_FMA static void tile_avx2_fma(const float *x, size_t in, const float *w,
                                               const float *b, float *y, size_t out, size_t r0,
                                               size_t r1, size_t o0, size_t o1, int gelu) {
     size_t r = r0;
@@ -258,25 +258,25 @@ AXL_TARGET_AVX2_FMA static void tile_avx2_fma(const float *x, size_t in, const f
  * are opt-in by name only. */
 static const struct {
     const char *name;
-    axl_linear_tile_fn fn;
+    xlm_linear_tile_fn fn;
     int canonical;
 } backends[] = {
-#if AXL_HAVE_NEON
+#if XLM_HAVE_NEON
     {"neon", tile_neon, 1},
 #endif
-#if AXL_HAVE_AVX2
+#if XLM_HAVE_AVX2
     {"avx2", tile_avx2, 1},
 #endif
     {"scalar", tile_scalar, 1},
-#if AXL_HAVE_NEON
+#if XLM_HAVE_NEON
     {"neon-fma", tile_neon_fma, 0},
 #endif
-#if AXL_HAVE_AVX2
+#if XLM_HAVE_AVX2
     {"avx2-fma", tile_avx2_fma, 0},
 #endif
 };
 
-#if AXL_CPUID_MSVC
+#if XLM_CPUID_MSVC
 /* AVX2 (and FMA) usable: CPU support and OS-enabled YMM state (XCR0 bits 1-2). */
 static int x86_avx2(int fma) {
     int r[4];
@@ -293,12 +293,12 @@ static int x86_avx2(int fma) {
 #endif
 
 static int cpu_has(const char *name) {
-#if AXL_CPUID_MSVC
+#if XLM_CPUID_MSVC
     if (!strcmp(name, "avx2"))
         return x86_avx2(0);
     if (!strcmp(name, "avx2-fma"))
         return x86_avx2(1);
-#elif AXL_HAVE_AVX2
+#elif XLM_HAVE_AVX2
     if (!strcmp(name, "avx2")) {
         __builtin_cpu_init();
         return __builtin_cpu_supports("avx2");
@@ -312,7 +312,7 @@ static int cpu_has(const char *name) {
     return 1;
 }
 
-axl_linear_tile_fn axl_linear_select(const char *name, const char **chosen) {
+xlm_linear_tile_fn xlm_linear_select(const char *name, const char **chosen) {
     for (size_t i = 0; i < sizeof backends / sizeof backends[0]; i++) {
         if (name && *name ? strcmp(name, backends[i].name) != 0 : !backends[i].canonical)
             continue;
@@ -325,13 +325,13 @@ axl_linear_tile_fn axl_linear_select(const char *name, const char **chosen) {
     return NULL;
 }
 
-int axl_linear_canonical(const char *name) {
+int xlm_linear_canonical(const char *name) {
     for (size_t i = 0; i < sizeof backends / sizeof backends[0]; i++)
         if (name && !strcmp(name, backends[i].name))
             return backends[i].canonical;
     return 0;
 }
 
-int axl_linear_contracted(void) {
-    return axl_fp_contracts();
+int xlm_linear_contracted(void) {
+    return xlm_fp_contracts();
 }

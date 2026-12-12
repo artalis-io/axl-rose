@@ -1,5 +1,5 @@
 /-
-Thread-pool chunking of src/core/plan.c (axl_pool_chunk, axl_pool_claim_end)
+Thread-pool chunking of src/core/plan.c (xlm_pool_chunk, xlm_pool_claim_end)
 as pool_for and pool_work use it. Pool.tla covers the protocol; this file
 covers the arithmetic.
 
@@ -11,7 +11,7 @@ covers the arithmetic.
 import PoolData
 set_option maxRecDepth 100000
 set_option maxHeartbeats 4000000
-namespace AxlPool
+namespace XlmPool
 
 def chunkSpec (n threads : Nat) : Nat := if n / (threads * 4) = 0 then 1 else n / (threads * 4)
 
@@ -80,4 +80,4 @@ theorem claims_cover (total chunk : Nat) (hc : 1 ≤ chunk) :
 #print axioms chunk_pos
 #print axioms claims_nonempty
 #print axioms claims_cover
-end AxlPool
+end XlmPool

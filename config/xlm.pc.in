@@ -2,9 +2,9 @@ prefix=@PREFIX@
 libdir=@LIBDIR@
 includedir=@INCLUDEDIR@
 
-Name: axl
-Description: Axl Rose: XLM-R retrieval inference (BGE-M3, bge-reranker-v2-m3) in C11
+Name: xlm
+Description: Xlm Rose: XLM-R retrieval inference (BGE-M3, bge-reranker-v2-m3) in C11
 Version: @VERSION@
-Libs: -L${libdir} -laxl
+Libs: -L${libdir} -lxlm
 Libs.private: @LIBS_PRIVATE@
 Cflags: -I${includedir}

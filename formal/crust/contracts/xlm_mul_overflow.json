@@ -1,0 +1,1 @@
+[{"function":"xlm_mul_overflow","linkage":"external","evidence":"definition","permissions":[{"parameter":2,"permission":"exclusive"}],"effects":[{"write":2}],"result":{"scalar":true}}]

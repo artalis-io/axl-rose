@@ -1,10 +1,10 @@
 ---
 name: c-audit
-description: Audit Axl Rose's C API, parsers (JSON, safetensors, tokenizer.json), tokenizer on hostile text, ownership, executors and thread pool, canonical numerics and qualification evidence.
+description: Audit Xlm Rose's C API, parsers (JSON, safetensors, tokenizer.json), tokenizer on hostile text, ownership, executors and thread pool, canonical numerics and qualification evidence.
 user-invocable: true
 ---
 
-# Axl Rose C audit
+# Xlm Rose C audit
 
 Adapted from Inkleberry Finn's `.claude/skills/c-audit/SKILL.md` (artalis-io/inkleberry
 `ba0fc7d6`), itself adapted from bitnet.c's C-audit checklist (MIT, see `LICENSE.bitnet`) and
@@ -27,11 +27,11 @@ recorded.
    In zsh, pass compiler flags as separate words (zsh does not split `$FLAGS`); prove each tool
    runs with a known-bad sample.
 3. Memory safety: checked size arithmetic before allocation; offsets/alignment; allocator pairing
-   (`axl_alloc` vs arenas); initialisation; output clearing on failure; partial cleanup; borrowed
+   (`xlm_alloc` vs arenas); initialisation; output clearing on failure; partial cleanup; borrowed
    and mapped lifetimes (pointers into the mmapped safetensors, the arena, JSON trees); bounds on
    strings, tokens, positions, packed rows and scratch; stack budgets of tasks that run on
    pool or caller-executor threads.
-4. Untrusted inputs: `axl-manifest.json`, `model.safetensors` (header length, dtype/rank/shape,
+4. Untrusted inputs: `xlm-manifest.json`, `model.safetensors` (header length, dtype/rank/shape,
    byte ranges, gaps/overlaps/trailing data, alignment, shape-product overflow), `tokenizer.json`
    (normaliser chains, charsmap trie indices and string offsets reachable by lookup, vocabulary
    size and duplicates, control pieces), and user text (invalid UTF-8 rejected; worst-case time
@@ -47,7 +47,7 @@ recorded.
 7. Evidence: exact artefact hashes, toolchains, hosts and thread counts; distinguish new runs
    from prior receipts; never relabel an old run as new.
 8. Build/package/ABI: clang and GCC on arm64 and x86-64, `-Werror` cleanliness, public symbol
-   namespace (`axl_`), sanitizers (ASan/UBSan/TSan on Linux; ASan does not run with this Mac's
+   namespace (`xlm_`), sanitizers (ASan/UBSan/TSan on Linux; ASan does not run with this Mac's
    toolchain), coverage-guided fuzzing (`FUZZ=libfuzzer`, library built with
    `-fsanitize=fuzzer-no-link`).
 9. Report confirmed findings by severity with exact file:line, trigger, evidence, impact and the

@@ -49,7 +49,7 @@
 #endif
 #define UNK_PENALTY 10.0
 
-struct axl_tokenizer {
+struct xlm_tokenizer {
     /* Precompiled charsmap: darts-clone double array + NUL-separated strings. */
     const uint32_t *da;
     size_t da_n;
@@ -77,23 +77,23 @@ struct axl_tokenizer {
 
 /* ---- small helpers -------------------------------------------------------- */
 
-static bool str_eq(const axl_json *v, const char *s, size_t n) {
-    return v && v->kind == AXL_JSON_STRING && v->u.string.length == n &&
+static bool str_eq(const xlm_json *v, const char *s, size_t n) {
+    return v && v->kind == XLM_JSON_STRING && v->u.string.length == n &&
            !memcmp(v->u.string.data, s, n);
 }
 
-static bool is_bool(const axl_json *v, bool want) {
-    return v && v->kind == (want ? AXL_JSON_TRUE : AXL_JSON_FALSE);
+static bool is_bool(const xlm_json *v, bool want) {
+    return v && v->kind == (want ? XLM_JSON_TRUE : XLM_JSON_FALSE);
 }
 
 /* Object has exactly the listed keys (each present at most once by the parser). */
-static bool keys_exactly(const axl_json *obj, const char *const *keys, size_t n_required,
+static bool keys_exactly(const xlm_json *obj, const char *const *keys, size_t n_required,
                          size_t n_total) {
-    if (!obj || obj->kind != AXL_JSON_OBJECT)
+    if (!obj || obj->kind != XLM_JSON_OBJECT)
         return false;
     size_t found_required = 0;
     for (size_t i = 0; i < obj->u.object.count; i++) {
-        const axl_json_member *m = &obj->u.object.members[i];
+        const xlm_json_member *m = &obj->u.object.members[i];
         size_t k = 0;
         for (; k < n_total; k++) {
             size_t n = strlen(keys[k]);
@@ -109,11 +109,11 @@ static bool keys_exactly(const axl_json *obj, const char *const *keys, size_t n_
 }
 
 /* Every byte of p[0..n) in a well-formed UTF-8 sequence (Unicode Table 3-7,
- * as Rust's str): the proved axl_utf8_valid (formal/json), sequence by
+ * as Rust's str): the proved xlm_utf8_valid (formal/json), sequence by
  * sequence. */
 static bool utf8_valid(const uint8_t *p, size_t n) {
     for (size_t i = 0; i < n;) {
-        size_t k = axl_utf8_valid(p + i, n - i);
+        size_t k = xlm_utf8_valid(p + i, n - i);
         if (!k)
             return false;
         i += k;
@@ -160,16 +160,16 @@ static int b64v(uint8_t c) {
     return -1;
 }
 
-static axl_status b64_decode(axl_arena *arena, const char *s, size_t n, uint8_t **out,
+static xlm_status b64_decode(xlm_arena *arena, const char *s, size_t n, uint8_t **out,
                              size_t *out_n) {
     if (n == 0 || n % 4)
-        return axl_fail(AXL_ERROR_MODEL,
+        return xlm_fail(XLM_ERROR_MODEL,
                         "tokenizer.json: precompiled_charsmap is not padded base64");
     size_t pad = (s[n - 1] == '=') + (s[n - 1] == '=' && s[n - 2] == '=');
     size_t len = n / 4 * 3 - pad;
-    uint8_t *b = axl_arena_alloc(arena, len ? len : 1, 4);
+    uint8_t *b = xlm_arena_alloc(arena, len ? len : 1, 4);
     if (!b)
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
+        return xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
     size_t o = 0;
     for (size_t i = 0; i < n; i += 4) {
         int v[4];
@@ -177,7 +177,7 @@ static axl_status b64_decode(axl_arena *arena, const char *s, size_t n, uint8_t 
             uint8_t c = (uint8_t)s[i + k];
             v[k] = (c == '=' && i + 4 == n && k >= 4 - (int)pad) ? 0 : b64v(c);
             if (v[k] < 0)
-                return axl_fail(AXL_ERROR_MODEL,
+                return xlm_fail(XLM_ERROR_MODEL,
                                 "tokenizer.json: invalid base64 in precompiled_charsmap");
         }
         uint32_t w =
@@ -186,14 +186,14 @@ static axl_status b64_decode(axl_arena *arena, const char *s, size_t n, uint8_t 
         size_t take = (i + 4 == n) ? 3 - pad : 3;
         /* Non-canonical trailing bits are rejected. */
         if (i + 4 == n && pad && (w & ((1u << (8 * pad)) - 1)))
-            return axl_fail(AXL_ERROR_MODEL,
+            return xlm_fail(XLM_ERROR_MODEL,
                             "tokenizer.json: non-canonical base64 in precompiled_charsmap");
         memcpy(b + o, bytes, take);
         o += take;
     }
     *out = b;
     *out_n = len;
-    return AXL_OK;
+    return XLM_OK;
 }
 
 /* ---- Precompiled charsmap (spm_precompiled) ------------------------------- */
@@ -216,38 +216,38 @@ static inline size_t da_offset(uint32_t u) {
 
 /* The labels a state's children can carry: every byte but NUL. A formal
  * harness narrows the alphabet to keep its arrays small. */
-#ifndef AXL_CHARSMAP_LABELS
-#define AXL_CHARSMAP_LABELS 256
+#ifndef XLM_CHARSMAP_LABELS
+#define XLM_CHARSMAP_LABELS 256
 #endif
 /* Longest charsmap replacement, in bytes, up to its NUL (the supported
  * models': 33). Normalizing scans the replacement on every lookup, so a
  * hostile tokenizer.json must not choose its length (2026-12-12 audit).
  * formal/tokenizer narrows it. */
-#ifndef AXL_CHARSMAP_MAX_REPLACEMENT
-#define AXL_CHARSMAP_MAX_REPLACEMENT 64u
+#ifndef XLM_CHARSMAP_MAX_REPLACEMENT
+#define XLM_CHARSMAP_MAX_REPLACEMENT 64u
 #endif
 
 /* Checks every array index and string offset reachable by
  * common_prefix_search from any byte key, so lookups cannot go out of bounds.
  * The walk is over trie states, visited once each: O(units * 255). */
-static axl_status charsmap_validate(axl_arena *arena, const uint32_t *a, size_t n,
+static xlm_status charsmap_validate(xlm_arena *arena, const uint32_t *a, size_t n,
                                     const uint8_t *norm, size_t norm_n) {
-    const axl_alloc *al = arena->alloc;
-    uint8_t *seen = axl_calloc(al, n, 1);
-    size_t *stack = axl_calloc(al, n + 1, sizeof *stack);
-    axl_status s = AXL_OK;
+    const xlm_alloc *al = arena->alloc;
+    uint8_t *seen = xlm_calloc(al, n, 1);
+    size_t *stack = xlm_calloc(al, n + 1, sizeof *stack);
+    xlm_status s = XLM_OK;
     if (!seen || !stack) {
-        s = axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
+        s = xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
         goto done;
     }
     size_t sp = 0;
     stack[sp++] = da_offset(a[0]); /* root state */
     while (sp) {
         size_t st = stack[--sp];
-        for (unsigned c = 1; c < AXL_CHARSMAP_LABELS; c++) {
+        for (unsigned c = 1; c < XLM_CHARSMAP_LABELS; c++) {
             size_t p = st ^ c;
             if (p >= n) {
-                s = axl_fail(AXL_ERROR_MODEL,
+                s = xlm_fail(XLM_ERROR_MODEL,
                              "tokenizer.json: precompiled_charsmap index out of bounds");
                 goto done;
             }
@@ -256,22 +256,22 @@ static axl_status charsmap_validate(axl_arena *arena, const uint32_t *a, size_t 
                 continue;
             size_t next = p ^ da_offset(u);
             if (next >= n) {
-                s = axl_fail(AXL_ERROR_MODEL,
+                s = xlm_fail(XLM_ERROR_MODEL,
                              "tokenizer.json: precompiled_charsmap index out of bounds");
                 goto done;
             }
             if (da_has_leaf(u)) {
                 size_t v = da_value(a[next]);
                 if (v > norm_n || (v < norm_n && (norm[v] & 0xC0) == 0x80)) {
-                    s = axl_fail(AXL_ERROR_MODEL,
+                    s = xlm_fail(XLM_ERROR_MODEL,
                                  "tokenizer.json: precompiled_charsmap string offset invalid");
                     goto done;
                 }
                 size_t e = v;
-                while (e < norm_n && norm[e] && e - v <= AXL_CHARSMAP_MAX_REPLACEMENT)
+                while (e < norm_n && norm[e] && e - v <= XLM_CHARSMAP_MAX_REPLACEMENT)
                     e++;
-                if (e - v > AXL_CHARSMAP_MAX_REPLACEMENT) {
-                    s = axl_fail(AXL_ERROR_MODEL,
+                if (e - v > XLM_CHARSMAP_MAX_REPLACEMENT) {
+                    s = xlm_fail(XLM_ERROR_MODEL,
                                  "tokenizer.json: precompiled_charsmap replacement too long");
                     goto done;
                 }
@@ -283,27 +283,27 @@ static axl_status charsmap_validate(axl_arena *arena, const uint32_t *a, size_t 
         }
     }
 done:
-    axl_free(al, seen);
-    axl_free(al, stack);
+    xlm_free(al, seen);
+    xlm_free(al, stack);
     return s;
 }
 
-static axl_status charsmap_load(axl_arena *arena, const axl_json *b64, axl_tokenizer *t) {
+static xlm_status charsmap_load(xlm_arena *arena, const xlm_json *b64, xlm_tokenizer *t) {
     uint8_t *raw = NULL;
     size_t n = 0;
-    axl_status s = b64_decode(arena, b64->u.string.data, b64->u.string.length, &raw, &n);
+    xlm_status s = b64_decode(arena, b64->u.string.data, b64->u.string.length, &raw, &n);
     if (s)
         return s;
     if (n < 4)
-        return axl_fail(AXL_ERROR_MODEL, "tokenizer.json: precompiled_charsmap too short");
+        return xlm_fail(XLM_ERROR_MODEL, "tokenizer.json: precompiled_charsmap too short");
     uint32_t trie_size =
         (uint32_t)raw[0] | (uint32_t)raw[1] << 8 | (uint32_t)raw[2] << 16 | (uint32_t)raw[3] << 24;
     if (trie_size == 0 || trie_size % 4 || trie_size > n - 4)
-        return axl_fail(AXL_ERROR_MODEL, "tokenizer.json: precompiled_charsmap trie size invalid");
+        return xlm_fail(XLM_ERROR_MODEL, "tokenizer.json: precompiled_charsmap trie size invalid");
     size_t units = trie_size / 4;
-    uint32_t *a = axl_arena_alloc(arena, units * sizeof *a, _Alignof(uint32_t));
+    uint32_t *a = xlm_arena_alloc(arena, units * sizeof *a, _Alignof(uint32_t));
     if (!a)
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
+        return xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
     for (size_t i = 0; i < units; i++) {
         const uint8_t *q = raw + 4 + 4 * i;
         a[i] = (uint32_t)q[0] | (uint32_t)q[1] << 8 | (uint32_t)q[2] << 16 | (uint32_t)q[3] << 24;
@@ -311,7 +311,7 @@ static axl_status charsmap_load(axl_arena *arena, const axl_json *b64, axl_token
     const uint8_t *norm = raw + 4 + trie_size;
     size_t norm_n = n - 4 - trie_size;
     if (!utf8_valid(norm, norm_n))
-        return axl_fail(AXL_ERROR_MODEL,
+        return xlm_fail(XLM_ERROR_MODEL,
                         "tokenizer.json: precompiled_charsmap strings are not UTF-8");
     s = charsmap_validate(arena, a, units, norm, norm_n);
     if (s)
@@ -320,12 +320,12 @@ static axl_status charsmap_load(axl_arena *arena, const axl_json *b64, axl_token
     t->da_n = units;
     t->norm = norm;
     t->norm_n = norm_n;
-    return AXL_OK;
+    return XLM_OK;
 }
 
 /* Precompiled::transform: offset of the replacement for the shortest prefix
  * of key that has a leaf, or -1. */
-static int64_t charsmap_transform(const axl_tokenizer *t, const uint8_t *key, size_t n) {
+static int64_t charsmap_transform(const xlm_tokenizer *t, const uint8_t *key, size_t n) {
     const uint32_t *a = t->da;
     size_t pos = da_offset(a[0]);
     for (size_t i = 0; i < n; i++) {
@@ -365,7 +365,7 @@ static int piece_cmp(const void *x, const void *y) {
                          : a->id > b->id; /* later duplicates overwrite: HashMap insert order */
 }
 
-static inline uint32_t trie_child(const axl_tokenizer *t, uint32_t node, uint8_t b) {
+static inline uint32_t trie_child(const xlm_tokenizer *t, uint32_t node, uint8_t b) {
     if (node == 0)
         return t->root[b];
     uint32_t lo = t->child_begin[node], hi = lo + t->child_count[node];
@@ -380,8 +380,8 @@ static inline uint32_t trie_child(const axl_tokenizer *t, uint32_t node, uint8_t
     return (lo < t->child_begin[node] + t->child_count[node] && lab[lo] == b) ? lo : 0;
 }
 
-static axl_status trie_build(axl_arena *arena, piece_key *keys, size_t nk, axl_tokenizer *t) {
-    const axl_alloc *al = arena->alloc;
+static xlm_status trie_build(xlm_arena *arena, piece_key *keys, size_t nk, xlm_tokenizer *t) {
+    const xlm_alloc *al = arena->alloc;
     qsort(keys, nk, sizeof *keys, piece_cmp);
     size_t total = 1, maxlen = 0;
     for (size_t i = 0; i < nk; i++) {
@@ -390,17 +390,17 @@ static axl_status trie_build(axl_arena *arena, piece_key *keys, size_t nk, axl_t
             maxlen = keys[i].n;
     }
     if (total > INT32_MAX)
-        return axl_fail(AXL_ERROR_MODEL, "tokenizer.json: vocabulary too large");
-    uint32_t *first = axl_malloc(al, total * sizeof *first),
-             *next = axl_malloc(al, total * sizeof *next),
-             *last = axl_malloc(al, total * sizeof *last),
-             *path = axl_malloc(al, (maxlen + 1) * sizeof *path),
-             *order = axl_malloc(al, total * sizeof *order);
-    uint8_t *lab = axl_malloc(al, total);
-    int32_t *val = axl_malloc(al, total * sizeof *val);
-    axl_status s = AXL_OK;
+        return xlm_fail(XLM_ERROR_MODEL, "tokenizer.json: vocabulary too large");
+    uint32_t *first = xlm_malloc(al, total * sizeof *first),
+             *next = xlm_malloc(al, total * sizeof *next),
+             *last = xlm_malloc(al, total * sizeof *last),
+             *path = xlm_malloc(al, (maxlen + 1) * sizeof *path),
+             *order = xlm_malloc(al, total * sizeof *order);
+    uint8_t *lab = xlm_malloc(al, total);
+    int32_t *val = xlm_malloc(al, total * sizeof *val);
+    xlm_status s = XLM_OK;
     if (!first || !next || !last || !path || !order || !lab || !val) {
-        s = axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
+        s = xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
         goto done;
     }
     uint32_t nodes = 1;
@@ -436,12 +436,12 @@ static axl_status trie_build(axl_arena *arena, piece_key *keys, size_t nk, axl_t
         prev = k;
     }
     /* Breadth-first renumbering: children become contiguous, sorted by label. */
-    uint32_t *cb = axl_arena_alloc(arena, nodes * sizeof *cb, _Alignof(uint32_t));
-    uint16_t *cc = axl_arena_alloc(arena, nodes * sizeof *cc, _Alignof(uint16_t));
-    uint8_t *flab = axl_arena_alloc(arena, nodes, 1);
-    int32_t *fval = axl_arena_alloc(arena, nodes * sizeof *fval, _Alignof(int32_t));
+    uint32_t *cb = xlm_arena_alloc(arena, nodes * sizeof *cb, _Alignof(uint32_t));
+    uint16_t *cc = xlm_arena_alloc(arena, nodes * sizeof *cc, _Alignof(uint16_t));
+    uint8_t *flab = xlm_arena_alloc(arena, nodes, 1);
+    int32_t *fval = xlm_arena_alloc(arena, nodes * sizeof *fval, _Alignof(int32_t));
     if (!cb || !cc || !flab || !fval) {
-        s = axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
+        s = xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
         goto done;
     }
     uint32_t tail = 1;
@@ -465,18 +465,18 @@ static axl_status trie_build(axl_arena *arena, piece_key *keys, size_t nk, axl_t
     t->value = fval;
     t->nodes = nodes;
 done:
-    axl_free(al, first);
-    axl_free(al, next);
-    axl_free(al, last);
-    axl_free(al, path);
-    axl_free(al, order);
-    axl_free(al, lab);
-    axl_free(al, val);
+    xlm_free(al, first);
+    xlm_free(al, next);
+    xlm_free(al, last);
+    xlm_free(al, path);
+    xlm_free(al, order);
+    xlm_free(al, lab);
+    xlm_free(al, val);
     return s;
 }
 
 /* Exact lookup (used for fused unknown runs, as Unigram::tokenize does). */
-static int32_t trie_find(const axl_tokenizer *t, const uint8_t *s, size_t n) {
+static int32_t trie_find(const xlm_tokenizer *t, const uint8_t *s, size_t n) {
     uint32_t node = 0;
     for (size_t i = 0; i < n; i++) {
         node = trie_child(t, node, s[i]);
@@ -491,90 +491,90 @@ static int32_t trie_find(const axl_tokenizer *t, const uint8_t *s, size_t n) {
 static const char *const control_piece[5] = {"<s>", "<pad>", "</s>", "<unk>", "<mask>"};
 static const uint32_t control_id[5] = {0, 1, 2, 3, MASK_ID};
 
-static axl_status bad(const char *what) {
-    return axl_fail(AXL_ERROR_MODEL, "tokenizer.json: unsupported %s", what);
+static xlm_status bad(const char *what) {
+    return xlm_fail(XLM_ERROR_MODEL, "tokenizer.json: unsupported %s", what);
 }
 
 /* added_tokens[i]: control token i. */
-static bool added_token(const axl_json *e, size_t i) {
+static bool added_token(const xlm_json *e, size_t i) {
     static const char *const keys[] = {"id",     "content",    "single_word", "lstrip",
                                        "rstrip", "normalized", "special"};
     uint64_t id;
-    return keys_exactly(e, keys, 7, 7) && axl_json_u64(axl_json_get(e, "id"), &id) &&
+    return keys_exactly(e, keys, 7, 7) && xlm_json_u64(xlm_json_get(e, "id"), &id) &&
            id == control_id[i] &&
-           axl_json_is_string(axl_json_get(e, "content"), control_piece[i]) &&
-           is_bool(axl_json_get(e, "single_word"), false) &&
-           is_bool(axl_json_get(e, "lstrip"), i == 4) &&
-           is_bool(axl_json_get(e, "rstrip"), false) &&
-           is_bool(axl_json_get(e, "normalized"), false) &&
-           is_bool(axl_json_get(e, "special"), true);
+           xlm_json_is_string(xlm_json_get(e, "content"), control_piece[i]) &&
+           is_bool(xlm_json_get(e, "single_word"), false) &&
+           is_bool(xlm_json_get(e, "lstrip"), i == 4) &&
+           is_bool(xlm_json_get(e, "rstrip"), false) &&
+           is_bool(xlm_json_get(e, "normalized"), false) &&
+           is_bool(xlm_json_get(e, "special"), true);
 }
 
-static bool check_added_tokens(const axl_json *v) {
-    if (!v || v->kind != AXL_JSON_ARRAY || v->u.array.count != 5)
+static bool check_added_tokens(const xlm_json *v) {
+    if (!v || v->kind != XLM_JSON_ARRAY || v->u.array.count != 5)
         return false;
-    axl_json *const *items = v->u.array.items;
+    xlm_json *const *items = v->u.array.items;
     for (size_t i = 0; i < 5; i++)
         if (!added_token(items[i], i))
             return false;
     return true;
 }
 
-static bool is_replace(const axl_json *n, const char *content) {
+static bool is_replace(const xlm_json *n, const char *content) {
     static const char *const keys[] = {"type", "pattern", "content"};
     static const char *const pkeys[] = {"Regex"};
-    const axl_json *p = axl_json_get(n, "pattern");
-    return keys_exactly(n, keys, 3, 3) && axl_json_is_string(axl_json_get(n, "type"), "Replace") &&
-           keys_exactly(p, pkeys, 1, 1) && axl_json_is_string(axl_json_get(p, "Regex"), " {2,}") &&
-           axl_json_is_string(axl_json_get(n, "content"), content);
+    const xlm_json *p = xlm_json_get(n, "pattern");
+    return keys_exactly(n, keys, 3, 3) && xlm_json_is_string(xlm_json_get(n, "type"), "Replace") &&
+           keys_exactly(p, pkeys, 1, 1) && xlm_json_is_string(xlm_json_get(p, "Regex"), " {2,}") &&
+           xlm_json_is_string(xlm_json_get(n, "content"), content);
 }
 
 /* Accepts exactly the two normalizer chains of the supported models. */
-static axl_status check_normalizer(const axl_json *v, const axl_json **charsmap,
+static xlm_status check_normalizer(const xlm_json *v, const xlm_json **charsmap,
                                    bool *strip_right) {
     static const char *const seq_keys[] = {"type", "normalizers"};
     static const char *const pc_keys[] = {"type", "precompiled_charsmap"};
     static const char *const strip_keys[] = {"type", "strip_left", "strip_right"};
     if (!keys_exactly(v, seq_keys, 2, 2) ||
-        !axl_json_is_string(axl_json_get(v, "type"), "Sequence"))
+        !xlm_json_is_string(xlm_json_get(v, "type"), "Sequence"))
         return bad("normalizer");
-    const axl_json *list = axl_json_get(v, "normalizers");
-    if (!list || list->kind != AXL_JSON_ARRAY || list->u.array.count < 2)
+    const xlm_json *list = xlm_json_get(v, "normalizers");
+    if (!list || list->kind != XLM_JSON_ARRAY || list->u.array.count < 2)
         return bad("normalizer");
-    const axl_json *const *it = (const axl_json *const *)list->u.array.items;
+    const xlm_json *const *it = (const xlm_json *const *)list->u.array.items;
     size_t n = list->u.array.count;
-    const axl_json *pc = it[0];
+    const xlm_json *pc = it[0];
     if (!keys_exactly(pc, pc_keys, 2, 2) ||
-        !axl_json_is_string(axl_json_get(pc, "type"), "Precompiled") ||
-        axl_json_get(pc, "precompiled_charsmap")->kind != AXL_JSON_STRING)
+        !xlm_json_is_string(xlm_json_get(pc, "type"), "Precompiled") ||
+        xlm_json_get(pc, "precompiled_charsmap")->kind != XLM_JSON_STRING)
         return bad("normalizer (Precompiled)");
-    *charsmap = axl_json_get(pc, "precompiled_charsmap");
+    *charsmap = xlm_json_get(pc, "precompiled_charsmap");
     if (n == 2 && is_replace(it[1], " ")) { /* bge-m3 */
         *strip_right = false;
-        return AXL_OK;
+        return XLM_OK;
     }
     if (n == 3 && keys_exactly(it[1], strip_keys, 3, 3) &&
-        axl_json_is_string(axl_json_get(it[1], "type"), "Strip") &&
-        is_bool(axl_json_get(it[1], "strip_left"), false) &&
-        is_bool(axl_json_get(it[1], "strip_right"), true) &&
+        xlm_json_is_string(xlm_json_get(it[1], "type"), "Strip") &&
+        is_bool(xlm_json_get(it[1], "strip_left"), false) &&
+        is_bool(xlm_json_get(it[1], "strip_right"), true) &&
         is_replace(it[2], "\xE2\x96\x81")) { /* bge-reranker-v2-m3 */
         *strip_right = true;
-        return AXL_OK;
+        return XLM_OK;
     }
     return bad("normalizer chain");
 }
 
-static bool check_metaspace(const axl_json *v, bool decoder) {
+static bool check_metaspace(const xlm_json *v, bool decoder) {
     static const char *const keys[] = {"type", "replacement", "add_prefix_space", "prepend_scheme",
                                        "split"};
-    if (!keys_exactly(v, keys, 2, 5) || !axl_json_is_string(axl_json_get(v, "type"), "Metaspace") ||
-        !axl_json_is_string(axl_json_get(v, "replacement"), "\xE2\x96\x81"))
+    if (!keys_exactly(v, keys, 2, 5) || !xlm_json_is_string(xlm_json_get(v, "type"), "Metaspace") ||
+        !xlm_json_is_string(xlm_json_get(v, "replacement"), "\xE2\x96\x81"))
         return false;
-    const axl_json *aps = axl_json_get(v, "add_prefix_space"),
-                   *ps = axl_json_get(v, "prepend_scheme"), *sp = axl_json_get(v, "split");
+    const xlm_json *aps = xlm_json_get(v, "add_prefix_space"),
+                   *ps = xlm_json_get(v, "prepend_scheme"), *sp = xlm_json_get(v, "split");
     if (aps && !is_bool(aps, true))
         return false;
-    if (ps && !axl_json_is_string(ps, "always"))
+    if (ps && !xlm_json_is_string(ps, "always"))
         return false;
     if (sp && !is_bool(sp, true))
         return false;
@@ -582,41 +582,41 @@ static bool check_metaspace(const axl_json *v, bool decoder) {
     return true;
 }
 
-static bool template_item(const axl_json *e, const char *kind, const char *id) {
+static bool template_item(const xlm_json *e, const char *kind, const char *id) {
     static const char *const keys[] = {"id", "type_id"};
-    if (!e || e->kind != AXL_JSON_OBJECT || e->u.object.count != 1)
+    if (!e || e->kind != XLM_JSON_OBJECT || e->u.object.count != 1)
         return false;
-    const axl_json *x = axl_json_get(e, kind);
+    const xlm_json *x = xlm_json_get(e, kind);
     uint64_t ty;
-    return keys_exactly(x, keys, 2, 2) && axl_json_is_string(axl_json_get(x, "id"), id) &&
-           axl_json_u64(axl_json_get(x, "type_id"), &ty) && ty == 0;
+    return keys_exactly(x, keys, 2, 2) && xlm_json_is_string(xlm_json_get(x, "id"), id) &&
+           xlm_json_u64(xlm_json_get(x, "type_id"), &ty) && ty == 0;
 }
 
-static bool template_special(const axl_json *st, const char *name, uint64_t want) {
+static bool template_special(const xlm_json *st, const char *name, uint64_t want) {
     static const char *const keys[] = {"id", "ids", "tokens"};
-    const axl_json *x = axl_json_get(st, name), *ids = axl_json_get(x, "ids"),
-                   *tok = axl_json_get(x, "tokens");
-    if (!keys_exactly(x, keys, 3, 3) || !axl_json_is_string(axl_json_get(x, "id"), name) || !ids ||
-        ids->kind != AXL_JSON_ARRAY || ids->u.array.count != 1 || !tok ||
-        tok->kind != AXL_JSON_ARRAY || tok->u.array.count != 1)
+    const xlm_json *x = xlm_json_get(st, name), *ids = xlm_json_get(x, "ids"),
+                   *tok = xlm_json_get(x, "tokens");
+    if (!keys_exactly(x, keys, 3, 3) || !xlm_json_is_string(xlm_json_get(x, "id"), name) || !ids ||
+        ids->kind != XLM_JSON_ARRAY || ids->u.array.count != 1 || !tok ||
+        tok->kind != XLM_JSON_ARRAY || tok->u.array.count != 1)
         return false;
-    axl_json *const *id_items = ids->u.array.items, *const *tok_items = tok->u.array.items;
+    xlm_json *const *id_items = ids->u.array.items, *const *tok_items = tok->u.array.items;
     uint64_t id;
-    return axl_json_u64(id_items[0], &id) && id == want && axl_json_is_string(tok_items[0], name);
+    return xlm_json_u64(id_items[0], &id) && id == want && xlm_json_is_string(tok_items[0], name);
 }
 
-static bool check_post_processor(const axl_json *v) {
+static bool check_post_processor(const xlm_json *v) {
     static const char *const keys[] = {"type", "single", "pair", "special_tokens"};
     if (!keys_exactly(v, keys, 4, 4) ||
-        !axl_json_is_string(axl_json_get(v, "type"), "TemplateProcessing"))
+        !xlm_json_is_string(xlm_json_get(v, "type"), "TemplateProcessing"))
         return false;
-    const axl_json *single = axl_json_get(v, "single"), *pair = axl_json_get(v, "pair"),
-                   *st = axl_json_get(v, "special_tokens");
-    if (single->kind != AXL_JSON_ARRAY || single->u.array.count != 3 ||
-        pair->kind != AXL_JSON_ARRAY || pair->u.array.count != 6 || !st ||
-        st->kind != AXL_JSON_OBJECT || st->u.object.count != 2)
+    const xlm_json *single = xlm_json_get(v, "single"), *pair = xlm_json_get(v, "pair"),
+                   *st = xlm_json_get(v, "special_tokens");
+    if (single->kind != XLM_JSON_ARRAY || single->u.array.count != 3 ||
+        pair->kind != XLM_JSON_ARRAY || pair->u.array.count != 6 || !st ||
+        st->kind != XLM_JSON_OBJECT || st->u.object.count != 2)
         return false;
-    axl_json **s = single->u.array.items, **p = pair->u.array.items;
+    xlm_json **s = single->u.array.items, **p = pair->u.array.items;
     return template_item(s[0], "SpecialToken", "<s>") && template_item(s[1], "Sequence", "A") &&
            template_item(s[2], "SpecialToken", "</s>") &&
            template_item(p[0], "SpecialToken", "<s>") && template_item(p[1], "Sequence", "A") &&
@@ -629,19 +629,19 @@ static bool check_post_processor(const axl_json *v) {
 /* The vocabulary's entries: each piece's score, and the trie keys of every
  * piece but the control pieces, which must sit at their ids. *min_score is
  * the lowest score, which must be finite. */
-static axl_status vocab_load(const axl_json *vocab, double *score, piece_key *keys, size_t *nk,
+static xlm_status vocab_load(const xlm_json *vocab, double *score, piece_key *keys, size_t *nk,
                              double *min_score) {
-    axl_json *const *entries = vocab->u.array.items;
+    xlm_json *const *entries = vocab->u.array.items;
     size_t nv = vocab->u.array.count, n = 0, ci = 0, bytes = 0;
     double lowest = INFINITY;
     for (size_t i = 0; i < nv; i++) {
-        const axl_json *e = entries[i];
-        if (e->kind != AXL_JSON_ARRAY || e->u.array.count != 2)
-            return axl_fail(AXL_ERROR_MODEL, "tokenizer.json: malformed vocabulary entry %zu", i);
-        axl_json *const *pair = e->u.array.items;
-        const axl_json *p = pair[0];
-        if (p->kind != AXL_JSON_STRING || pair[1]->kind != AXL_JSON_NUMBER)
-            return axl_fail(AXL_ERROR_MODEL, "tokenizer.json: malformed vocabulary entry %zu", i);
+        const xlm_json *e = entries[i];
+        if (e->kind != XLM_JSON_ARRAY || e->u.array.count != 2)
+            return xlm_fail(XLM_ERROR_MODEL, "tokenizer.json: malformed vocabulary entry %zu", i);
+        xlm_json *const *pair = e->u.array.items;
+        const xlm_json *p = pair[0];
+        if (p->kind != XLM_JSON_STRING || pair[1]->kind != XLM_JSON_NUMBER)
+            return xlm_fail(XLM_ERROR_MODEL, "tokenizer.json: malformed vocabulary entry %zu", i);
         double sc = pair[1]->u.number;
         score[i] = sc;
         if (sc < lowest)
@@ -664,70 +664,70 @@ static axl_status vocab_load(const axl_json *vocab, double *score, piece_key *ke
         return bad("vocabulary scores");
     *nk = n;
     *min_score = lowest;
-    return AXL_OK;
+    return XLM_OK;
 }
 
-axl_status axl_tokenizer_build(axl_arena *arena, const axl_json *root, axl_tokenizer **out) {
+xlm_status xlm_tokenizer_build(xlm_arena *arena, const xlm_json *root, xlm_tokenizer **out) {
     *out = NULL;
     static const char *const top[] = {"version",        "truncation", "padding",
                                       "added_tokens",   "normalizer", "pre_tokenizer",
                                       "post_processor", "decoder",    "model"};
     if (!keys_exactly(root, top, 9, 9))
         return bad("top-level layout");
-    if (!axl_json_is_string(axl_json_get(root, "version"), "1.0"))
+    if (!xlm_json_is_string(xlm_json_get(root, "version"), "1.0"))
         return bad("version");
-    if (axl_json_get(root, "truncation")->kind != AXL_JSON_NULL)
+    if (xlm_json_get(root, "truncation")->kind != XLM_JSON_NULL)
         return bad("truncation (must be null)");
-    if (axl_json_get(root, "padding")->kind != AXL_JSON_NULL)
+    if (xlm_json_get(root, "padding")->kind != XLM_JSON_NULL)
         return bad("padding (must be null)");
-    if (!check_added_tokens(axl_json_get(root, "added_tokens")))
+    if (!check_added_tokens(xlm_json_get(root, "added_tokens")))
         return bad("added_tokens");
-    if (!check_metaspace(axl_json_get(root, "pre_tokenizer"), false))
+    if (!check_metaspace(xlm_json_get(root, "pre_tokenizer"), false))
         return bad("pre_tokenizer");
-    if (!check_metaspace(axl_json_get(root, "decoder"), true))
+    if (!check_metaspace(xlm_json_get(root, "decoder"), true))
         return bad("decoder");
-    if (!check_post_processor(axl_json_get(root, "post_processor")))
+    if (!check_post_processor(xlm_json_get(root, "post_processor")))
         return bad("post_processor");
 
-    axl_tokenizer *t = axl_arena_alloc(arena, sizeof *t, _Alignof(axl_tokenizer));
+    xlm_tokenizer *t = xlm_arena_alloc(arena, sizeof *t, _Alignof(xlm_tokenizer));
     if (!t)
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
+        return xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
     memset(t, 0, sizeof *t);
-    const axl_json *charsmap = NULL;
-    axl_status s = check_normalizer(axl_json_get(root, "normalizer"), &charsmap, &t->strip_right);
+    const xlm_json *charsmap = NULL;
+    xlm_status s = check_normalizer(xlm_json_get(root, "normalizer"), &charsmap, &t->strip_right);
     if (s)
         return s;
     s = charsmap_load(arena, charsmap, t);
     if (s)
         return s;
 
-    const axl_json *model = axl_json_get(root, "model");
+    const xlm_json *model = xlm_json_get(root, "model");
     static const char *const mkeys[] = {"type", "unk_id", "vocab", "byte_fallback"};
     uint64_t unk;
     if (!keys_exactly(model, mkeys, 3, 4) ||
-        !axl_json_is_string(axl_json_get(model, "type"), "Unigram") ||
-        !axl_json_u64(axl_json_get(model, "unk_id"), &unk) || unk != AXL_TOKEN_UNK)
+        !xlm_json_is_string(xlm_json_get(model, "type"), "Unigram") ||
+        !xlm_json_u64(xlm_json_get(model, "unk_id"), &unk) || unk != XLM_TOKEN_UNK)
         return bad("model");
-    const axl_json *bf = axl_json_get(model, "byte_fallback");
+    const xlm_json *bf = xlm_json_get(model, "byte_fallback");
     if (bf && !is_bool(bf, false))
         return bad("model (byte_fallback)");
-    const axl_json *vocab = axl_json_get(model, "vocab");
-    if (!vocab || vocab->kind != AXL_JSON_ARRAY || vocab->u.array.count != AXL_VOCAB)
+    const xlm_json *vocab = xlm_json_get(model, "vocab");
+    if (!vocab || vocab->kind != XLM_JSON_ARRAY || vocab->u.array.count != XLM_VOCAB)
         return bad("model vocabulary size");
     size_t nv = vocab->u.array.count;
 
-    double *score = axl_arena_alloc(arena, nv * sizeof *score, _Alignof(double));
-    piece_key *keys = axl_calloc(arena->alloc, nv, sizeof *keys);
+    double *score = xlm_arena_alloc(arena, nv * sizeof *score, _Alignof(double));
+    piece_key *keys = xlm_calloc(arena->alloc, nv, sizeof *keys);
     if (!score || !keys) {
-        axl_free(arena->alloc, keys);
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
+        xlm_free(arena->alloc, keys);
+        return xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "tokenizer: out of memory");
     }
     size_t nk = 0;
     double min_score = 0;
     s = vocab_load(vocab, score, keys, &nk, &min_score);
     if (!s)
         s = trie_build(arena, keys, nk, t);
-    axl_free(arena->alloc, keys);
+    xlm_free(arena->alloc, keys);
     if (s)
         return s;
     t->vocab_size = (uint32_t)nv;
@@ -735,14 +735,14 @@ axl_status axl_tokenizer_build(axl_arena *arena, const axl_json *root, axl_token
     t->score = score;
     t->unk_score = min_score - UNK_PENALTY;
     *out = t;
-    return AXL_OK;
+    return XLM_OK;
 }
 
-uint32_t axl_tokenizer_vocab_size(const axl_tokenizer *t) {
+uint32_t xlm_tokenizer_vocab_size(const xlm_tokenizer *t) {
     return t->vocab_size;
 }
 
-double axl_tokenizer_score(const axl_tokenizer *t, uint32_t id) {
+double xlm_tokenizer_score(const xlm_tokenizer *t, uint32_t id) {
     return id < t->vocab_size ? t->score[id] : t->unk_score;
 }
 
@@ -780,7 +780,7 @@ typedef struct {
     bool inside;
 } norm_it;
 
-static const uint8_t *replacement(const axl_tokenizer *t, size_t v, size_t *n) {
+static const uint8_t *replacement(const xlm_tokenizer *t, size_t v, size_t *n) {
     size_t e = v;
     while (e < t->norm_n && t->norm[e])
         e++;
@@ -788,12 +788,12 @@ static const uint8_t *replacement(const axl_tokenizer *t, size_t v, size_t *n) {
     return t->norm + v;
 }
 
-static bool norm_next(const axl_tokenizer *t, const uint8_t *text, size_t len, norm_it *it,
+static bool norm_next(const xlm_tokenizer *t, const uint8_t *text, size_t len, norm_it *it,
                       piece *p) {
     if (!it->inside) {
         if (it->pos >= len)
             return false;
-        size_t pos = it->pos, g = axl_grapheme_next(text, len, pos);
+        size_t pos = it->pos, g = xlm_grapheme_next(text, len, pos);
         if (g <= pos || g > len)
             g = pos + lead_len(text[pos]); /* defensive: never stall */
         if (g - pos < 6) {
@@ -842,7 +842,7 @@ static bool unit_is(const unit *u, const uint8_t *s, size_t n) {
 }
 
 typedef struct {
-    const axl_tokenizer *t;
+    const xlm_tokenizer *t;
     const uint8_t *text;
     size_t len;
 } source_in;
@@ -950,8 +950,8 @@ static bool source_next(const source_in *in, source *S, unit *out) {
 }
 
 typedef struct {
-    const axl_alloc *alloc;
-    axl_token *v;
+    const xlm_alloc *alloc;
+    xlm_token *v;
     size_t n, cap;
 } toks;
 
@@ -959,15 +959,15 @@ static bool tk_push(toks *k, uint32_t id, uint32_t b, uint32_t e) {
     if (k->n == k->cap) {
         size_t cap = k->cap ? k->cap * 2 : 256;
         size_t bytes;
-        if (axl_mul_overflow(cap, sizeof *k->v, &bytes))
+        if (xlm_mul_overflow(cap, sizeof *k->v, &bytes))
             return false;
-        axl_token *v = axl_realloc(k->alloc, k->v, bytes);
+        xlm_token *v = xlm_realloc(k->alloc, k->v, bytes);
         if (!v)
             return false;
         k->v = v;
         k->cap = cap;
     }
-    k->v[k->n++] = (axl_token){id, b, e};
+    k->v[k->n++] = (xlm_token){id, b, e};
     return true;
 }
 
@@ -977,7 +977,7 @@ typedef struct {
     size_t limit, count;
 } ring;
 
-static bool ring_push(ring *r, axl_token tk) {
+static bool ring_push(ring *r, xlm_token tk) {
     if (r->count < r->limit) {
         if (!tk_push(&r->v, tk.id, tk.begin, tk.end))
             return false;
@@ -991,27 +991,27 @@ static bool ring_push(ring *r, axl_token tk) {
 #define UNSET SIZE_MAX
 /* Tuning; tests build with small values to exercise every path. SEGMENT must
  * exceed twice the longest piece. */
-#ifndef AXL_TOKENIZER_SETTLE
-#define AXL_TOKENIZER_SETTLE 4096u /* first settle attempt, and after each success */
+#ifndef XLM_TOKENIZER_SETTLE
+#define XLM_TOKENIZER_SETTLE 4096u /* first settle attempt, and after each success */
 #endif
-#ifndef AXL_TOKENIZER_WORD_LIMIT
-#define AXL_TOKENIZER_WORD_LIMIT (64u << 10) /* buffered bytes before checkpoints */
+#ifndef XLM_TOKENIZER_WORD_LIMIT
+#define XLM_TOKENIZER_WORD_LIMIT (64u << 10) /* buffered bytes before checkpoints */
 #endif
-#ifndef AXL_TOKENIZER_SEGMENT
-#define AXL_TOKENIZER_SEGMENT (64u << 10) /* checkpoint spacing */
+#ifndef XLM_TOKENIZER_SEGMENT
+#define XLM_TOKENIZER_SEGMENT (64u << 10) /* checkpoint spacing */
 #endif
 /* Checked build (test_tokenizer_stream): counts violations of the premises and
  * the conclusions of the settling theorem and of checkpoint replay
  * (formal/settle/Settle.lean). */
-#ifdef AXL_TOKENIZER_CHECK
-size_t axl_tokenizer_check_failures, axl_tokenizer_check_settles, axl_tokenizer_check_replays;
-#define TOKENIZER_CHECK(c) ((c) ? (void)0 : (void)axl_tokenizer_check_failures++)
+#ifdef XLM_TOKENIZER_CHECK
+size_t xlm_tokenizer_check_failures, xlm_tokenizer_check_settles, xlm_tokenizer_check_replays;
+#define TOKENIZER_CHECK(c) ((c) ? (void)0 : (void)xlm_tokenizer_check_failures++)
 #endif
-#define SETTLE_BYTES AXL_TOKENIZER_SETTLE
-#define SNAPSHOT_BYTES AXL_TOKENIZER_SETTLE /* source snapshots while a word is buffered */
-#define WORD_LIMIT AXL_TOKENIZER_WORD_LIMIT
+#define SETTLE_BYTES XLM_TOKENIZER_SETTLE
+#define SNAPSHOT_BYTES XLM_TOKENIZER_SETTLE /* source snapshots while a word is buffered */
+#define WORD_LIMIT XLM_TOKENIZER_WORD_LIMIT
 #define SEGMENT                                                                                    \
-    ((size_t)AXL_TOKENIZER_SEGMENT > 2 * E->span ? (size_t)AXL_TOKENIZER_SEGMENT : 2 * E->span + 1)
+    ((size_t)XLM_TOKENIZER_SEGMENT > 2 * E->span ? (size_t)XLM_TOKENIZER_SEGMENT : 2 * E->span + 1)
 
 /* A run of unknowns longer than the longest piece, already dropped: it fuses
  * into one <unk> (Unigram fuses runs; a run this long cannot be a piece).
@@ -1046,7 +1046,7 @@ typedef struct {
     size_t *start;
 } checkpoint;
 
-#ifdef AXL_TOKENIZER_CHECK
+#ifdef XLM_TOKENIZER_CHECK
 /* The forward pass's final lattice at one position of a checkpointed word,
  * and the byte at that position. */
 typedef struct {
@@ -1058,8 +1058,8 @@ typedef struct {
 #endif
 
 typedef struct {
-    const axl_tokenizer *t;
-    const axl_alloc *alloc;
+    const xlm_tokenizer *t;
+    const xlm_alloc *alloc;
     const source_in *in;
     /* Current word, positions relative to its start: bytes [base, base + n),
      * lattice positions [base, base + n]. */
@@ -1086,7 +1086,7 @@ typedef struct {
     size_t keep;  /* tokens to keep */
     size_t total; /* tokens seen */
     bool count_all, stop, oom;
-#ifdef AXL_TOKENIZER_CHECK
+#ifdef XLM_TOKENIZER_CHECK
     size_t check_front; /* front of the last settle; 0 when none */
     size_t check_reach; /* max(x + span) over the positions x relaxed so far */
     /* Checkpointed word: the forward lattice at [check_lo, check_lo + check_n). */
@@ -1110,7 +1110,7 @@ static bool word_reserve(encoder *E, size_t extra) {
     size_t positions = cap + 1;
 #define GROW(field)                                                                                \
     do {                                                                                           \
-        void *p_ = axl_realloc(E->alloc, E->field, positions * sizeof *E->field);                  \
+        void *p_ = xlm_realloc(E->alloc, E->field, positions * sizeof *E->field);                  \
         if (!p_)                                                                                   \
             return false;                                                                          \
         E->field = p_;                                                                             \
@@ -1147,13 +1147,13 @@ static void word_append(encoder *E, const uint8_t *s, size_t n, uint32_t ob, uin
 
 /* Relaxes the edges leaving position pos (Unigram encode_optimized). */
 static void relax(encoder *E, size_t pos) {
-    const axl_tokenizer *t = E->t;
+    const xlm_tokenizer *t = E->t;
     size_t i = pos - E->base;
     double base = E->score[i];
     size_t mblen = lead_len(E->b[i]);
     bool single = false;
     uint32_t node = 0;
-#ifdef AXL_TOKENIZER_CHECK
+#ifdef XLM_TOKENIZER_CHECK
     if (pos + E->span > E->check_reach)
         E->check_reach = pos + E->span;
 #endif
@@ -1166,7 +1166,7 @@ static void relax(encoder *E, size_t pos) {
             continue;
         size_t end = j + 1;
         double cand = t->score[id] + base;
-#ifdef AXL_TOKENIZER_CHECK
+#ifdef XLM_TOKENIZER_CHECK
         TOKENIZER_CHECK(end - i <= E->span && E->base + end > E->check_front);
 #endif
         if (E->start[end] == UNSET || cand > E->score[end]) {
@@ -1180,7 +1180,7 @@ static void relax(encoder *E, size_t pos) {
     if (!single) {
         size_t end = i + mblen;
         double cand = t->unk_score + base;
-#ifdef AXL_TOKENIZER_CHECK
+#ifdef XLM_TOKENIZER_CHECK
         TOKENIZER_CHECK(end - i <= E->span && E->base + end > E->check_front);
 #endif
         if (E->start[end] == UNSET || cand > E->score[end]) {
@@ -1191,7 +1191,7 @@ static void relax(encoder *E, size_t pos) {
     }
 }
 
-static void deliver(encoder *E, axl_token tk) {
+static void deliver(encoder *E, xlm_token tk) {
     if (E->total < E->keep && !tk_push(&E->out, tk.id, tk.begin, tk.end)) {
         E->oom = true;
         return;
@@ -1243,7 +1243,7 @@ static void carry_absorb(encoder *E, size_t a, size_t z) {
  * reaches floor stays in E->cy for the segment before. Returns the node
  * reached. */
 static size_t trace(encoder *E, size_t end, size_t floor, bool first, unk_run *run, ring *out) {
-    const axl_tokenizer *t = E->t;
+    const xlm_tokenizer *t = E->t;
     carry *c = &E->cy;
     bool merged = false;
     for (;;) {
@@ -1271,7 +1271,7 @@ static size_t trace(encoder *E, size_t end, size_t floor, bool first, unk_run *r
                 oe = c->has ? c->oe : c->first;
             }
             c->on = false;
-            if (!ring_push(out, (axl_token){id, ob, oe}))
+            if (!ring_push(out, (xlm_token){id, ob, oe}))
                 return E->oom = true, s;
             end = s;
         }
@@ -1287,14 +1287,14 @@ static size_t trace(encoder *E, size_t end, size_t floor, bool first, unk_run *r
         uint32_t ob, oe;
         if (!span_nonempty(E, s, end, &ob, &oe))
             ob = oe = E->ob[s - E->base];
-        if (!ring_push(out, (axl_token){id, ob, oe}))
+        if (!ring_push(out, (xlm_token){id, ob, oe}))
             return E->oom = true, s;
         end = s;
     }
     if (first && run->on && !merged) {
         /* The dropped run ended exactly at floor. */
         uint32_t ob = run->has ? run->ob : run->first;
-        if (!ring_push(out, (axl_token){t->unk_id, ob, run->has ? run->oe : ob}))
+        if (!ring_push(out, (xlm_token){t->unk_id, ob, run->has ? run->oe : ob}))
             E->oom = true;
     }
     if (first)
@@ -1362,10 +1362,10 @@ static void settle(encoder *E) {
         if (!E->mark[up - base])
             E->mark[up - base] = 1, live++;
     }
-#ifdef AXL_TOKENIZER_CHECK
+#ifdef XLM_TOKENIZER_CHECK
     /* The theorem's window, computed independently of `lo` above: a0 must lie
      * on the backtrace of every reached position in (front - span, front]. */
-    axl_tokenizer_check_settles++;
+    xlm_tokenizer_check_settles++;
     E->check_front = front;
     for (size_t r = front + 1 > E->span ? front + 1 - E->span : 0; r <= front; r++) {
         if (r < base || (r != base && E->start[r - base] == UNSET))
@@ -1399,7 +1399,7 @@ static void settle(encoder *E) {
     }
 }
 
-#ifdef AXL_TOKENIZER_CHECK
+#ifdef XLM_TOKENIZER_CHECK
 /* Records the lattice of a checkpointed word as the forward pass finalises
  * it: every position up to front (each edge into it has been relaxed). */
 static void check_record(encoder *E) {
@@ -1407,8 +1407,8 @@ static void check_record(encoder *E) {
         if (E->check_n == E->check_cap) {
             size_t cap = E->check_cap ? E->check_cap * 2 : 1024, bytes;
             check_pos *r;
-            if (axl_mul_overflow(cap, sizeof *r, &bytes) ||
-                !(r = axl_realloc(E->alloc, E->check_rec, bytes))) {
+            if (xlm_mul_overflow(cap, sizeof *r, &bytes) ||
+                !(r = xlm_realloc(E->alloc, E->check_rec, bytes))) {
                 E->oom = true;
                 return;
             }
@@ -1443,7 +1443,7 @@ static bool check_same(const encoder *E, size_t y) {
  * lattice (checkpoint_replay); for checkpoint 0, replayed from base alone,
  * the backtrace from node to base does (restart_same). */
 static void check_segment(encoder *E, const checkpoint *c, size_t j, size_t limit, size_t node) {
-    axl_tokenizer_check_replays++;
+    xlm_tokenizer_check_replays++;
     TOKENIZER_CHECK(E->base == c->lo && E->base + E->n >= limit);
     for (size_t y = c->lo; y < limit && y < E->base + E->n; y++) {
         size_t i = y - E->base;
@@ -1466,7 +1466,7 @@ static void check_segment(encoder *E, const checkpoint *c, size_t j, size_t limi
 
 static void free_checkpoints(encoder *E) {
     for (size_t i = 0; i < E->ncps; i++)
-        axl_free(E->alloc, E->cps[i].b);
+        xlm_free(E->alloc, E->cps[i].b);
     E->ncps = 0;
 }
 
@@ -1475,9 +1475,9 @@ static bool add_checkpoint(encoder *E, size_t f, size_t lo, size_t hi, size_t sr
                            const source *src) {
     if (E->ncps == E->cps_cap) {
         size_t cap = E->cps_cap ? E->cps_cap * 2 : 16, bytes;
-        if (axl_mul_overflow(cap, sizeof *E->cps, &bytes))
+        if (xlm_mul_overflow(cap, sizeof *E->cps, &bytes))
             return false;
-        checkpoint *c = axl_realloc(E->alloc, E->cps, bytes);
+        checkpoint *c = xlm_realloc(E->alloc, E->cps, bytes);
         if (!c)
             return false;
         E->cps = c;
@@ -1485,9 +1485,9 @@ static bool add_checkpoint(encoder *E, size_t f, size_t lo, size_t hi, size_t sr
     }
     size_t nb = hi - lo, np = nb + 1;
     size_t per = 1 + 3 * sizeof(uint32_t) + sizeof(double) + sizeof(size_t), bytes;
-    if (axl_mul_overflow(np, per, &bytes))
+    if (xlm_mul_overflow(np, per, &bytes))
         return false;
-    uint8_t *mem = axl_malloc(E->alloc, bytes);
+    uint8_t *mem = xlm_malloc(E->alloc, bytes);
     if (!mem)
         return false;
     checkpoint *c = &E->cps[E->ncps++];
@@ -1514,7 +1514,7 @@ static bool add_checkpoint(encoder *E, size_t f, size_t lo, size_t hi, size_t sr
  * nothing before it. */
 static void defer_word(encoder *E) {
     E->deferred = true;
-#ifdef AXL_TOKENIZER_CHECK
+#ifdef XLM_TOKENIZER_CHECK
     E->check_front = 0; /* checkpoints replay the lattice from their own state */
     E->check_lo = E->base;
     E->check_n = 0;
@@ -1537,7 +1537,7 @@ static void advance(encoder *E, bool final, const source *src) {
            (final || E->base + E->n - E->front >= E->span)) {
         relax(E, E->front);
         E->front += lead_len(E->b[E->front - E->base]);
-#ifdef AXL_TOKENIZER_CHECK
+#ifdef XLM_TOKENIZER_CHECK
         if (E->deferred)
             check_record(E);
 #endif
@@ -1557,7 +1557,7 @@ static void advance(encoder *E, bool final, const source *src) {
             if (E->front - E->last_cp >= SEGMENT) {
                 E->last_cp = E->front;
                 size_t lo = E->front - E->span > E->base ? E->front - E->span : E->base;
-#ifdef AXL_TOKENIZER_CHECK
+#ifdef XLM_TOKENIZER_CHECK
                 /* checkpoint_replay's premises: lo <= f, and every relax so
                  * far wrote within hi (x + span <= hi). */
                 TOKENIZER_CHECK(lo <= E->front && E->check_reach <= E->base + E->n);
@@ -1616,7 +1616,7 @@ static void finish_deferred(encoder *E) {
             relax(E, x);
             x += lead_len(E->b[x - E->base]);
         }
-#ifdef AXL_TOKENIZER_CHECK
+#ifdef XLM_TOKENIZER_CHECK
         if (!E->oom)
             check_segment(E, c, j, limit, node);
 #endif
@@ -1628,7 +1628,7 @@ static void finish_deferred(encoder *E) {
         deliver(E, r.v.v[(r.count - 1 - k) % (r.limit ? r.limit : 1)]);
     if (E->count_all && !E->oom)
         E->total += r.count - n_out;
-    axl_free(E->alloc, r.v.v);
+    xlm_free(E->alloc, r.v.v);
     free_checkpoints(E);
 }
 
@@ -1646,7 +1646,7 @@ static void word_end(encoder *E) {
 
 static void word_begin(encoder *E, const source *src) {
     E->base = E->n = E->front = 0;
-#ifdef AXL_TOKENIZER_CHECK
+#ifdef XLM_TOKENIZER_CHECK
     E->check_front = E->check_reach = E->check_n = 0;
 #endif
     E->next_settle = SETTLE_BYTES;
@@ -1665,11 +1665,11 @@ static void add_snapshot(encoder *E, const source *src) {
         return;
     if (E->nsnaps == E->snaps_cap) {
         size_t cap = E->snaps_cap * 2, bytes;
-        if (axl_mul_overflow(cap, sizeof *E->snaps, &bytes)) {
+        if (xlm_mul_overflow(cap, sizeof *E->snaps, &bytes)) {
             E->oom = true;
             return;
         }
-        snapshot *s = axl_realloc(E->alloc, E->snaps, bytes);
+        snapshot *s = xlm_realloc(E->alloc, E->snaps, bytes);
         if (!s) {
             E->oom = true;
             return;
@@ -1683,18 +1683,18 @@ static void add_snapshot(encoder *E, const source *src) {
 /* Normalizes, pre-tokenizes and segments one text: content tokens only. Keeps
  * the first `keep` tokens in *out. With count_all, *total is the exact token
  * count; otherwise encoding stops one token past `keep` (*total = keep + 1). */
-static axl_status encode_content(const axl_tokenizer *t, const axl_alloc *alloc, const char *text,
+static xlm_status encode_content(const xlm_tokenizer *t, const xlm_alloc *alloc, const char *text,
                                  size_t length, size_t keep, bool count_all, toks *out,
                                  size_t *total) {
     *out = (toks){alloc, NULL, 0, 0};
     *total = 0;
     if (length && !text)
-        return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "tokenize: NULL text");
-    if (length > AXL_MAX_TEXT_BYTES)
-        return axl_fail(AXL_ERROR_REQUEST, "tokenize: text too long");
+        return xlm_fail(XLM_ERROR_INVALID_ARGUMENT, "tokenize: NULL text");
+    if (length > XLM_MAX_TEXT_BYTES)
+        return xlm_fail(XLM_ERROR_REQUEST, "tokenize: text too long");
     const uint8_t *s = (const uint8_t *)text;
     if (!utf8_valid(s, length))
-        return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "tokenize: text is not valid UTF-8");
+        return xlm_fail(XLM_ERROR_INVALID_ARGUMENT, "tokenize: text is not valid UTF-8");
     source_in in = {t, s, length};
     encoder E = {0};
     E.t = t;
@@ -1706,8 +1706,8 @@ static axl_status encode_content(const axl_tokenizer *t, const axl_alloc *alloc,
     E.keep = keep;
     E.count_all = count_all;
     E.snaps_cap = 16;
-    E.snaps = axl_malloc(alloc, E.snaps_cap * sizeof *E.snaps);
-    E.cy.bytes = axl_malloc(alloc, t->max_piece + 1);
+    E.snaps = xlm_malloc(alloc, E.snaps_cap * sizeof *E.snaps);
+    E.cy.bytes = xlm_malloc(alloc, t->max_piece + 1);
     source S = {0}, prev;
     if (!E.snaps || !E.cy.bytes || !word_reserve(&E, 256))
         E.oom = true;
@@ -1730,73 +1730,73 @@ static axl_status encode_content(const axl_tokenizer *t, const axl_alloc *alloc,
     }
     word_end(&E);
     free_checkpoints(&E);
-    axl_free(alloc, E.cps);
-    axl_free(alloc, E.snaps);
-    axl_free(alloc, E.cy.bytes);
-#ifdef AXL_TOKENIZER_CHECK
-    axl_free(alloc, E.check_rec);
+    xlm_free(alloc, E.cps);
+    xlm_free(alloc, E.snaps);
+    xlm_free(alloc, E.cy.bytes);
+#ifdef XLM_TOKENIZER_CHECK
+    xlm_free(alloc, E.check_rec);
 #endif
-    axl_free(alloc, E.b);
-    axl_free(alloc, E.mark);
-    axl_free(alloc, E.ob);
-    axl_free(alloc, E.oe);
-    axl_free(alloc, E.id);
-    axl_free(alloc, E.score);
-    axl_free(alloc, E.start);
-    axl_free(alloc, E.path.v.v);
+    xlm_free(alloc, E.b);
+    xlm_free(alloc, E.mark);
+    xlm_free(alloc, E.ob);
+    xlm_free(alloc, E.oe);
+    xlm_free(alloc, E.id);
+    xlm_free(alloc, E.score);
+    xlm_free(alloc, E.start);
+    xlm_free(alloc, E.path.v.v);
     if (E.oom) {
-        axl_free(alloc, E.out.v);
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenize: out of memory");
+        xlm_free(alloc, E.out.v);
+        return xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "tokenize: out of memory");
     }
     *out = E.out;
     *total = E.total;
-    return AXL_OK;
+    return XLM_OK;
 }
 
 /* ---- post-processing -------------------------------------------------------- */
 
-axl_status axl_tokenizer_encode(const axl_tokenizer *t, const axl_alloc *alloc, const char *text,
+xlm_status xlm_tokenizer_encode(const xlm_tokenizer *t, const xlm_alloc *alloc, const char *text,
                                 size_t length, bool add_special, uint32_t max_tokens,
-                                bool count_all, axl_token_list *out) {
-    *out = (axl_token_list){0};
+                                bool count_all, xlm_token_list *out) {
+    *out = (xlm_token_list){0};
     if (add_special && max_tokens == 1)
-        return axl_fail(AXL_ERROR_INVALID_ARGUMENT,
+        return xlm_fail(XLM_ERROR_INVALID_ARGUMENT,
                         "tokenize: max_tokens must be at least 2 with special tokens");
     size_t extra = add_special ? 2 : 0;
     size_t budget = max_tokens ? max_tokens - extra : SIZE_MAX;
     toks c;
     size_t n;
-    axl_status s = encode_content(t, alloc, text, length, budget, count_all, &c, &n);
+    xlm_status s = encode_content(t, alloc, text, length, budget, count_all, &c, &n);
     if (s)
         return s;
     size_t keep = c.n, total = keep + extra;
-    axl_token *v = axl_malloc(alloc, (total ? total : 1) * sizeof *v);
+    xlm_token *v = xlm_malloc(alloc, (total ? total : 1) * sizeof *v);
     if (!v) {
-        axl_free(alloc, c.v);
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenize: out of memory");
+        xlm_free(alloc, c.v);
+        return xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "tokenize: out of memory");
     }
     size_t k = 0;
     if (add_special)
-        v[k++] = (axl_token){AXL_TOKEN_BOS, 0, 0};
+        v[k++] = (xlm_token){XLM_TOKEN_BOS, 0, 0};
     if (keep)
         memcpy(v + k, c.v, keep * sizeof *v);
     k += keep;
     if (add_special)
-        v[k++] = (axl_token){AXL_TOKEN_EOS, (uint32_t)length, (uint32_t)length};
-    axl_free(alloc, c.v);
+        v[k++] = (xlm_token){XLM_TOKEN_EOS, (uint32_t)length, (uint32_t)length};
+    xlm_free(alloc, c.v);
     out->tokens = v;
     out->count = total;
     out->untruncated_count = n + extra;
     out->truncated = keep < n;
-    return AXL_OK;
+    return XLM_OK;
 }
 
-axl_status axl_tokenizer_pair(const axl_alloc *alloc, const axl_token_list *a, size_t a_len,
-                              const axl_token_list *b, size_t b_len, uint32_t max_tokens,
-                              axl_token_list *out) {
-    *out = (axl_token_list){0};
+xlm_status xlm_tokenizer_pair(const xlm_alloc *alloc, const xlm_token_list *a, size_t a_len,
+                              const xlm_token_list *b, size_t b_len, uint32_t max_tokens,
+                              xlm_token_list *out) {
+    *out = (xlm_token_list){0};
     if (max_tokens && max_tokens < 4)
-        return axl_fail(AXL_ERROR_INVALID_ARGUMENT,
+        return xlm_fail(XLM_ERROR_INVALID_ARGUMENT,
                         "tokenize: max_tokens must be at least 4 for a pair");
     /* truncate_encodings, LongestFirst, on the content budget max - 4, over
      * the full lengths; neither list holds more than that budget. */
@@ -1804,52 +1804,52 @@ axl_status axl_tokenizer_pair(const axl_alloc *alloc, const axl_token_list *a, s
     size_t nx = a->untruncated_count, ny = b->untruncated_count;
     size_t n1 = nx, n2 = ny;
     if (max_tokens)
-        axl_pair_truncation(nx, ny, m, &n1, &n2);
+        xlm_pair_truncation(nx, ny, m, &n1, &n2);
     if (n1 > a->count || n2 > b->count)
-        return axl_fail(AXL_ERROR_INTERNAL, "tokenize: pair texts were not encoded to the budget");
+        return xlm_fail(XLM_ERROR_INTERNAL, "tokenize: pair texts were not encoded to the budget");
     size_t total = n1 + n2 + 4;
-    axl_token *v = axl_malloc(alloc, total * sizeof *v);
+    xlm_token *v = xlm_malloc(alloc, total * sizeof *v);
     if (!v)
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenize: out of memory");
+        return xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "tokenize: out of memory");
     size_t k = 0;
-    v[k++] = (axl_token){AXL_TOKEN_BOS, 0, 0};
+    v[k++] = (xlm_token){XLM_TOKEN_BOS, 0, 0};
     if (n1)
         memcpy(v + k, a->tokens, n1 * sizeof *v);
     k += n1;
-    v[k++] = (axl_token){AXL_TOKEN_EOS, (uint32_t)a_len, (uint32_t)a_len};
-    v[k++] = (axl_token){AXL_TOKEN_EOS, 0, 0};
+    v[k++] = (xlm_token){XLM_TOKEN_EOS, (uint32_t)a_len, (uint32_t)a_len};
+    v[k++] = (xlm_token){XLM_TOKEN_EOS, 0, 0};
     if (n2)
         memcpy(v + k, b->tokens, n2 * sizeof *v);
     k += n2;
-    v[k++] = (axl_token){AXL_TOKEN_EOS, (uint32_t)b_len, (uint32_t)b_len};
+    v[k++] = (xlm_token){XLM_TOKEN_EOS, (uint32_t)b_len, (uint32_t)b_len};
     out->tokens = v;
     out->count = total;
     out->untruncated_count = nx + ny + 4;
     out->truncated = n1 < nx || n2 < ny;
-    return AXL_OK;
+    return XLM_OK;
 }
 
-axl_status axl_tokenizer_encode_pair(const axl_tokenizer *t, const axl_alloc *alloc, const char *a,
+xlm_status xlm_tokenizer_encode_pair(const xlm_tokenizer *t, const xlm_alloc *alloc, const char *a,
                                      size_t a_len, const char *b, size_t b_len, uint32_t max_tokens,
-                                     axl_token_list *out) {
-    *out = (axl_token_list){0};
+                                     xlm_token_list *out) {
+    *out = (xlm_token_list){0};
     if (max_tokens && max_tokens < 4)
-        return axl_fail(AXL_ERROR_INVALID_ARGUMENT,
+        return xlm_fail(XLM_ERROR_INVALID_ARGUMENT,
                         "tokenize: max_tokens must be at least 4 for a pair");
     /* longest_first compares the full lengths, so both texts are counted to
      * the end; neither keeps more than the content budget. */
     size_t m = max_tokens ? (size_t)max_tokens - 4 : SIZE_MAX;
     toks x, y;
     size_t nx, ny;
-    axl_status s = encode_content(t, alloc, a, a_len, m, true, &x, &nx);
+    xlm_status s = encode_content(t, alloc, a, a_len, m, true, &x, &nx);
     if (s)
         return s;
     s = encode_content(t, alloc, b, b_len, m, true, &y, &ny);
     if (!s) {
-        axl_token_list la = {x.v, x.n, nx, x.n < nx}, lb = {y.v, y.n, ny, y.n < ny};
-        s = axl_tokenizer_pair(alloc, &la, a_len, &lb, b_len, max_tokens, out);
-        axl_free(alloc, y.v);
+        xlm_token_list la = {x.v, x.n, nx, x.n < nx}, lb = {y.v, y.n, ny, y.n < ny};
+        s = xlm_tokenizer_pair(alloc, &la, a_len, &lb, b_len, max_tokens, out);
+        xlm_free(alloc, y.v);
     }
-    axl_free(alloc, x.v);
+    xlm_free(alloc, x.v);
     return s;
 }

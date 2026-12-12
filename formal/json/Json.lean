@@ -1,7 +1,7 @@
 /-
 Bounds checks of the strict JSON parser (src/core/json.c): the closing-quote
 scan, UTF-8 validation and encoding (src/core/bounds.c), and the allocation
-size guard axl_mul_overflow (src/core/foundation.c).
+size guard xlm_mul_overflow (src/core/foundation.c).
 
 * Tables (`decide`): JsonData.lean is exported from the C functions by
   formal/json/driver.c. The UTF-8 rows summarise exhaustive scans run by the
@@ -10,9 +10,9 @@ size guard axl_mul_overflow (src/core/foundation.c).
   summary equals Unicode's Table 3-7.
 * General theorems: the scan never passes the end of its input; the
   decoding loop of parse_string_raw, built from the exported step
-  (axl_json_string_step), never reads past the closing quote and never
+  (xlm_json_string_step), never reads past the closing quote and never
   outgrows the buffer it allocates. parse_number's grammar is the exported
-  transition function (axl_json_number_next), checked against RFC 8259 for
+  transition function (xlm_json_number_next), checked against RFC 8259 for
   every state and byte; its scan loop is modelled and checked against the
   exported scans; an accepted number holds at most one '.', so its copy fits
   the 420-byte buffer. The copy loop itself is pinned by source-map.json.
@@ -20,12 +20,12 @@ size guard axl_mul_overflow (src/core/foundation.c).
 import JsonData
 set_option maxRecDepth 100000
 set_option maxHeartbeats 4000000
-namespace AxlJson
+namespace XlmJson
 
 def b2n (b : Bool) : Nat := if b then 1 else 0
 def maxU : Nat := 18446744073709551615  -- SIZE_MAX on the 64-bit targets (sizeBits)
 
-/-! Closing-quote scan (axl_json_string_end). Bytes: 34 '"', 92 '\\'. -/
+/-! Closing-quote scan (xlm_json_string_end). Bytes: 34 '"', 92 '\\'. -/
 
 /-- Offset of the first unescaped quote of s, or its length. A backslash
 skips the next byte; a final backslash ends the input. -/
@@ -96,7 +96,7 @@ theorem strEnd_quote : ∀ (n : Nat) (s : List Nat), s.length ≤ n →
             (by simp only [List.length_cons]; omega)
           simpa using this
 
-/-! UTF-8 validation (axl_utf8_valid): Unicode 17.0 Table 3-7, well-formed
+/-! UTF-8 validation (xlm_utf8_valid): Unicode 17.0 Table 3-7, well-formed
 byte sequences. Row: lead byte, length (0 ill-formed, 1 ASCII), accepted
 range of the second byte. -/
 
@@ -121,7 +121,7 @@ continuation bytes), and it never returns more than the bytes available. -/
 theorem utf8ScanTable : utf8ScanRows.map (List.take 2) = [[1, 0], [2, 0], [3, 0], [4, 0]] ∧
     utf8ScanRows.all (fun r => r[2]! ≤ r[0]!) = true := by decide
 
-/-! UTF-8 encoding (axl_utf8_put). -/
+/-! UTF-8 encoding (xlm_utf8_put). -/
 
 def putLen (cp : Nat) : Nat :=
   if cp < 0x80 then 1 else if cp < 0x800 then 2 else if cp < 0x10000 then 3 else 4
@@ -136,7 +136,7 @@ theorem putLen_bmp (cp : Nat) (h : cp < 0x10000) : putLen cp ≤ 3 := by
   unfold putLen; split <;> (try split) <;> (try split) <;> omega
 
 /-! The decoder of parse_string_raw. It allocates the body length q - s plus
-one byte (q from axl_json_string_end), then repeats axl_json_string_step
+one byte (q from xlm_json_string_end), then repeats xlm_json_string_step
 until the next byte is the quote. stringStepRows exports the step over five
 input families (driver.c); bytes after the input are '0' (48) and 0x80 so that
 a missing length check shows up as a step longer than avail. -/
@@ -285,9 +285,9 @@ theorem decode_within (steps : List (List Nat × Nat)) (rest : List Nat)
   have hw := written_le steps fun st hst => (h st hst).2
   constructor <;> omega
 
-/-! The number grammar of parse_number: axl_json_number_next (exported for
-every state and byte), axl_json_number_status, and the scan loop
-axl_json_number_scan. States: 0 start, 1 '-', 2 integer "0", 3 integer
+/-! The number grammar of parse_number: xlm_json_number_next (exported for
+every state and byte), xlm_json_number_status, and the scan loop
+xlm_json_number_scan. States: 0 start, 1 '-', 2 integer "0", 3 integer
 [1-9][0-9]*, 4 '.', 5 fraction digits, 6 'e' or 'E', 7 exponent sign,
 8 exponent digits; 9 stops. Bytes: 43 '+', 45 '-', 46 '.', 48..57 digits,
 69 'E', 101 'e'. -/
@@ -315,7 +315,7 @@ def specNext (s c : Nat) : Nat :=
 def specStatus (s : Nat) : Nat :=
   if s = 2 ∨ s = 3 ∨ s = 5 ∨ s = 8 then 0 else if s = 4 then 2 else if s = 6 ∨ s = 7 then 3 else 1
 
-/-- axl_json_number_scan: run the transition function until it stops or the
+/-- xlm_json_number_scan: run the transition function until it stops or the
 input ends. Result: length accepted, final state. -/
 def scan (s : Nat) : List Nat → Nat × Nat
   | [] => (0, s)
@@ -421,7 +421,7 @@ theorem number_fits (len dots dpl : Nat) (hlen : len ≤ 400) (hdots : dots ≤ 
   have : dots = 0 ∨ dots = 1 := by omega
   rcases this with h | h <;> subst h <;> omega
 
-/-- The copy of whatever axl_json_number_scan accepts fits the buffer. -/
+/-- The copy of whatever xlm_json_number_scan accepts fits the buffer. -/
 theorem number_copy_fits (xs : List Nat) (dpl : Nat) (hb : ∀ c ∈ xs, c < 256)
     (hlen : (scan 0 xs).1 ≤ 400) (hdpl : dpl ≤ 8) :
     (scan 0 xs).1 - (xs.take (scan 0 xs).1).count 46 + (xs.take (scan 0 xs).1).count 46 * dpl + 1
@@ -432,7 +432,7 @@ theorem number_copy_fits (xs : List Nat) (dpl : Nat) (hb : ∀ c ∈ xs, c < 256
     omega
   exact number_fits _ _ _ hlen (number_dots xs hb) hin hdpl
 
-/-! axl_mul_overflow (size_t count * size), the guard of axl_calloc and of
+/-! xlm_mul_overflow (size_t count * size), the guard of xlm_calloc and of
 the parser's growable vectors. -/
 
 def overflows (a b : Nat) : Bool := b != 0 && decide (a > maxU / b)
@@ -447,7 +447,7 @@ theorem mulOverflowTable : mulOverflowRows.all (fun r => r.length == 4 &&
     r[2]! == b2n (overflows r[0]! r[1]!) && r[3]! == (if overflows r[0]! r[1]! then 0 else r[0]! * r[1]!)) = true := by
   decide
 
-/-- When axl_mul_overflow reports no overflow, the product fits in size_t. -/
+/-- When xlm_mul_overflow reports no overflow, the product fits in size_t. -/
 theorem mul_fits (a b : Nat) (h : overflows a b = false) : a * b ≤ maxU := by
   simp only [overflows, Bool.and_eq_false_iff, bne_eq_false_iff_eq, decide_eq_false_iff_not,
     Nat.not_lt] at h
@@ -485,4 +485,4 @@ theorem mul_fits (a b : Nat) (h : overflows a b = false) : a * b ≤ maxU := by
 #print axioms mulOverflowCoverage
 #print axioms mulOverflowTable
 #print axioms mul_fits
-end AxlJson
+end XlmJson

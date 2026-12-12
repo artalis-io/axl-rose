@@ -50,7 +50,7 @@ static uint32_t decode_prev(const uint8_t *text, size_t *i) {
     return decode_next(text, &j);
 }
 
-static size_t range_find(const axl_grapheme_range *r, size_t n, uint32_t c) {
+static size_t range_find(const xlm_grapheme_range *r, size_t n, uint32_t c) {
     size_t lo = 0, hi = n;
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
@@ -68,26 +68,26 @@ static size_t range_find(const axl_grapheme_range *r, size_t n, uint32_t c) {
 static int category(uint32_t c) {
     if (c <= 0x7E) {
         if (c >= 0x20)
-            return AXL_GC_Any;
-        return c == '\n' ? AXL_GC_LF : c == '\r' ? AXL_GC_CR : AXL_GC_Control;
+            return XLM_GC_Any;
+        return c == '\n' ? XLM_GC_LF : c == '\r' ? XLM_GC_CR : XLM_GC_Control;
     }
-    size_t n = sizeof axl_gcb_ranges / sizeof axl_gcb_ranges[0];
-    size_t k = range_find(axl_gcb_ranges, n, c);
-    return k == n ? AXL_GC_Any : axl_gcb_cats[k];
+    size_t n = sizeof xlm_gcb_ranges / sizeof xlm_gcb_ranges[0];
+    size_t k = range_find(xlm_gcb_ranges, n, c);
+    return k == n ? XLM_GC_Any : xlm_gcb_cats[k];
 }
 
 static bool is_incb_extend(uint32_t c) {
-    size_t n = sizeof axl_incb_extend_ranges / sizeof axl_incb_extend_ranges[0];
-    return range_find(axl_incb_extend_ranges, n, c) != n;
+    size_t n = sizeof xlm_incb_extend_ranges / sizeof xlm_incb_extend_ranges[0];
+    return range_find(xlm_incb_extend_ranges, n, c) != n;
 }
 
 static bool is_incb_linker(uint32_t c) {
-    size_t lo = 0, hi = sizeof axl_incb_linkers / sizeof axl_incb_linkers[0];
+    size_t lo = 0, hi = sizeof xlm_incb_linkers / sizeof xlm_incb_linkers[0];
     while (lo < hi) {
         size_t mid = lo + (hi - lo) / 2;
-        if (axl_incb_linkers[mid] == c)
+        if (xlm_incb_linkers[mid] == c)
             return true;
-        if (axl_incb_linkers[mid] < c)
+        if (xlm_incb_linkers[mid] < c)
             lo = mid + 1;
         else
             hi = mid;
@@ -99,30 +99,30 @@ enum { PAIR_NOT_BREAK, PAIR_BREAK, PAIR_EXTENDED, PAIR_INCB, PAIR_REGIONAL, PAIR
 
 /* check_pair() from grapheme.rs, same arm order. */
 static int check_pair(int before, int after) {
-    if (before == AXL_GC_CR && after == AXL_GC_LF)
+    if (before == XLM_GC_CR && after == XLM_GC_LF)
         return PAIR_NOT_BREAK; /* GB3 */
-    if (before == AXL_GC_Control || before == AXL_GC_CR || before == AXL_GC_LF)
+    if (before == XLM_GC_Control || before == XLM_GC_CR || before == XLM_GC_LF)
         return PAIR_BREAK; /* GB4 */
-    if (after == AXL_GC_Control || after == AXL_GC_CR || after == AXL_GC_LF)
+    if (after == XLM_GC_Control || after == XLM_GC_CR || after == XLM_GC_LF)
         return PAIR_BREAK; /* GB5 */
-    if (before == AXL_GC_L &&
-        (after == AXL_GC_L || after == AXL_GC_V || after == AXL_GC_LV || after == AXL_GC_LVT))
+    if (before == XLM_GC_L &&
+        (after == XLM_GC_L || after == XLM_GC_V || after == XLM_GC_LV || after == XLM_GC_LVT))
         return PAIR_NOT_BREAK; /* GB6 */
-    if ((before == AXL_GC_LV || before == AXL_GC_V) && (after == AXL_GC_V || after == AXL_GC_T))
+    if ((before == XLM_GC_LV || before == XLM_GC_V) && (after == XLM_GC_V || after == XLM_GC_T))
         return PAIR_NOT_BREAK; /* GB7 */
-    if ((before == AXL_GC_LVT || before == AXL_GC_T) && after == AXL_GC_T)
+    if ((before == XLM_GC_LVT || before == XLM_GC_T) && after == XLM_GC_T)
         return PAIR_NOT_BREAK; /* GB8 */
-    if (after == AXL_GC_Extend || after == AXL_GC_ZWJ)
+    if (after == XLM_GC_Extend || after == XLM_GC_ZWJ)
         return PAIR_NOT_BREAK; /* GB9 */
-    if (after == AXL_GC_SpacingMark)
+    if (after == XLM_GC_SpacingMark)
         return PAIR_EXTENDED; /* GB9a */
-    if (before == AXL_GC_Prepend)
+    if (before == XLM_GC_Prepend)
         return PAIR_EXTENDED; /* GB9b */
-    if (after == AXL_GC_InCB_Consonant)
+    if (after == XLM_GC_InCB_Consonant)
         return PAIR_INCB; /* GB9c */
-    if (before == AXL_GC_ZWJ && after == AXL_GC_Extended_Pictographic)
+    if (before == XLM_GC_ZWJ && after == XLM_GC_Extended_Pictographic)
         return PAIR_EMOJI; /* GB11 */
-    if (before == AXL_GC_Regional_Indicator && after == AXL_GC_Regional_Indicator)
+    if (before == XLM_GC_Regional_Indicator && after == XLM_GC_Regional_Indicator)
         return PAIR_REGIONAL; /* GB12, GB13 */
     return PAIR_BREAK;        /* GB999 */
 }
@@ -140,7 +140,7 @@ static bool incb_break(const uint8_t *text, size_t end) {
         if (is_incb_linker(c))
             linkers++;
         else if (!is_incb_extend(c))
-            return !(linkers > 0 && category(c) == AXL_GC_InCB_Consonant);
+            return !(linkers > 0 && category(c) == XLM_GC_InCB_Consonant);
     }
     return true; /* start of text */
 }
@@ -151,13 +151,13 @@ static bool emoji_break(const uint8_t *text, size_t end) {
     size_t i = end;
     if (i == 0)
         return true;
-    if (category(decode_prev(text, &i)) != AXL_GC_ZWJ)
+    if (category(decode_prev(text, &i)) != XLM_GC_ZWJ)
         return true;
     while (i > 0) {
         int cat = category(decode_prev(text, &i));
-        if (cat == AXL_GC_Extended_Pictographic)
+        if (cat == XLM_GC_Extended_Pictographic)
             return false;
-        if (cat != AXL_GC_Extend)
+        if (cat != XLM_GC_Extend)
             return true;
     }
     return true;
@@ -179,11 +179,11 @@ static bool emoji_break(const uint8_t *text, size_t end) {
  *     control or at the start of text, both of which end the scan with the
  *     same answer the crate gives.
  */
-size_t axl_grapheme_next(const uint8_t *text, size_t length, size_t pos) {
+size_t xlm_grapheme_next(const uint8_t *text, size_t length, size_t pos) {
     size_t offset = pos;
     uint32_t ch = decode_next(text, &offset);
     int before = category(ch);
-    size_t ris = before == AXL_GC_Regional_Indicator ? 1 : 0;
+    size_t ris = before == XLM_GC_Regional_Indicator ? 1 : 0;
     while (offset < length) {
         size_t next = offset;
         ch = decode_next(text, &next);
@@ -213,7 +213,7 @@ size_t axl_grapheme_next(const uint8_t *text, size_t length, size_t pos) {
             return offset;
         offset = next;
         before = after;
-        ris = after == AXL_GC_Regional_Indicator ? ris + 1 : 0;
+        ris = after == XLM_GC_Regional_Indicator ? ris + 1 : 0;
     }
     return length;
 }

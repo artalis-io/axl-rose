@@ -1,1 +1,0 @@
-[{"function":"axl_map_file","linkage":"external","evidence":"definition","permissions":[{"parameter":1,"permission":"exclusive"}],"effects":[{"write":1}],"result":{"scalar":true}}]

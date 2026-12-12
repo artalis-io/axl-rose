@@ -1,0 +1,17 @@
+# Exported symbols of the shared library: exactly the XLM_API functions in
+# include/xlm.h (tools/check_exports.py verifies both). ABI major version 1.
+xlm_api_version
+xlm_embed
+xlm_embeddings_free
+xlm_last_error
+xlm_model_free
+xlm_model_get_info
+xlm_model_load
+xlm_rerank
+xlm_session_create
+xlm_session_free
+xlm_session_kernels
+xlm_status_string
+xlm_tokenize
+xlm_tokens_free
+xlm_version

@@ -11,23 +11,23 @@
 #include "internal.h"
 
 typedef struct {
-    axl_arena *arena;
+    xlm_arena *arena;
     const unsigned char *p, *begin, *end;
     const char *what;
     int depth;
-    axl_status status;
+    xlm_status status;
 } parser;
 
-static axl_json *fail(parser *ps, const char *msg) {
-    if (ps->status == AXL_OK)
-        ps->status = axl_fail(AXL_ERROR_MODEL, "%s: JSON %s at byte %zu", ps->what, msg,
+static xlm_json *fail(parser *ps, const char *msg) {
+    if (ps->status == XLM_OK)
+        ps->status = xlm_fail(XLM_ERROR_MODEL, "%s: JSON %s at byte %zu", ps->what, msg,
                               (size_t)(ps->p - ps->begin));
     return NULL;
 }
 
-static axl_json *oom(parser *ps) {
-    if (ps->status == AXL_OK)
-        ps->status = axl_fail(AXL_ERROR_OUT_OF_MEMORY, "%s: out of memory parsing JSON", ps->what);
+static xlm_json *oom(parser *ps) {
+    if (ps->status == XLM_OK)
+        ps->status = xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "%s: out of memory parsing JSON", ps->what);
     return NULL;
 }
 
@@ -51,8 +51,8 @@ static int take(parser *ps, unsigned char c) {
     return 0;
 }
 
-static axl_json *node(parser *ps, axl_json_kind kind) {
-    axl_json *v = axl_arena_alloc(ps->arena, sizeof *v, _Alignof(axl_json));
+static xlm_json *node(parser *ps, xlm_json_kind kind) {
+    xlm_json *v = xlm_arena_alloc(ps->arena, sizeof *v, _Alignof(xlm_json));
     if (!v)
         return oom(ps);
     memset(v, 0, sizeof *v);
@@ -62,8 +62,8 @@ static axl_json *node(parser *ps, axl_json_kind kind) {
 
 /* Parses a string starting after the opening quote. Decoded output is never
  * longer than the encoded input, so one allocation of the raw span suffices:
- * each axl_json_string_step consumes at least the bytes it writes and never
- * crosses the closing quote that axl_json_string_end found (formal/json). */
+ * each xlm_json_string_step consumes at least the bytes it writes and never
+ * crosses the closing quote that xlm_json_string_end found (formal/json). */
 static int parse_string_raw(parser *ps, const char **out, size_t *out_len) {
     static const char *const why[] = {
         "",
@@ -76,17 +76,17 @@ static int parse_string_raw(parser *ps, const char **out, size_t *out_len) {
         "invalid UTF-8 in string",
     };
     const unsigned char *s = ps->p;
-    const unsigned char *q = s + axl_json_string_end(s, (size_t)(ps->end - s));
+    const unsigned char *q = s + xlm_json_string_end(s, (size_t)(ps->end - s));
     if (q == ps->end)
         return fail(ps, "unterminated string"), 0;
-    unsigned char *buf = axl_arena_alloc(ps->arena, (size_t)(q - s) + 1, 1);
+    unsigned char *buf = xlm_arena_alloc(ps->arena, (size_t)(q - s) + 1, 1);
     if (!buf)
         return oom(ps), 0;
     size_t n = 0;
     while (ps->p < ps->end && *ps->p != '"') {
         size_t used, made;
-        int e = axl_json_string_step(ps->p, (size_t)(ps->end - ps->p), buf + n, &used, &made);
-        if (e != AXL_JSON_STR_OK)
+        int e = xlm_json_string_step(ps->p, (size_t)(ps->end - ps->p), buf + n, &used, &made);
+        if (e != XLM_JSON_STR_OK)
             return fail(ps, why[e]), 0;
         n += made;
         ps->p += used;
@@ -98,18 +98,18 @@ static int parse_string_raw(parser *ps, const char **out, size_t *out_len) {
     return 1;
 }
 
-static axl_json *parse_number(parser *ps) {
+static xlm_json *parse_number(parser *ps) {
     static const char *const why[] = {"", "bad number", "bad fraction", "bad exponent"};
     const unsigned char *s = ps->p;
     size_t len;
-    int st = axl_json_number_scan(s, (size_t)(ps->end - s), &len);
-    if (st != AXL_JSON_NUM_OK)
+    int st = xlm_json_number_scan(s, (size_t)(ps->end - s), &len);
+    if (st != XLM_JSON_NUM_OK)
         return fail(ps, why[st]);
     const unsigned char *q = s + len;
     if (len > 400)
         return fail(ps, "number too long");
     /* strtod honours LC_NUMERIC; substitute the current decimal point so the
-     * result is locale-independent (axl_json_number_scan validated it). */
+     * result is locale-independent (xlm_json_number_scan validated it). */
     char buf[420];
     const char *dp = localeconv()->decimal_point;
     size_t dpl = dp && *dp ? strlen(dp) : 1, n = 0;
@@ -127,7 +127,7 @@ static axl_json *parse_number(parser *ps) {
     double v = strtod(buf, &endp);
     if (*endp != 0 || !isfinite(v))
         return fail(ps, "number out of range");
-    axl_json *j = node(ps, AXL_JSON_NUMBER);
+    xlm_json *j = node(ps, XLM_JSON_NUMBER);
     if (!j)
         return NULL;
     j->u.number = v;
@@ -135,7 +135,7 @@ static axl_json *parse_number(parser *ps) {
     return j;
 }
 
-static axl_json *parse_value(parser *ps);
+static xlm_json *parse_value(parser *ps);
 
 /* Growable pointer vector built on the general allocator, copied into the
  * arena when complete (keeps large arrays like the 250k vocabulary compact). */
@@ -147,9 +147,9 @@ typedef struct {
 static int vec_push(parser *ps, vec *v, const void *item) {
     if (v->count == v->cap) {
         size_t cap = v->cap ? v->cap * 2 : 8, bytes;
-        if (axl_mul_overflow(cap, v->elem, &bytes))
+        if (xlm_mul_overflow(cap, v->elem, &bytes))
             return oom(ps), 0;
-        void *n = axl_realloc(ps->arena->alloc, v->items, bytes);
+        void *n = xlm_realloc(ps->arena->alloc, v->items, bytes);
         if (!n)
             return oom(ps), 0;
         v->items = n;
@@ -163,28 +163,28 @@ static int vec_push(parser *ps, vec *v, const void *item) {
 static void *vec_finish(parser *ps, vec *v) {
     void *out = NULL;
     if (v->count) {
-        out = axl_arena_alloc(ps->arena, v->count * v->elem, 16);
+        out = xlm_arena_alloc(ps->arena, v->count * v->elem, 16);
         if (out)
             memcpy(out, v->items, v->count * v->elem);
         else
             oom(ps);
     }
-    axl_free(ps->arena->alloc, v->items);
+    xlm_free(ps->arena->alloc, v->items);
     v->items = NULL;
     return out;
 }
 
-static axl_json *parse_array(parser *ps) {
+static xlm_json *parse_array(parser *ps) {
     take(ps, '[');
-    axl_json *a = node(ps, AXL_JSON_ARRAY);
+    xlm_json *a = node(ps, XLM_JSON_ARRAY);
     if (!a)
         return NULL;
-    vec v = {NULL, 0, 0, sizeof(axl_json *)};
+    vec v = {NULL, 0, 0, sizeof(xlm_json *)};
     skip_ws(ps);
     if (take(ps, ']'))
         return a;
     for (;;) {
-        axl_json *item = parse_value(ps);
+        xlm_json *item = parse_value(ps);
         if (!item || !vec_push(ps, &v, &item))
             goto err;
         skip_ws(ps);
@@ -203,12 +203,12 @@ static axl_json *parse_array(parser *ps) {
     a->u.array.items = vec_finish(ps, &v);
     return ps->status ? NULL : a;
 err:
-    axl_free(ps->arena->alloc, v.items);
+    xlm_free(ps->arena->alloc, v.items);
     return NULL;
 }
 
 static int key_cmp(const void *a, const void *b) {
-    const axl_json_member *x = a, *y = b;
+    const xlm_json_member *x = a, *y = b;
     size_t n = x->key_length < y->key_length ? x->key_length : y->key_length;
     int c = memcmp(x->key, y->key, n);
     return c ? c : (x->key_length > y->key_length) - (x->key_length < y->key_length);
@@ -216,8 +216,8 @@ static int key_cmp(const void *a, const void *b) {
 
 /* 1 if two of the members share a key, 0 if none do, -1 out of memory
  * (sorted copy; member order is preserved in the tree). */
-static int duplicate_key(parser *ps, const axl_json_member *members, size_t count) {
-    axl_json_member *tmp = axl_calloc(ps->arena->alloc, count, sizeof *tmp);
+static int duplicate_key(parser *ps, const xlm_json_member *members, size_t count) {
+    xlm_json_member *tmp = xlm_calloc(ps->arena->alloc, count, sizeof *tmp);
     if (!tmp)
         return oom(ps), -1;
     memcpy(tmp, members, count * sizeof *tmp);
@@ -225,16 +225,16 @@ static int duplicate_key(parser *ps, const axl_json_member *members, size_t coun
     int dup = 0;
     for (size_t i = 1; i < count && !dup; i++)
         dup = !key_cmp(&tmp[i - 1], &tmp[i]);
-    axl_free(ps->arena->alloc, tmp);
+    xlm_free(ps->arena->alloc, tmp);
     return dup;
 }
 
-static axl_json *parse_object(parser *ps) {
+static xlm_json *parse_object(parser *ps) {
     take(ps, '{');
-    axl_json *o = node(ps, AXL_JSON_OBJECT);
+    xlm_json *o = node(ps, XLM_JSON_OBJECT);
     if (!o)
         return NULL;
-    vec v = {NULL, 0, 0, sizeof(axl_json_member)};
+    vec v = {NULL, 0, 0, sizeof(xlm_json_member)};
     skip_ws(ps);
     if (take(ps, '}'))
         return o;
@@ -244,7 +244,7 @@ static axl_json *parse_object(parser *ps) {
             fail(ps, "expected object key");
             goto err;
         }
-        axl_json_member m;
+        xlm_json_member m;
         if (!parse_string_raw(ps, &m.key, &m.key_length))
             goto err;
         skip_ws(ps);
@@ -278,7 +278,7 @@ static axl_json *parse_object(parser *ps) {
     o->u.object.members = vec_finish(ps, &v);
     return ps->status ? NULL : o;
 err:
-    axl_free(ps->arena->alloc, v.items);
+    xlm_free(ps->arena->alloc, v.items);
     return NULL;
 }
 
@@ -290,13 +290,13 @@ static int literal(parser *ps, const char *lit) {
     return 1;
 }
 
-static axl_json *parse_value(parser *ps) {
+static xlm_json *parse_value(parser *ps) {
     skip_ws(ps);
     if (ps->p >= ps->end)
         return fail(ps, "unexpected end");
-    if (++ps->depth > AXL_JSON_MAX_DEPTH)
+    if (++ps->depth > XLM_JSON_MAX_DEPTH)
         return fail(ps, "nesting too deep");
-    axl_json *v;
+    xlm_json *v;
     switch (*ps->p) {
     case '{':
         v = parse_object(ps);
@@ -306,19 +306,19 @@ static axl_json *parse_value(parser *ps) {
         break;
     case '"': {
         take(ps, '"');
-        v = node(ps, AXL_JSON_STRING);
+        v = node(ps, XLM_JSON_STRING);
         if (v && !parse_string_raw(ps, &v->u.string.data, &v->u.string.length))
             v = NULL;
         break;
     }
     case 't':
-        v = literal(ps, "true") ? node(ps, AXL_JSON_TRUE) : fail(ps, "bad literal");
+        v = literal(ps, "true") ? node(ps, XLM_JSON_TRUE) : fail(ps, "bad literal");
         break;
     case 'f':
-        v = literal(ps, "false") ? node(ps, AXL_JSON_FALSE) : fail(ps, "bad literal");
+        v = literal(ps, "false") ? node(ps, XLM_JSON_FALSE) : fail(ps, "bad literal");
         break;
     case 'n':
-        v = literal(ps, "null") ? node(ps, AXL_JSON_NULL) : fail(ps, "bad literal");
+        v = literal(ps, "null") ? node(ps, XLM_JSON_NULL) : fail(ps, "bad literal");
         break;
     default:
         v = parse_number(ps);
@@ -328,8 +328,8 @@ static axl_json *parse_value(parser *ps) {
     return v;
 }
 
-axl_status axl_json_parse(axl_arena *arena, const char *text, size_t length, const char *what,
-                          axl_json **out) {
+xlm_status xlm_json_parse(xlm_arena *arena, const char *text, size_t length, const char *what,
+                          xlm_json **out) {
     *out = NULL;
     parser ps = {arena,
                  (const unsigned char *)text,
@@ -337,40 +337,40 @@ axl_status axl_json_parse(axl_arena *arena, const char *text, size_t length, con
                  (const unsigned char *)text + length,
                  what,
                  0,
-                 AXL_OK};
+                 XLM_OK};
     /* A UTF-8 byte order mark is not JSON; reject rather than guess. */
-    axl_json *v = parse_value(&ps);
+    xlm_json *v = parse_value(&ps);
     if (v) {
         skip_ws(&ps);
         if (ps.p != ps.end)
             v = fail(&ps, "trailing data");
     }
     if (!v)
-        return ps.status ? ps.status : axl_fail(AXL_ERROR_MODEL, "%s: invalid JSON", what);
+        return ps.status ? ps.status : xlm_fail(XLM_ERROR_MODEL, "%s: invalid JSON", what);
     *out = v;
-    return AXL_OK;
+    return XLM_OK;
 }
 
-const axl_json *axl_json_get(const axl_json *obj, const char *key) {
-    if (!obj || obj->kind != AXL_JSON_OBJECT)
+const xlm_json *xlm_json_get(const xlm_json *obj, const char *key) {
+    if (!obj || obj->kind != XLM_JSON_OBJECT)
         return NULL;
     size_t n = strlen(key);
     for (size_t i = 0; i < obj->u.object.count; i++) {
-        const axl_json_member *m = &obj->u.object.members[i];
+        const xlm_json_member *m = &obj->u.object.members[i];
         if (m->key_length == n && !memcmp(m->key, key, n))
             return m->value;
     }
     return NULL;
 }
 
-bool axl_json_is_string(const axl_json *v, const char *literal_) {
+bool xlm_json_is_string(const xlm_json *v, const char *literal_) {
     size_t n = strlen(literal_);
-    return v && v->kind == AXL_JSON_STRING && v->u.string.length == n &&
+    return v && v->kind == XLM_JSON_STRING && v->u.string.length == n &&
            !memcmp(v->u.string.data, literal_, n);
 }
 
-bool axl_json_u64(const axl_json *v, uint64_t *out) {
-    if (!v || v->kind != AXL_JSON_NUMBER)
+bool xlm_json_u64(const xlm_json *v, uint64_t *out) {
+    if (!v || v->kind != XLM_JSON_NUMBER)
         return false;
     double d = v->u.number;
     if (!(d >= 0) || d > 9007199254740992.0 || d != floor(d))

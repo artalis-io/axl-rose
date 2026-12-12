@@ -2,7 +2,7 @@
  * CBMC harnesses for json.c's control flow, one function at a time.
  *
  * Each check_* entry runs one parser function on an input of at most
- * AXL_CBMC_LEN nondeterministic bytes, from a nondeterministic cursor and
+ * XLM_CBMC_LEN nondeterministic bytes, from a nondeterministic cursor and
  * with every allocation free to fail. CBMC checks that every pointer the
  * function forms stays within its object or one past it, that every read and
  * write is in bounds, that no arithmetic wraps, that every allocation it
@@ -10,11 +10,11 @@
  * unwound. Each entry then asserts the parser contract:
  *
  *   on return begin <= old p <= p <= end, and a NULL (or 0) result has set
- *   ps->status while a non-NULL one has left it AXL_OK.
+ *   ps->status while a non-NULL one has left it XLM_OK.
  *
  * Every function of json.c's parser is checked: skip_ws, at_end, take,
  * literal, parse_string_raw, parse_number, parse_value, parse_array,
- * parse_object, duplicate_key, vec_push, vec_finish and axl_json_parse (and
+ * parse_object, duplicate_key, vec_push, vec_finish and xlm_json_parse (and
  * fail, which reads the cursor in each). A function's callees, checked on
  * their own, are replaced (goto-instrument --replace-calls) by contract_*
  * stubs that do anything their contract allows: that is how recursion is cut
@@ -29,7 +29,7 @@
  * library's code. The three functions of bounds.c that json.c calls are
  * stubs returning anything the Lean proofs of formal/json allow (strEnd_le,
  * strEnd_quote, stringStepTable, decode_within, scan_le, number_dots). The C
- * library calls (localeconv, strtod, qsort) and axl_fail's message
+ * library calls (localeconv, strtod, qsort) and xlm_fail's message
  * formatting are modelled.
  * Copyright 2026 Artalis. Licensed under the Apache License, Version 2.0.
  */
@@ -40,8 +40,8 @@
 #define isfinite(x) __CPROVER_isfinited(x)
 #include "json.c"
 
-#ifndef AXL_CBMC_LEN
-#define AXL_CBMC_LEN 3
+#ifndef XLM_CBMC_LEN
+#define XLM_CBMC_LEN 3
 #endif
 
 size_t nondet_size(void);
@@ -56,7 +56,7 @@ _Bool nondet_bool(void);
 static const unsigned char *closing;
 
 /* strEnd_le: at most n. strEnd_quote: below n, the byte there is '"'. */
-size_t axl_json_string_end(const unsigned char *s, size_t n) {
+size_t xlm_json_string_end(const unsigned char *s, size_t n) {
     size_t k = nondet_size();
     __CPROVER_assume(k <= n);
     if (k < n)
@@ -68,11 +68,11 @@ size_t axl_json_string_end(const unsigned char *s, size_t n) {
 /* Any status. On success: 1 <= used <= avail, made <= used and made <= 4
  * (stringStepTable), and the step does not cross the closing quote
  * (decode_within: the steps' bytes sum to at most strEnd). */
-int axl_json_string_step(const unsigned char *p, size_t avail, unsigned char out[4], size_t *used,
+int xlm_json_string_step(const unsigned char *p, size_t avail, unsigned char out[4], size_t *used,
                          size_t *made) {
     int e = nondet_int();
-    __CPROVER_assume(e >= AXL_JSON_STR_OK && e <= AXL_JSON_STR_BAD_UTF8);
-    if (e != AXL_JSON_STR_OK)
+    __CPROVER_assume(e >= XLM_JSON_STR_OK && e <= XLM_JSON_STR_BAD_UTF8);
+    if (e != XLM_JSON_STR_OK)
         return e;
     size_t u = nondet_size(), m = nondet_size();
     __CPROVER_assume(u >= 1 && u <= avail && m <= u && m <= 4);
@@ -86,9 +86,9 @@ int axl_json_string_step(const unsigned char *p, size_t avail, unsigned char out
 
 /* Any status and length with scan_le (len <= avail) and number_dots (at
  * most one '.' among the first len bytes). */
-int axl_json_number_scan(const unsigned char *p, size_t avail, size_t *len) {
+int xlm_json_number_scan(const unsigned char *p, size_t avail, size_t *len) {
     int st = nondet_int();
-    __CPROVER_assume(st >= AXL_JSON_NUM_OK && st <= AXL_JSON_NUM_BAD_EXPONENT);
+    __CPROVER_assume(st >= XLM_JSON_NUM_OK && st <= XLM_JSON_NUM_BAD_EXPONENT);
     size_t k = nondet_size(), dots = 0;
     __CPROVER_assume(k <= avail);
     for (size_t i = 0; i < k; i++)
@@ -98,9 +98,9 @@ int axl_json_number_scan(const unsigned char *p, size_t avail, size_t *len) {
     return st;
 }
 
-/* ---- foundation.c's axl_fail (compiled under another name) --------------- */
+/* ---- foundation.c's xlm_fail (compiled under another name) --------------- */
 
-axl_status axl_fail(axl_status status, const char *fmt, ...) {
+xlm_status xlm_fail(xlm_status status, const char *fmt, ...) {
     (void)fmt;
     return status;
 }
@@ -156,62 +156,62 @@ void qsort(void *base, size_t count, size_t size, int (*cmp)(const void *, const
 
 /* ---- the parser contract ------------------------------------------------ */
 
-static axl_alloc alloc = {NULL, cb_allocate, cb_reallocate, cb_release};
-static axl_arena arena;
+static xlm_alloc alloc = {NULL, cb_allocate, cb_reallocate, cb_release};
+static xlm_arena arena;
 static const unsigned char *text;
 static size_t length;
 
-/* A parser over a fresh input of at most AXL_CBMC_LEN bytes, its cursor
+/* A parser over a fresh input of at most XLM_CBMC_LEN bytes, its cursor
  * anywhere in [begin, end]. */
 static parser start(void) {
     length = nondet_size();
-    __CPROVER_assume(length <= AXL_CBMC_LEN);
+    __CPROVER_assume(length <= XLM_CBMC_LEN);
     unsigned char *t = malloc(length);
     for (size_t i = 0; i < length; i++)
         t[i] = nondet_uchar();
     text = t;
-    axl_arena_init(&arena, &alloc, 256);
+    xlm_arena_init(&arena, &alloc, 256);
     size_t at = nondet_size();
     __CPROVER_assume(at <= length);
     int depth = nondet_int();
-    __CPROVER_assume(depth >= 0 && depth <= AXL_JSON_MAX_DEPTH);
-    parser ps = {&arena, t + at, t, t + length, "harness", depth, AXL_OK};
+    __CPROVER_assume(depth >= 0 && depth <= XLM_JSON_MAX_DEPTH);
+    parser ps = {&arena, t + at, t, t + length, "harness", depth, XLM_OK};
     return ps;
 }
 
 static void finish(const parser *ps, const unsigned char *old, int ok) {
     __CPROVER_assert(ps->begin == text && ps->end == text + length, "input unchanged");
     __CPROVER_assert(old <= ps->p && ps->p <= ps->end, "cursor moves forward within the input");
-    __CPROVER_assert(ok ? ps->status == AXL_OK : ps->status != AXL_OK, "status agrees");
-    axl_arena_free(&arena);
+    __CPROVER_assert(ok ? ps->status == XLM_OK : ps->status != XLM_OK, "status agrees");
+    xlm_arena_free(&arena);
     free((void *)text);
 }
 
 /* What parse_value may do: move the cursor anywhere forward within the
  * input, leave the depth as it was, and return a node (status untouched) or
  * NULL with an error status. */
-axl_json *contract_value(parser *ps);
+xlm_json *contract_value(parser *ps);
 
-axl_json *contract_value(parser *ps) {
+xlm_json *contract_value(parser *ps) {
     size_t k = nondet_size();
     __CPROVER_assume(k <= (size_t)(ps->end - ps->p));
     ps->p += k;
     if (nondet_bool()) {
-        axl_status e = (axl_status)nondet_int();
-        __CPROVER_assume(e != AXL_OK);
+        xlm_status e = (xlm_status)nondet_int();
+        __CPROVER_assume(e != XLM_OK);
         ps->status = e;
         return NULL;
     }
     /* One node stands for every value: what a caller does with the pointer
      * does not depend on which node it is. */
-    static axl_json leaf;
+    static xlm_json leaf;
     return &leaf;
 }
 
 /* parse_array and parse_object, entered on '[' or '{': the same. */
-axl_json *contract_container(parser *ps);
+xlm_json *contract_container(parser *ps);
 
-axl_json *contract_container(parser *ps) {
+xlm_json *contract_container(parser *ps) {
     return contract_value(ps);
 }
 
@@ -227,10 +227,10 @@ int contract_string(parser *ps, const char **out, size_t *out_len) {
     ps->p += k;
     size_t n = nondet_size();
     __CPROVER_assume(n <= k);
-    static char buf[AXL_CBMC_LEN + 1];
+    static char buf[XLM_CBMC_LEN + 1];
     if (nondet_bool()) {
-        axl_status e = (axl_status)nondet_int();
-        __CPROVER_assume(e != AXL_OK);
+        xlm_status e = (xlm_status)nondet_int();
+        __CPROVER_assume(e != XLM_OK);
         ps->status = e;
         return 0;
     }
@@ -241,19 +241,19 @@ int contract_string(parser *ps, const char **out, size_t *out_len) {
 }
 
 /* parse_number (check_number): the same as a value. */
-axl_json *contract_number(parser *ps);
+xlm_json *contract_number(parser *ps);
 
-axl_json *contract_number(parser *ps) {
+xlm_json *contract_number(parser *ps) {
     return contract_value(ps);
 }
 
-/* vec_push and vec_finish: up to AXL_CBMC_LEN pushes of pointers or
+/* vec_push and vec_finish: up to XLM_CBMC_LEN pushes of pointers or
  * members, onto an empty vector or a full one of capacity 1 or 2 (so that
  * the doubling is reached without eight pushes). */
 void check_vec(void) {
     parser ps = start();
     int members = nondet_bool();
-    vec v = {NULL, 0, 0, members ? sizeof(axl_json_member) : sizeof(axl_json *)};
+    vec v = {NULL, 0, 0, members ? sizeof(xlm_json_member) : sizeof(xlm_json *)};
     size_t full = nondet_size();
     __CPROVER_assume(full <= 2);
     if (full) {
@@ -262,22 +262,22 @@ void check_vec(void) {
         memset(v.items, 0, full * v.elem);
         v.count = v.cap = full;
     }
-    axl_json_member item;
+    xlm_json_member item;
     memset(&item, 0, sizeof item);
     size_t pushes = nondet_size();
-    __CPROVER_assume(pushes <= AXL_CBMC_LEN);
+    __CPROVER_assume(pushes <= XLM_CBMC_LEN);
     int ok = 1;
     for (size_t i = 0; i < pushes && ok; i++)
         ok = vec_push(&ps, &v, &item);
     if (!ok) {
-        axl_free(ps.arena->alloc, v.items);
+        xlm_free(ps.arena->alloc, v.items);
     } else {
         void *out = vec_finish(&ps, &v);
         __CPROVER_assert(v.items == NULL, "scratch released");
-        __CPROVER_assert(!v.count || out || ps.status != AXL_OK, "copied or failed");
+        __CPROVER_assert(!v.count || out || ps.status != XLM_OK, "copied or failed");
     }
-    __CPROVER_assert(ok || ps.status != AXL_OK, "a failed push sets the status");
-    axl_arena_free(&arena);
+    __CPROVER_assert(ok || ps.status != XLM_OK, "a failed push sets the status");
+    xlm_arena_free(&arena);
     free((void *)text);
 }
 
@@ -331,20 +331,20 @@ void check_value(void) {
     parser ps = start();
     const unsigned char *old = ps.p;
     int depth = ps.depth;
-    axl_json *v = parse_value(&ps);
+    xlm_json *v = parse_value(&ps);
     /* A failure ("nesting too deep") may leave the depth raised: every
      * caller then abandons the parse. */
     __CPROVER_assert(!v || ps.depth == depth, "depth restored on success");
     finish(&ps, old, v != NULL);
 }
 
-/* axl_json_parse with parse_value by the contract. */
+/* xlm_json_parse with parse_value by the contract. */
 void check_parse(void) {
     parser ps = start();
-    axl_json *out = (axl_json *)&arena;
-    axl_status s = axl_json_parse(&arena, (const char *)ps.begin, length, "harness", &out);
-    __CPROVER_assert((s == AXL_OK) == (out != NULL), "status agrees with the result");
-    axl_arena_free(&arena);
+    xlm_json *out = (xlm_json *)&arena;
+    xlm_status s = xlm_json_parse(&arena, (const char *)ps.begin, length, "harness", &out);
+    __CPROVER_assert((s == XLM_OK) == (out != NULL), "status agrees with the result");
+    xlm_arena_free(&arena);
     free((void *)text);
 }
 
@@ -369,7 +369,7 @@ int contract_push(parser *ps, vec *v, const void *item) {
     (void)item;
     __CPROVER_assert(v->count < SIZE_MAX, "push count fits");
     if (nondet_bool()) {
-        ps->status = AXL_ERROR_OUT_OF_MEMORY;
+        ps->status = XLM_ERROR_OUT_OF_MEMORY;
         return 0;
     }
     if (!v->items) {
@@ -388,10 +388,10 @@ void *contract_finish(parser *ps, vec *v) {
     free(v->items);
     v->items = NULL;
     if (v->count && nondet_bool()) {
-        ps->status = AXL_ERROR_OUT_OF_MEMORY;
+        ps->status = XLM_ERROR_OUT_OF_MEMORY;
         return NULL;
     }
-    static axl_json_member copy;
+    static xlm_json_member copy;
     return v->count ? &copy : NULL;
 }
 
@@ -400,15 +400,15 @@ void *contract_finish(parser *ps, vec *v) {
  * of duplicates. */
 static size_t unique;
 
-int contract_duplicate(parser *ps, const axl_json_member *members, size_t count);
+int contract_duplicate(parser *ps, const xlm_json_member *members, size_t count);
 
-int contract_duplicate(parser *ps, const axl_json_member *members, size_t count) {
+int contract_duplicate(parser *ps, const xlm_json_member *members, size_t count) {
     (void)members;
     __CPROVER_assert(count > 1, "duplicates looked for among two or more");
     int r = nondet_int();
     __CPROVER_assume(r >= -1 && r <= 1);
     if (r < 0)
-        ps->status = AXL_ERROR_OUT_OF_MEMORY;
+        ps->status = XLM_ERROR_OUT_OF_MEMORY;
     if (r == 0)
         unique = count;
     return r;
@@ -420,10 +420,10 @@ void check_array(void) {
     __CPROVER_assume(ps.p < ps.end && *ps.p == '[');
     const unsigned char *old = ps.p;
     int depth = ps.depth;
-    axl_json *a = parse_array(&ps);
+    xlm_json *a = parse_array(&ps);
     __CPROVER_assert(ps.depth == depth, "depth unchanged");
     if (a)
-        __CPROVER_assert(a->kind == AXL_JSON_ARRAY &&
+        __CPROVER_assert(a->kind == XLM_JSON_ARRAY &&
                              (a->u.array.items != NULL) == (a->u.array.count != 0),
                          "an array holds its items");
     finish(&ps, old, a != NULL);
@@ -436,10 +436,10 @@ void check_object(void) {
     __CPROVER_assume(ps.p < ps.end && *ps.p == '{');
     const unsigned char *old = ps.p;
     int depth = ps.depth;
-    axl_json *o = parse_object(&ps);
+    xlm_json *o = parse_object(&ps);
     __CPROVER_assert(ps.depth == depth, "depth unchanged");
     if (o) {
-        __CPROVER_assert(o->kind == AXL_JSON_OBJECT &&
+        __CPROVER_assert(o->kind == XLM_JSON_OBJECT &&
                              (o->u.object.members != NULL) == (o->u.object.count != 0),
                          "an object holds its members");
         __CPROVER_assert(o->u.object.count < 2 || unique == o->u.object.count,
@@ -448,19 +448,19 @@ void check_object(void) {
     finish(&ps, old, o != NULL);
 }
 
-/* duplicate_key on up to AXL_CBMC_LEN members whose keys are slices of one
+/* duplicate_key on up to XLM_CBMC_LEN members whose keys are slices of one
  * buffer: 1 exactly when two keys are equal. */
 void check_duplicate(void) {
     parser ps = start();
     size_t count = nondet_size();
-    __CPROVER_assume(count > 1 && count <= AXL_CBMC_LEN);
-    static char keys[AXL_CBMC_LEN];
-    for (size_t i = 0; i < AXL_CBMC_LEN; i++)
+    __CPROVER_assume(count > 1 && count <= XLM_CBMC_LEN);
+    static char keys[XLM_CBMC_LEN];
+    for (size_t i = 0; i < XLM_CBMC_LEN; i++)
         keys[i] = (char)nondet_uchar();
-    axl_json_member m[AXL_CBMC_LEN];
+    xlm_json_member m[XLM_CBMC_LEN];
     for (size_t i = 0; i < count; i++) {
         size_t at = nondet_size(), n = nondet_size();
-        __CPROVER_assume(at <= AXL_CBMC_LEN && n <= AXL_CBMC_LEN - at);
+        __CPROVER_assume(at <= XLM_CBMC_LEN && n <= XLM_CBMC_LEN - at);
         m[i].key = keys + at;
         m[i].key_length = n;
         m[i].value = NULL;
@@ -471,8 +471,8 @@ void check_duplicate(void) {
             same |=
                 m[i].key_length == m[j].key_length && !memcmp(m[i].key, m[j].key, m[i].key_length);
     int r = duplicate_key(&ps, m, count);
-    __CPROVER_assert(r < 0 ? ps.status != AXL_OK : ps.status == AXL_OK && r == same,
+    __CPROVER_assert(r < 0 ? ps.status != XLM_OK : ps.status == XLM_OK && r == same,
                      "duplicate exactly when two keys are equal");
-    axl_arena_free(&arena);
+    xlm_arena_free(&arena);
     free((void *)text);
 }

@@ -119,15 +119,15 @@
       "name": "zero-takes-digits",
       "file": "src/core/bounds.c",
       "theorem": "numNextTable",
-      "from": "return c == '.' ? AXL_JSON_NUM_DOT : e ? AXL_JSON_NUM_E : AXL_JSON_NUM_STOP;",
-      "to": "return digit ? AXL_JSON_NUM_INT : c == '.' ? AXL_JSON_NUM_DOT : e ? AXL_JSON_NUM_E : AXL_JSON_NUM_STOP;"
+      "from": "return c == '.' ? XLM_JSON_NUM_DOT : e ? XLM_JSON_NUM_E : XLM_JSON_NUM_STOP;",
+      "to": "return digit ? XLM_JSON_NUM_INT : c == '.' ? XLM_JSON_NUM_DOT : e ? XLM_JSON_NUM_E : XLM_JSON_NUM_STOP;"
     },
     {
       "name": "fraction-second-dot",
       "file": "src/core/bounds.c",
       "theorem": "numNextTable",
-      "from": "return digit ? AXL_JSON_NUM_FRAC : e ? AXL_JSON_NUM_E : AXL_JSON_NUM_STOP;",
-      "to": "return digit ? AXL_JSON_NUM_FRAC : e ? AXL_JSON_NUM_E : c == '.' ? AXL_JSON_NUM_DOT : AXL_JSON_NUM_STOP;"
+      "from": "return digit ? XLM_JSON_NUM_FRAC : e ? XLM_JSON_NUM_E : XLM_JSON_NUM_STOP;",
+      "to": "return digit ? XLM_JSON_NUM_FRAC : e ? XLM_JSON_NUM_E : c == '.' ? XLM_JSON_NUM_DOT : XLM_JSON_NUM_STOP;"
     },
     {
       "name": "number-past-avail",
@@ -140,8 +140,8 @@
       "name": "empty-exponent-accepted",
       "file": "src/core/bounds.c",
       "theorem": "numStatusTable",
-      "from": "    case AXL_JSON_NUM_ESIGN:\n        return AXL_JSON_NUM_BAD_EXPONENT;",
-      "to": "    case AXL_JSON_NUM_ESIGN:\n        return AXL_JSON_NUM_OK;"
+      "from": "    case XLM_JSON_NUM_ESIGN:\n        return XLM_JSON_NUM_BAD_EXPONENT;",
+      "to": "    case XLM_JSON_NUM_ESIGN:\n        return XLM_JSON_NUM_OK;"
     }
   ],
   "tlc": [],
@@ -149,7 +149,7 @@
     "harness": "harness.c",
     "sources": {
       "src/core/foundation.c": [
-        "-Daxl_fail=axl_fail_library"
+        "-Dxlm_fail=xlm_fail_library"
       ]
     },
     "flags": [
@@ -247,7 +247,7 @@
         "parse_number",
         "literal",
         "parse_value",
-        "axl_json_parse",
+        "xlm_json_parse",
         "duplicate_key"
       ]
     },
@@ -304,7 +304,7 @@
       {
         "name": "array-keeps-scratch",
         "file": "src/core/json.c",
-        "from": "err:\n    axl_free(ps->arena->alloc, v.items);\n    return NULL;\n}\n\nstatic int key_cmp",
+        "from": "err:\n    xlm_free(ps->arena->alloc, v.items);\n    return NULL;\n}\n\nstatic int key_cmp",
         "to": "err:\n    return NULL;\n}\n\nstatic int key_cmp",
         "check": "check_array"
       },

@@ -1,1 +1,0 @@
-[{"function":"axl_alloc_init","linkage":"external","evidence":"definition","permissions":[{"parameter":0,"permission":"exclusive"}],"effects":[{"write":0}],"result":{"scalar":true}}]

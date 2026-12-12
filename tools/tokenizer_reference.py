@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Hugging Face reference tokenizations for the Axl Rose tokenizer gate
+"""Hugging Face reference tokenizations for the Xlm Rose tokenizer gate
 (development tool only).
 
   tokenizer_reference.py --artefact DIR --corpus FILE.jsonl --out REFS.jsonl
 
-DIR is an Axl Rose artefact directory; its tokenizer.json is loaded with
+DIR is an Xlm Rose artefact directory; its tokenizer.json is loaded with
 tokenizers.Tokenizer.from_file after its SHA-256 is checked against
-DIR/axl-manifest.json, so the reference uses the identical file.
+DIR/xlm-manifest.json, so the reference uses the identical file.
 
-Axl Rose treats input text literally (design.md section 4), so the
+Xlm Rose treats input text literally (design.md section 4), so the
 reference is HF with encode_special_tokens = True (transformers'
 split_special_tokens=True). HF still keeps the control pieces <s> <pad> </s>
 <unk> <mask> in its Unigram trie, so inputs whose raw or normalized text
@@ -18,7 +18,7 @@ written with "literal": true and three tokenizations:
   ids              HF with the control pieces made unmatchable in the
                    Unigram vocabulary (their strings get a trailing U+2581,
                    which can never occur inside a Metaspace word). This is
-                   the literal-text behaviour Axl Rose must reproduce.
+                   the literal-text behaviour Xlm Rose must reproduce.
   ids_hf_split     HF, split_special_tokens=True (the gate reference)
   ids_hf_default   HF default: control strings in the text become controls
 
@@ -51,7 +51,7 @@ def sha256_bytes(b):
 
 def load(artefact):
     raw = (artefact / "tokenizer.json").read_bytes()
-    manifest = json.loads((artefact / "axl-manifest.json").read_text())
+    manifest = json.loads((artefact / "xlm-manifest.json").read_text())
     digest = sha256_bytes(raw)
     if manifest["files"]["tokenizer.json"] != digest:
         sys.exit(f"tokenizer.json SHA-256 {digest} does not match the manifest")

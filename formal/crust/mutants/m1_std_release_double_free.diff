@@ -1,4 +1,4 @@
---- axl-rose-8573a27/src/core/foundation.c	2026-12-08 06:36:15.000000000 +0100
+--- xlm-rose-8573a27/src/core/foundation.c	2026-12-08 06:36:15.000000000 +0100
 +++ mutants/m1_std_release_double_free/foundation.c	2026-12-08 09:56:39.886548561 +0100
 @@ -86,6 +86,7 @@
  static void std_release(void *c, void *p) {
@@ -7,4 +7,4 @@
 +    free(p);
  }
  
- axl_status axl_alloc_init(axl_alloc *out, const axl_allocator *in) {
+ xlm_status xlm_alloc_init(xlm_alloc *out, const xlm_allocator *in) {

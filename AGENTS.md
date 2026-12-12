@@ -1,6 +1,6 @@
-# Axl Rose — agent engineering guide
+# Xlm Rose — agent engineering guide
 
-Axl Rose is a correctness-first C11 library for XLM-R retrieval inference:
+Xlm Rose is a correctness-first C11 library for XLM-R retrieval inference:
 BGE-M3 dense and sparse embeddings and bge-reranker-v2-m3 scores. It follows
 the engineering approach of its siblings, Inkleberry Finn and Jev Bush:
 explicit ownership, narrow typed interfaces, recoverable errors, canonical
@@ -22,7 +22,7 @@ before merging.
 
 | Path | Responsibility |
 | --- | --- |
-| `include/axl.h` | The only public header: versioned (`AXL_API_VERSION`, `struct_size`), no private types |
+| `include/xlm.h` | The only public header: versioned (`XLM_API_VERSION`, `struct_size`), no private types |
 | `src/core/` | Errors, injected allocator, arena, file mapping, SHA-256, logging, strict JSON |
 | `src/model/` | Artefact validation, safetensors, graphemes, XLM-R tokenizer, model API |
 | `src/engine/` | Canonical scalar kernels (`kernels.h`), SIMD tiers, encoder, heads, sessions, executors |
@@ -34,19 +34,19 @@ before merging.
 | `config/sources.mk` | The single source inventory |
 | `mk/toolchain.mk` | Compiler, warning and numerical policy |
 
-Public functions and types use `axl_`, macros and constants `AXL_`. Project-owned
+Public functions and types use `xlm_`, macros and constants `XLM_`. Project-owned
 internal symbols use the same prefix. Library code lives in the files listed in
 `config/sources.mk`; update it when membership changes.
 
 ## Library contract
 
 - Opaque owned handles, `struct_size`-versioned options, explicit status
-  returns, thread-local error text through `axl_fail`. Document borrowed spans,
-  ownership and thread safety in `include/axl.h`.
+  returns, thread-local error text through `xlm_fail`. Document borrowed spans,
+  ownership and thread safety in `include/xlm.h`.
 - No process termination, assertions on external input, environment reads,
   stdio output or shell commands in `src/`. `make lint` enforces this.
-- Allocate through the injected allocator (`axl_malloc`, `axl_calloc`,
-  `axl_free`, arenas). Only `src/core/foundation.c` calls the C library
+- Allocate through the injected allocator (`xlm_malloc`, `xlm_calloc`,
+  `xlm_free`, arenas). Only `src/core/foundation.c` calls the C library
   allocator. Check every size, offset and narrowing before use; bound parser work.
 - Validate artefacts (manifest hashes, tensor names, dtypes, shapes) before use.
   Mapped files stay immutable for the mapping's lifetime.
@@ -72,7 +72,7 @@ internal symbols use the same prefix. Library code lives in the files listed in
 For host, API or build changes:
 
 ```sh
-make -j8 check                     # add AXL_ARTEFACTS=... AXL_GOLDEN=... for model-backed tests
+make -j8 check                     # add XLM_ARTEFACTS=... XLM_GOLDEN=... for model-backed tests
 make lint                          # clang-format 18.1.8 (CLANG_FORMAT=...) and tools/lint.py
 make sanitize                      # Linux: ASan + UBSan
 make thread-sanitize               # Linux; use setarch -R if TSan reports an unexpected mapping
@@ -83,20 +83,20 @@ make formal-check                  # TLC and Lean (formal/README.md; tools via t
 ```
 
 Public API changes also update `test/abi_contract.c`, `test/fixtures/abi-1.json`
-and `config/axl.exports` under the rules in [docs/release.md](docs/release.md):
+and `config/xlm.exports` under the rules in [docs/release.md](docs/release.md):
 appending fields is compatible; any other layout, value or symbol change is a
 new ABI version.
 
 Changes to kernels, the encoder, heads, tokenizer or CUDA also need
 model-backed checks: `make check` with artefacts and goldens, `make check-long`
 for long-sequence changes, and `make CUDA=1 check-cuda` on a GPU for CUDA
-changes. Formatting-only or refactoring changes must leave `axl-embed` and
-`axl-rerank` outputs byte-identical; compare with `cmp`.
+changes. Formatting-only or refactoring changes must leave `xlm-embed` and
+`xlm-rerank` outputs byte-identical; compare with `cmp`.
 
 Tokenizer changes also rerun the M0 gate against the Hugging Face references
 (`tools/tokenizer_gate.sh`). `test_tokenizer_stream` keeps the streaming,
 settling and checkpoint paths equal to a whole-word reference build. Its
-checked build (`AXL_TOKENIZER_CHECK`) verifies the premises and conclusion of
+checked build (`XLM_TOKENIZER_CHECK`) verifies the premises and conclusion of
 `formal/settle` on every settle.
 
 Parser bounds checks live in `src/core/bounds.c`, and `formal/safetensors`

@@ -1,6 +1,6 @@
 /*
  * Streaming tokenizer invariants (needs a tokenizer.json; part of make check
- * with AXL_ARTEFACTS).
+ * with XLM_ARTEFACTS).
  *
  * src/model/tokenizer.c is compiled three times:
  * - the library build (default tuning);
@@ -13,7 +13,7 @@
  * NFKC expansions), with and without early stop, for single texts and pairs.
  * Exactness against Hugging Face is the M0 gate (tools/tokenizer_gate.sh).
  *
- * The small_* build is also checked (AXL_TOKENIZER_CHECK): on every settle it
+ * The small_* build is also checked (XLM_TOKENIZER_CHECK): on every settle it
  * counts violations of the premises of formal/settle/Settle.lean (no lattice
  * edge longer than span; no relaxation writes at or before a settled front)
  * and of its conclusion (the emitted prefix ends on the backtrace of every
@@ -30,17 +30,17 @@
 #include <string.h>
 
 #define DECLARE(prefix)                                                                            \
-    axl_status prefix##_tokenizer_encode(const axl_tokenizer *, const axl_alloc *, const char *,   \
-                                         size_t, bool, uint32_t, bool, axl_token_list *);          \
-    axl_status prefix##_tokenizer_encode_pair(const axl_tokenizer *, const axl_alloc *,            \
+    xlm_status prefix##_tokenizer_encode(const xlm_tokenizer *, const xlm_alloc *, const char *,   \
+                                         size_t, bool, uint32_t, bool, xlm_token_list *);          \
+    xlm_status prefix##_tokenizer_encode_pair(const xlm_tokenizer *, const xlm_alloc *,            \
                                               const char *, size_t, const char *, size_t,          \
-                                              uint32_t, axl_token_list *);
+                                              uint32_t, xlm_token_list *);
 DECLARE(ref)
 DECLARE(small)
 extern size_t small_tokenizer_check_failures, small_tokenizer_check_settles,
     small_tokenizer_check_replays;
 
-static axl_alloc A;
+static xlm_alloc A;
 static long checks, failures;
 
 static uint64_t rs = 0x9E3779B97F4A7C15ull;
@@ -146,7 +146,7 @@ static void generate(int kind, size_t n) {
         put(cp(4)); /* trailing white space (Strip on the reranker) */
 }
 
-static int same(const axl_token_list *x, const axl_token_list *y, int exact_count) {
+static int same(const xlm_token_list *x, const xlm_token_list *y, int exact_count) {
     return x->count == y->count && x->truncated == y->truncated &&
            (exact_count ? x->untruncated_count == y->untruncated_count
                         : y->untruncated_count <= x->untruncated_count) &&
@@ -160,16 +160,16 @@ static void expect(int ok, const char *what, uint32_t limit) {
                 len);
 }
 
-static void compare(const axl_tokenizer *t) {
+static void compare(const xlm_tokenizer *t) {
     static const uint32_t limits[] = {0, 1, 2, 3, 17, 512, 8192};
     for (size_t li = 0; li < 8; li++) {
         uint32_t m = li < 7 ? limits[li] : 1 + (uint32_t)pick(4000);
         for (int special = 0; special < 2; special++) {
             if (special && m == 1)
                 continue;
-            axl_token_list r, d, s, e;
+            xlm_token_list r, d, s, e;
             if (ref_tokenizer_encode(t, &A, buf, len, special, m, true, &r) ||
-                axl_tokenizer_encode(t, &A, buf, len, special, m, true, &d) ||
+                xlm_tokenizer_encode(t, &A, buf, len, special, m, true, &d) ||
                 small_tokenizer_encode(t, &A, buf, len, special, m, true, &s) ||
                 small_tokenizer_encode(t, &A, buf, len, special, m, false, &e)) {
                 expect(0, "status", m);
@@ -178,40 +178,40 @@ static void compare(const axl_tokenizer *t) {
             expect(same(&r, &d, 1), "default build", m);
             expect(same(&r, &s, 1), "small-limit build", m);
             expect(same(&r, &e, 0), "early stop", m);
-            axl_free(&A, r.tokens);
-            axl_free(&A, d.tokens);
-            axl_free(&A, s.tokens);
-            axl_free(&A, e.tokens);
+            xlm_free(&A, r.tokens);
+            xlm_free(&A, d.tokens);
+            xlm_free(&A, s.tokens);
+            xlm_free(&A, e.tokens);
         }
         if (m == 0 || m >= 4) {
             size_t cut = len ? pick(len) : 0;
             while (cut < len && ((unsigned char)buf[cut] & 0xC0) == 0x80)
                 cut++;
-            axl_token_list r, s;
+            xlm_token_list r, s;
             if (ref_tokenizer_encode_pair(t, &A, buf, cut, buf + cut, len - cut, m, &r) ||
                 small_tokenizer_encode_pair(t, &A, buf, cut, buf + cut, len - cut, m, &s)) {
                 expect(0, "pair status", m);
                 return;
             }
             expect(same(&r, &s, 1), "pair", m);
-            axl_free(&A, r.tokens);
-            axl_free(&A, s.tokens);
+            xlm_free(&A, r.tokens);
+            xlm_free(&A, s.tokens);
         }
     }
 }
 
 static int run(const char *path) {
-    axl_arena json, arena;
-    axl_arena_init(&json, &A, 1u << 24);
-    axl_arena_init(&arena, &A, 1u << 20);
+    xlm_arena json, arena;
+    xlm_arena_init(&json, &A, 1u << 24);
+    xlm_arena_init(&arena, &A, 1u << 20);
     uint8_t *file = NULL;
     size_t n;
-    axl_json *root;
-    axl_tokenizer *t;
-    if (axl_read_file(&A, path, 64u << 20, &file, &n) ||
-        axl_json_parse(&json, (const char *)file, n, "tokenizer.json", &root) ||
-        axl_tokenizer_build(&arena, root, &t)) {
-        fprintf(stderr, "test_tokenizer_stream: cannot load %s: %s\n", path, axl_last_error());
+    xlm_json *root;
+    xlm_tokenizer *t;
+    if (xlm_read_file(&A, path, 64u << 20, &file, &n) ||
+        xlm_json_parse(&json, (const char *)file, n, "tokenizer.json", &root) ||
+        xlm_tokenizer_build(&arena, root, &t)) {
+        fprintf(stderr, "test_tokenizer_stream: cannot load %s: %s\n", path, xlm_last_error());
         return 1;
     }
     long before = checks;
@@ -221,14 +221,14 @@ static int run(const char *path) {
         compare(t);
     }
     printf("  %s: %ld comparisons\n", path, checks - before);
-    axl_arena_free(&arena);
-    axl_arena_free(&json);
-    axl_free(&A, file);
+    xlm_arena_free(&arena);
+    xlm_arena_free(&json);
+    xlm_free(&A, file);
     return 0;
 }
 
 int main(int argc, char **argv) {
-    axl_alloc_init(&A, NULL);
+    xlm_alloc_init(&A, NULL);
     if (argc < 2) {
         printf("test_tokenizer_stream: skipped (pass the artefact directory)\n");
         return 0;

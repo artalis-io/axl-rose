@@ -5,41 +5,41 @@
  * unicode-segmentation: Copyright The Rust Project Developers, MIT OR Apache-2.0.
  * Data derived from the Unicode Character Database, Unicode License v3.
  */
-#ifndef AXL_GRAPHEME_TABLES_H
-#define AXL_GRAPHEME_TABLES_H
+#ifndef XLM_GRAPHEME_TABLES_H
+#define XLM_GRAPHEME_TABLES_H
 
 #include <stdint.h>
 
-#define AXL_GRAPHEME_CRATE_VERSION "1.13.3"
-#define AXL_GRAPHEME_UNICODE_VERSION "17.0.0"
-#define AXL_GRAPHEME_TABLES_SHA256 "089c221918a60e8672ed8eda73d27f195dcc404f91b9e71b57c0b5e348e7aeef"
+#define XLM_GRAPHEME_CRATE_VERSION "1.13.3"
+#define XLM_GRAPHEME_UNICODE_VERSION "17.0.0"
+#define XLM_GRAPHEME_TABLES_SHA256 "089c221918a60e8672ed8eda73d27f195dcc404f91b9e71b57c0b5e348e7aeef"
 
 /* Order matches the crate's GraphemeCat enum. */
 enum {
-    AXL_GC_Any = 0,
-    AXL_GC_CR = 1,
-    AXL_GC_Control = 2,
-    AXL_GC_Extend = 3,
-    AXL_GC_Extended_Pictographic = 4,
-    AXL_GC_InCB_Consonant = 5,
-    AXL_GC_L = 6,
-    AXL_GC_LF = 7,
-    AXL_GC_LV = 8,
-    AXL_GC_LVT = 9,
-    AXL_GC_Prepend = 10,
-    AXL_GC_Regional_Indicator = 11,
-    AXL_GC_SpacingMark = 12,
-    AXL_GC_T = 13,
-    AXL_GC_V = 14,
-    AXL_GC_ZWJ = 15,
+    XLM_GC_Any = 0,
+    XLM_GC_CR = 1,
+    XLM_GC_Control = 2,
+    XLM_GC_Extend = 3,
+    XLM_GC_Extended_Pictographic = 4,
+    XLM_GC_InCB_Consonant = 5,
+    XLM_GC_L = 6,
+    XLM_GC_LF = 7,
+    XLM_GC_LV = 8,
+    XLM_GC_LVT = 9,
+    XLM_GC_Prepend = 10,
+    XLM_GC_Regional_Indicator = 11,
+    XLM_GC_SpacingMark = 12,
+    XLM_GC_T = 13,
+    XLM_GC_V = 14,
+    XLM_GC_ZWJ = 15,
 };
 
 typedef struct {
     uint32_t lo, hi;
-} axl_grapheme_range;
+} xlm_grapheme_range;
 
 /* grapheme_cat_table: 1618 sorted disjoint ranges; uncovered code points are Any. */
-static const axl_grapheme_range axl_gcb_ranges[1618] = {
+static const xlm_grapheme_range xlm_gcb_ranges[1618] = {
     {0x00000, 0x00009}, {0x0000A, 0x0000A}, {0x0000B, 0x0000C}, {0x0000D, 0x0000D},
     {0x0000E, 0x0001F}, {0x0007F, 0x0009F}, {0x000A9, 0x000A9}, {0x000AD, 0x000AD},
     {0x000AE, 0x000AE}, {0x00300, 0x0036F}, {0x00483, 0x00489}, {0x00591, 0x005BD},
@@ -447,7 +447,7 @@ static const axl_grapheme_range axl_gcb_ranges[1618] = {
     {0xE0100, 0xE01EF}, {0xE01F0, 0xE0FFF},
 };
 
-static const uint8_t axl_gcb_cats[1618] = {
+static const uint8_t xlm_gcb_cats[1618] = {
     2, 7, 2, 1, 2, 2, 4, 2, 4, 3, 3, 3, 3, 3, 3, 3, 10, 3, 2, 3, 3, 3, 10, 3,
     3, 3, 10, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 10, 3, 3, 10, 3, 12, 5, 3, 12, 3, 12,
     3, 12, 3, 12, 3, 5, 3, 5, 3, 12, 5, 5, 5, 5, 3, 3, 12, 3, 12, 12, 3, 3, 5, 5,
@@ -519,7 +519,7 @@ static const uint8_t axl_gcb_cats[1618] = {
 };
 
 /* derived_property::InCB_Extend_table: 377 ranges. */
-static const axl_grapheme_range axl_incb_extend_ranges[377] = {
+static const xlm_grapheme_range xlm_incb_extend_ranges[377] = {
     {0x00300, 0x0036F}, {0x00483, 0x00489}, {0x00591, 0x005BD}, {0x005BF, 0x005BF},
     {0x005C1, 0x005C2}, {0x005C4, 0x005C5}, {0x005C7, 0x005C7}, {0x00610, 0x0061A},
     {0x0064B, 0x0065F}, {0x00670, 0x00670}, {0x006D6, 0x006DC}, {0x006DF, 0x006E4},
@@ -618,7 +618,7 @@ static const axl_grapheme_range axl_incb_extend_ranges[377] = {
 };
 
 /* is_incb_linker: 20 code points, sorted. */
-static const uint32_t axl_incb_linkers[20] = {
+static const uint32_t xlm_incb_linkers[20] = {
     0x0094D, 0x009CD, 0x00ACD, 0x00B4D, 0x00C4D, 0x00D4D, 0x01039, 0x017D2,
     0x01A60, 0x01B44, 0x01BAB, 0x0A9C0, 0x0AAF6, 0x10A3F, 0x11133, 0x113D0,
     0x1193E, 0x11A47, 0x11A99, 0x11F42,

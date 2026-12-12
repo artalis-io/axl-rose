@@ -18,7 +18,7 @@ ALLOWED_TOP = {
 }
 REQUIRED = {
     "LICENSE", "NOTICE", "THIRD_PARTY.md", "README.md", "VERSION", "Makefile",
-    "include/axl.h", "config/sources.mk", "config/axl.exports", "config/axl.pc.in",
+    "include/xlm.h", "config/sources.mk", "config/xlm.exports", "config/xlm.pc.in",
     "test/fixtures/abi-1.json",
 }
 FORBIDDEN_SUFFIXES = (

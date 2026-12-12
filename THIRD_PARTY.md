@@ -4,8 +4,8 @@ The project licence is Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
 | Material | Source | Treatment |
 | --- | --- | --- |
-| `axl_expf`, `axl_tanhf` in `src/engine/kernels.h` | artalis-io/jev-bush strict `dg_expf`/`dg_tanhf` (Cephes-derived) | Adapted, 0BSD; attribution in file header |
-| `axl_erff` in `src/engine/kernels.h` | FreeBSD msun `s_erff.c` (fdlibm, Sun Microsystems 1993; float conversion by Ian Lance Taylor) | Ported with `axl_expf` in place of `expf`; Sun notice preserved |
+| `xlm_expf`, `xlm_tanhf` in `src/engine/kernels.h` | artalis-io/jev-bush strict `dg_expf`/`dg_tanhf` (Cephes-derived) | Adapted, 0BSD; attribution in file header |
+| `xlm_erff` in `src/engine/kernels.h` | FreeBSD msun `s_erff.c` (fdlibm, Sun Microsystems 1993; float conversion by Ian Lance Taylor) | Ported with `xlm_expf` in place of `expf`; Sun notice preserved |
 | `src/model/grapheme_tables.h` | Generated from unicode-segmentation 1.13.3 `src/tables.rs` (MIT OR Apache-2.0, The Rust Project Developers); Unicode Character Database 17.0.0 | Generated; crate version, Unicode version and `tables.rs` SHA-256 recorded in the header |
 | `src/model/grapheme.c` | Transcription of unicode-segmentation 1.13.3 `GraphemeCursor` rules | MIT OR Apache-2.0 attribution in NOTICE |
 | `test/data/GraphemeBreakTest.txt` | Unicode 17.0.0 UCD | Unicode License v3; header retained |

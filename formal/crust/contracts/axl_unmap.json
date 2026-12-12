@@ -1,2 +1,0 @@
-[{"function":"axl_unmap","linkage":"external","evidence":"definition","permissions":[{"parameter":0,"permission":"exclusive"},{"parameter":0,"member":"handle","permission":"owned"}],"effects":[{"consume":{"parameter":0,"member":"handle"}}],"result":{"void":true}},
- {"function":"munmap","linkage":"external","effect":"consume","parameter":0,"evidence":"assumed"}]

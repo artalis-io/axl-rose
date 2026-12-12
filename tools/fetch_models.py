@@ -9,8 +9,8 @@ tools/golden_rerank.py from the converted artefacts.
 
   fetch_models.py --artefacts DIR [--golden DIR] [--cases NAME ...] [--threads N]
 
-DIR/bge-m3 and DIR/bge-reranker-v2-m3 are what AXL_ARTEFACTS expects; the
-golden directory is what AXL_GOLDEN expects. Needs tools/requirements-models.txt.
+DIR/bge-m3 and DIR/bge-reranker-v2-m3 are what XLM_ARTEFACTS expects; the
+golden directory is what XLM_GOLDEN expects. Needs tools/requirements-models.txt.
 """
 
 import argparse

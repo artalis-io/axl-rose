@@ -11,7 +11,7 @@
         "config.json": "26159e7ad065073448460117eb24b7a4572f6f4e78eadff65dc0a11c052449fa"
       },
       "artefact": {
-        "model.safetensors": "76435950b97803743cd5443c57eaa0f087bd9d68459a782d2809916870c4a363",
+        "model.safetensors": "f4bb6d685b0bdc6bead3cb243bbe0c25ecba9d6251583925054622eb1a8e9b54",
         "tokenizer.json": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08"
       }
     },
@@ -24,7 +24,7 @@
         "config.json": "13dcd6c31d9fec9d1d8e158702072f62d7fa7d312a64b9fe057bec9a08cfe41a"
       },
       "artefact": {
-        "model.safetensors": "bfc704a7117218fa5763cb17d0f10a80aca919c0b3e37a68e8c9aad48d1ffc8b",
+        "model.safetensors": "7c327c9e0753e956039035ab3e04bd032b2457307ae7334d8416dcfc7de51514",
         "tokenizer.json": "69564b696052886ed0ac63fa393e928384e0f8caada38c1f4864a9bfbf379c15"
       }
     }

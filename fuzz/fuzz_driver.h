@@ -1,12 +1,12 @@
 /*
- * Shared driver for the fuzz targets. With -DAXL_LIBFUZZER the target is a
+ * Shared driver for the fuzz targets. With -DXLM_LIBFUZZER the target is a
  * libFuzzer entry point. Otherwise main() replays every file in the corpus
  * directories given on the command line and then runs a fixed number of
  * seeded byte mutations of each seed, so `make check` exercises the target
  * deterministically without libFuzzer.
  */
-#ifndef AXL_FUZZ_DRIVER_H
-#define AXL_FUZZ_DRIVER_H
+#ifndef XLM_FUZZ_DRIVER_H
+#define XLM_FUZZ_DRIVER_H
 
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
@@ -25,9 +25,9 @@
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 /* Optional per-target setup from argv (e.g. a tokenizer.json path). */
-int axl_fuzz_setup(int argc, char **argv);
+int xlm_fuzz_setup(int argc, char **argv);
 
-#ifndef AXL_LIBFUZZER
+#ifndef XLM_LIBFUZZER
 static uint64_t fuzz_rng = 0x2545F4914F6CDD1Dull;
 
 static uint64_t fuzz_next(void) {
@@ -98,7 +98,7 @@ static int fuzz_seed(const char *dir, const char *name) {
 }
 
 int main(int argc, char **argv) {
-    int first = axl_fuzz_setup(argc, argv);
+    int first = xlm_fuzz_setup(argc, argv);
     if (first < 0)
         return 1;
     size_t files = 0;

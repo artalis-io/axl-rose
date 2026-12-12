@@ -26,7 +26,7 @@ What ties this to the C code:
   settle then emits the best path up to a0, or up to the unknown run before
   it (a prefix of the same path, which the theorem also covers).
 * The premises and the conclusion are checked at run time by the
-  AXL_TOKENIZER_CHECK build in test_tokenizer_stream: every edge relaxed is
+  XLM_TOKENIZER_CHECK build in test_tokenizer_stream: every edge relaxed is
   at most span long, no relaxation writes at or before the front of the last
   settle, and a0 lies on the backtrace of every reached position of the
   window, computed independently of settle's own window.
@@ -34,7 +34,7 @@ What ties this to the C code:
   whole-word Viterbi build on generated text, and the M0 gate compares the
   tokenizer with Hugging Face tokenizers.
 
-Unknown runs (namespace AxlFuse). Unigram::tokenize fuses consecutive
+Unknown runs (namespace XlmFuse). Unigram::tokenize fuses consecutive
 unknowns into one token (`fuse`, front to back; `groupSpec` looks the fused
 bytes up). trace walks the path last edge first and carries the run it is
 fusing (`traceStep`, a hand model of trace's loop; `groupC` looks up only
@@ -50,14 +50,14 @@ runs of at most max_piece bytes). Proved:
 * `trace_segments`: in checkpoint mode, tracing segment by segment with the
   carried run passed back gives the tokens of the whole path.
 
-Checkpoint replay (namespace AxlReplay). relax is abstract: it writes only
+Checkpoint replay (namespace XlmReplay). relax is abstract: it writes only
 (x, x + span] (`Frame`, the edge-length check of the checked build) and
 updates y from x and y only (`Local`). `checkpoint_replay`: a segment
 replayed from its checkpoint window [lo, hi] (lo ≤ f, every earlier relax
 within hi), with the bytes regenerated only up to limit, holds the
 whole-word lattice on [f, limit], which is all trace reads there.
 
-Checkpoint 0 (namespace AxlRestart). defer_word saves only base, so the
+Checkpoint 0 (namespace XlmRestart). defer_word saves only base, so the
 first segment is replayed from base alone. `restart_same`: if the whole
 word's best path passes through base (a settled node, settle_sound) and the
 saved score is base's own, the replay has the same scores and predecessors
@@ -66,7 +66,7 @@ computes in increasing order with its strict comparison; scores are an
 abstract order with monotone addition (finite doubles under rounding).
 -/
 set_option maxRecDepth 10000
-namespace AxlSettle
+namespace XlmSettle
 
 /-- Backtrace from x through st, down to the word start b. -/
 def chain (st : Nat → Nat) (b x : Nat) : List Nat :=
@@ -363,10 +363,10 @@ theorem settle_walk_sound (st st' : Nat → Nat) (reached reached' : Nat → Pro
 #print axioms chain_suffix
 #print axioms settle_sound
 #print axioms narrow_window_unsound
-end AxlSettle
+end XlmSettle
 
 /-! Fusing unknowns (trace, emit_path, settle's dropped runs). -/
-namespace AxlFuse
+namespace XlmFuse
 
 /-- Outer origins of some bytes (span_nonempty in C): whether any byte has a
 non-empty origin, the first and last such origins, and the origin of the
@@ -699,10 +699,10 @@ theorem run_emit_built (unkId maxPiece : Nat) (lookup : List Nat → Option Nat)
 #print axioms run_emit
 #print axioms run_emit_c
 #print axioms run_emit_built
-end AxlFuse
+end XlmFuse
 
 /-! Checkpoint mode: replaying a segment from its checkpoint (load_segment, finish_deferred). -/
-namespace AxlReplay
+namespace XlmReplay
 
 section
 variable {α : Type} (unset : α) (span : Nat)
@@ -786,10 +786,10 @@ end
 #print axioms run_agree
 #print axioms run_after
 #print axioms checkpoint_replay
-end AxlReplay
+end XlmReplay
 
 /-! Checkpoint 0: replaying the first segment from base alone (defer_word). -/
-namespace AxlRestart
+namespace XlmRestart
 
 /-- A lattice: score, best predecessor (start[]), reached. -/
 structure Lat where
@@ -892,4 +892,4 @@ end
 #print axioms reach_ge
 #print axioms restart_le
 #print axioms restart_same
-end AxlRestart
+end XlmRestart

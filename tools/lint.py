@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Source boundary checks for Axl Rose (development tool; standard library only).
+"""Source boundary checks for Xlm Rose (development tool; standard library only).
 
   lint.py [--root DIR]
 
 Checks, on C/CUDA code with comments and string literals removed:
 - library (src/): no process termination, assertions or shell commands; no
-  environment reads; no stdio (errors go through axl_fail and the log
+  environment reads; no stdio (errors go through xlm_fail and the log
   callback); allocation only through the injected allocator (src/core/foundation.c
   owns the C library calls); no mutable file-scope state (statics must be
   const; the thread-local error text is the one exception);
 - canonical numerics: no fma calls or FMA intrinsics outside the opt-in FMA
   tiers (src/engine/kernels_linear.c);
-- include/axl.h: self-contained, no private headers;
+- include/xlm.h: self-contained, no private headers;
 - examples/: public header and the C library only;
 - cli/: public header, cli_util.h and src/core utilities (internal.h); no
   engine or model internals;
@@ -54,7 +54,7 @@ LIBRARY_RULES = [
     (r"\b(v?f?printf|puts|putchar|perror|fputs|fputc|putc|fwrite|fflush|fopen|freopen)\s*\(",
      "library code must not use stdio", ()),
     (r"(?<![\w.>])(malloc|calloc|realloc|free|strdup|strndup|aligned_alloc|posix_memalign)\s*\(",
-     "allocate through the injected allocator (axl_malloc/axl_free)", ("src/core/foundation.c",)),
+     "allocate through the injected allocator (xlm_malloc/xlm_free)", ("src/core/foundation.c",)),
     (r"\b(fmaf?|vfmaq?_f32|vfmsq?_f32|vfmaq?_lane_f32|_mm(256|512)?_fn?m(add|sub)_p[sd])\s*\(",
      "fused multiply-add outside the opt-in FMA tiers", ("src/engine/kernels_linear.c",)),
     # A file-scope static that is not const and not a function (the last
@@ -90,7 +90,7 @@ def self_test():
     missed = [p for p in PLANTED if not library_errors("src/planted.c", p + "\n")]
     clean = ["static const int k = 1;", "static inline int f(void) { return 0; }",
              "static int f(void);", "static int g(int a) { return a; }",
-             "static AXL_THREAD_LOCAL char last_error[512];",
+             "static XLM_THREAD_LOCAL char last_error[512];",
              "int f(void) { return snprintf(b, 1, \"x\"); }",
              "void f(fenv_t *e) { fegetenv(e); }"]
     wrong = [p for p in clean if library_errors("src/planted.c", p + "\n")]
@@ -119,13 +119,13 @@ def main():
         rel = p.relative_to(root).as_posix()
         errors += library_errors(rel, p.read_text())
 
-    header = root / "include/axl.h"
+    header = root / "include/xlm.h"
     for m in re.finditer(r'#\s*include\s*[<"]([^>"]+)[>"]', header.read_text()):
         if m.group(1) not in ("stddef.h", "stdint.h", "stdbool.h"):
-            errors.append(f"include/axl.h: public header includes {m.group(1)}")
+            errors.append(f"include/xlm.h: public header includes {m.group(1)}")
 
     std = re.compile(r"[a-z0-9_]+\.h$")
-    for d, allowed in (("examples", {"axl.h"}), ("cli", {"axl.h", "internal.h", "cli_util.h"})):
+    for d, allowed in (("examples", {"xlm.h"}), ("cli", {"xlm.h", "internal.h", "cli_util.h"})):
         for p in sorted((root / d).glob("*.c")):
             for m in re.finditer(r'#\s*include\s*([<"])([^>"]+)[>"]', p.read_text()):
                 name = m.group(2)

@@ -25,16 +25,16 @@
 #endif
 
 #if defined(_MSC_VER)
-#define AXL_THREAD_LOCAL __declspec(thread)
+#define XLM_THREAD_LOCAL __declspec(thread)
 #else
-#define AXL_THREAD_LOCAL _Thread_local
+#define XLM_THREAD_LOCAL _Thread_local
 #endif
 
 /* ---- errors ---------------------------------------------------------------- */
 
-static AXL_THREAD_LOCAL char last_error[512];
+static XLM_THREAD_LOCAL char last_error[512];
 
-axl_status axl_fail(axl_status status, const char *fmt, ...) {
+xlm_status xlm_fail(xlm_status status, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(last_error, sizeof last_error, fmt, ap);
@@ -42,29 +42,29 @@ axl_status axl_fail(axl_status status, const char *fmt, ...) {
     return status;
 }
 
-void axl_clear_error(void) {
+void xlm_clear_error(void) {
     last_error[0] = '\0';
 }
 
-const char *axl_last_error(void) {
+const char *xlm_last_error(void) {
     return last_error;
 }
 
-const char *axl_status_string(axl_status status) {
+const char *xlm_status_string(xlm_status status) {
     switch (status) {
-    case AXL_OK:
+    case XLM_OK:
         return "ok";
-    case AXL_ERROR_INVALID_ARGUMENT:
+    case XLM_ERROR_INVALID_ARGUMENT:
         return "invalid argument";
-    case AXL_ERROR_IO:
+    case XLM_ERROR_IO:
         return "i/o error";
-    case AXL_ERROR_MODEL:
+    case XLM_ERROR_MODEL:
         return "invalid model";
-    case AXL_ERROR_REQUEST:
+    case XLM_ERROR_REQUEST:
         return "invalid request";
-    case AXL_ERROR_OUT_OF_MEMORY:
+    case XLM_ERROR_OUT_OF_MEMORY:
         return "out of memory";
-    case AXL_ERROR_INTERNAL:
+    case XLM_ERROR_INTERNAL:
         return "internal error";
     default:
         return "unknown status";
@@ -88,37 +88,37 @@ static void std_release(void *c, void *p) {
     free(p);
 }
 
-axl_status axl_alloc_init(axl_alloc *out, const axl_allocator *in) {
-    *out = (axl_alloc){NULL, std_allocate, std_reallocate, std_release};
+xlm_status xlm_alloc_init(xlm_alloc *out, const xlm_allocator *in) {
+    *out = (xlm_alloc){NULL, std_allocate, std_reallocate, std_release};
     if (!in)
-        return AXL_OK;
-    if (in->struct_size < sizeof(axl_allocator))
-        return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_allocator.struct_size is too small");
+        return XLM_OK;
+    if (in->struct_size < sizeof(xlm_allocator))
+        return xlm_fail(XLM_ERROR_INVALID_ARGUMENT, "xlm_allocator.struct_size is too small");
     int set = (in->allocate != NULL) + (in->reallocate != NULL) + (in->release != NULL);
     if (set == 0)
-        return AXL_OK;
+        return XLM_OK;
     if (set != 3)
-        return axl_fail(
-            AXL_ERROR_INVALID_ARGUMENT,
-            "axl_allocator: allocate, reallocate and release must all be set or all NULL");
-    *out = (axl_alloc){in->context, in->allocate, in->reallocate, in->release};
-    return AXL_OK;
+        return xlm_fail(
+            XLM_ERROR_INVALID_ARGUMENT,
+            "xlm_allocator: allocate, reallocate and release must all be set or all NULL");
+    *out = (xlm_alloc){in->context, in->allocate, in->reallocate, in->release};
+    return XLM_OK;
 }
 
-bool axl_mul_overflow(size_t count, size_t size, size_t *out) {
+bool xlm_mul_overflow(size_t count, size_t size, size_t *out) {
     if (size && count > SIZE_MAX / size)
         return true;
     *out = count * size;
     return false;
 }
 
-void *axl_malloc(const axl_alloc *a, size_t size) {
+void *xlm_malloc(const xlm_alloc *a, size_t size) {
     return a->allocate(a->context, size);
 }
 
-void *axl_calloc(const axl_alloc *a, size_t count, size_t size) {
+void *xlm_calloc(const xlm_alloc *a, size_t count, size_t size) {
     size_t n;
-    if (axl_mul_overflow(count, size, &n))
+    if (xlm_mul_overflow(count, size, &n))
         return NULL;
     void *p = a->allocate(a->context, n);
     if (p)
@@ -126,11 +126,11 @@ void *axl_calloc(const axl_alloc *a, size_t count, size_t size) {
     return p;
 }
 
-void *axl_realloc(const axl_alloc *a, void *p, size_t size) {
+void *xlm_realloc(const xlm_alloc *a, void *p, size_t size) {
     return a->reallocate(a->context, p, size);
 }
 
-void axl_free(const axl_alloc *a, void *p) {
+void xlm_free(const xlm_alloc *a, void *p) {
     if (p)
         a->release(a->context, p);
 }
@@ -143,8 +143,8 @@ void axl_free(const axl_alloc *a, void *p) {
 #pragma warning(push)
 #pragma warning(disable : 4200 4324)
 #endif
-struct axl_arena_chunk {
-    axl_arena_chunk *next;
+struct xlm_arena_chunk {
+    xlm_arena_chunk *next;
     size_t size, used;
     _Alignas(16) unsigned char data[];
 };
@@ -152,14 +152,14 @@ struct axl_arena_chunk {
 #pragma warning(pop)
 #endif
 
-void axl_arena_init(axl_arena *arena, const axl_alloc *alloc, size_t chunk_size) {
-    *arena = (axl_arena){alloc, NULL, chunk_size ? chunk_size : 1u << 20, 0};
+void xlm_arena_init(xlm_arena *arena, const xlm_alloc *alloc, size_t chunk_size) {
+    *arena = (xlm_arena){alloc, NULL, chunk_size ? chunk_size : 1u << 20, 0};
 }
 
-void *axl_arena_alloc(axl_arena *arena, size_t size, size_t align) {
+void *xlm_arena_alloc(xlm_arena *arena, size_t size, size_t align) {
     if (align == 0 || (align & (align - 1)) || align > 16)
         return NULL;
-    axl_arena_chunk *c = arena->head;
+    xlm_arena_chunk *c = arena->head;
     if (c) {
         size_t off = (c->used + align - 1) & ~(align - 1);
         if (off <= c->size && size <= c->size - off) {
@@ -169,9 +169,9 @@ void *axl_arena_alloc(axl_arena *arena, size_t size, size_t align) {
         }
     }
     size_t cap = size > arena->chunk_size ? size : arena->chunk_size;
-    if (cap > SIZE_MAX - sizeof(axl_arena_chunk))
+    if (cap > SIZE_MAX - sizeof(xlm_arena_chunk))
         return NULL;
-    c = axl_malloc(arena->alloc, sizeof(axl_arena_chunk) + cap);
+    c = xlm_malloc(arena->alloc, sizeof(xlm_arena_chunk) + cap);
     if (!c)
         return NULL;
     c->next = arena->head;
@@ -182,11 +182,11 @@ void *axl_arena_alloc(axl_arena *arena, size_t size, size_t align) {
     return c->data;
 }
 
-void axl_arena_free(axl_arena *arena) {
-    axl_arena_chunk *c = arena->head;
+void xlm_arena_free(xlm_arena *arena) {
+    xlm_arena_chunk *c = arena->head;
     while (c) {
-        axl_arena_chunk *n = c->next;
-        axl_free(arena->alloc, c);
+        xlm_arena_chunk *n = c->next;
+        xlm_free(arena->alloc, c);
         c = n;
     }
     arena->head = NULL;
@@ -195,9 +195,9 @@ void axl_arena_free(axl_arena *arena) {
 
 /* ---- files ----------------------------------------------------------------- */
 
-char *axl_path_join(const axl_alloc *a, const char *dir, const char *name) {
+char *xlm_path_join(const xlm_alloc *a, const char *dir, const char *name) {
     size_t d = strlen(dir), n = strlen(name);
-    char *p = axl_malloc(a, d + n + 2);
+    char *p = xlm_malloc(a, d + n + 2);
     if (!p)
         return NULL;
     memcpy(p, dir, d);
@@ -213,7 +213,7 @@ char *axl_path_join(const axl_alloc *a, const char *dir, const char *name) {
 }
 
 #if defined(_WIN32)
-/* Paths are UTF-8 (axl.h). One that is not valid UTF-8 is taken in the ANSI
+/* Paths are UTF-8 (xlm.h). One that is not valid UTF-8 is taken in the ANSI
  * code page, as before 2026-12-12, so callers passing argv keep working. */
 static HANDLE open_read(const char *path) {
     wchar_t w[4096];
@@ -228,83 +228,83 @@ static HANDLE open_read(const char *path) {
                        FILE_ATTRIBUTE_NORMAL, NULL);
 }
 
-axl_status axl_map_file(const char *path, axl_mapping *out) {
-    *out = (axl_mapping){0};
+xlm_status xlm_map_file(const char *path, xlm_mapping *out) {
+    *out = (xlm_mapping){0};
     HANDLE f = open_read(path);
     if (f == INVALID_HANDLE_VALUE)
-        return axl_fail(AXL_ERROR_IO, "cannot open %s", path);
+        return xlm_fail(XLM_ERROR_IO, "cannot open %s", path);
     LARGE_INTEGER sz;
     if (!GetFileSizeEx(f, &sz) || sz.QuadPart <= 0 || (uint64_t)sz.QuadPart > SIZE_MAX) {
         CloseHandle(f);
-        return axl_fail(AXL_ERROR_IO, "cannot size %s", path);
+        return xlm_fail(XLM_ERROR_IO, "cannot size %s", path);
     }
     HANDLE m = CreateFileMappingA(f, NULL, PAGE_READONLY, 0, 0, NULL);
     CloseHandle(f);
     if (!m)
-        return axl_fail(AXL_ERROR_IO, "cannot map %s", path);
+        return xlm_fail(XLM_ERROR_IO, "cannot map %s", path);
     const void *p = MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
     CloseHandle(m);
     if (!p)
-        return axl_fail(AXL_ERROR_IO, "cannot map %s", path);
-    *out = (axl_mapping){p, (size_t)sz.QuadPart, (void *)p};
-    return AXL_OK;
+        return xlm_fail(XLM_ERROR_IO, "cannot map %s", path);
+    *out = (xlm_mapping){p, (size_t)sz.QuadPart, (void *)p};
+    return XLM_OK;
 }
 
-void axl_unmap(axl_mapping *m) {
+void xlm_unmap(xlm_mapping *m) {
     if (m->handle)
         UnmapViewOfFile(m->handle);
-    *m = (axl_mapping){0};
+    *m = (xlm_mapping){0};
 }
 #else
-axl_status axl_map_file(const char *path, axl_mapping *out) {
-    *out = (axl_mapping){0};
+xlm_status xlm_map_file(const char *path, xlm_mapping *out) {
+    *out = (xlm_mapping){0};
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
-        return axl_fail(AXL_ERROR_IO, "cannot open %s: %s", path, strerror(errno));
+        return xlm_fail(XLM_ERROR_IO, "cannot open %s: %s", path, strerror(errno));
     struct stat st;
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
         (uint64_t)st.st_size > SIZE_MAX) {
         close(fd);
-        return axl_fail(AXL_ERROR_IO, "%s is not a non-empty regular file", path);
+        return xlm_fail(XLM_ERROR_IO, "%s is not a non-empty regular file", path);
     }
     void *p = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (p == MAP_FAILED)
-        return axl_fail(AXL_ERROR_IO, "cannot map %s: %s", path, strerror(errno));
-    *out = (axl_mapping){p, (size_t)st.st_size, p};
-    return AXL_OK;
+        return xlm_fail(XLM_ERROR_IO, "cannot map %s: %s", path, strerror(errno));
+    *out = (xlm_mapping){p, (size_t)st.st_size, p};
+    return XLM_OK;
 }
 
-void axl_unmap(axl_mapping *m) {
+void xlm_unmap(xlm_mapping *m) {
     if (m->handle)
         munmap(m->handle, m->size);
-    *m = (axl_mapping){0};
+    *m = (xlm_mapping){0};
 }
 #endif
 
-axl_status axl_read_file(const axl_alloc *a, const char *path, size_t max_size, uint8_t **out,
+xlm_status xlm_read_file(const xlm_alloc *a, const char *path, size_t max_size, uint8_t **out,
                          size_t *size) {
     *out = NULL;
     *size = 0;
-    axl_mapping m;
-    axl_status s = axl_map_file(path, &m);
+    xlm_mapping m;
+    xlm_status s = xlm_map_file(path, &m);
     if (s)
         return s;
     if (m.size > max_size) {
-        axl_unmap(&m);
-        return axl_fail(AXL_ERROR_MODEL, "%s exceeds the %zu-byte limit", path, max_size);
+        xlm_unmap(&m);
+        return xlm_fail(XLM_ERROR_MODEL, "%s exceeds the %zu-byte limit", path, max_size);
     }
-    uint8_t *buf = axl_malloc(a, m.size + 1);
+    uint8_t *buf = xlm_malloc(a, m.size + 1);
     if (!buf) {
-        axl_unmap(&m);
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "out of memory reading %s", path);
+        xlm_unmap(&m);
+        return xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "out of memory reading %s", path);
     }
     memcpy(buf, m.data, m.size);
     buf[m.size] = 0;
     *size = m.size;
     *out = buf;
-    axl_unmap(&m);
-    return AXL_OK;
+    xlm_unmap(&m);
+    return XLM_OK;
 }
 
 /* ---- SHA-256 (FIPS 180-4) -------------------------------------------------- */
@@ -355,7 +355,7 @@ static void sha256_block(uint32_t h[8], const uint8_t *p) {
     h[7] += k;
 }
 
-void axl_sha256(const void *data, size_t size, uint8_t digest[32]) {
+void xlm_sha256(const void *data, size_t size, uint8_t digest[32]) {
     uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
                      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
     const uint8_t *p = data;
@@ -383,7 +383,7 @@ void axl_sha256(const void *data, size_t size, uint8_t digest[32]) {
     }
 }
 
-void axl_hex(const uint8_t *bytes, size_t n, char *out) {
+void xlm_hex(const uint8_t *bytes, size_t n, char *out) {
     static const char hx[] = "0123456789abcdef";
     for (size_t i = 0; i < n; i++) {
         out[2 * i] = hx[bytes[i] >> 4];
@@ -394,7 +394,7 @@ void axl_hex(const uint8_t *bytes, size_t n, char *out) {
 
 /* ---- logging --------------------------------------------------------------- */
 
-void axl_log(const axl_logger *logger, axl_log_level level, const char *fmt, ...) {
+void xlm_log(const xlm_logger *logger, xlm_log_level level, const char *fmt, ...) {
     if (!logger || !logger->fn)
         return;
     char msg[512];
@@ -409,48 +409,48 @@ void axl_log(const axl_logger *logger, axl_log_level level, const char *fmt, ...
 
 #if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
 #include <xmmintrin.h>
-#define AXL_FP_X86 1
+#define XLM_FP_X86 1
 #elif defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
-#define AXL_FP_ARM64 1
+#define XLM_FP_ARM64 1
 #elif defined(_M_ARM64) && defined(_MSC_VER)
 #include <intrin.h>
-#define AXL_FP_ARM64_MSVC 1
-#define AXL_ARM64_FPCR 0x5A20 /* ARM64_SYSREG(3, 3, 4, 4, 0) */
+#define XLM_FP_ARM64_MSVC 1
+#define XLM_ARM64_FPCR 0x5A20 /* ARM64_SYSREG(3, 3, 4, 4, 0) */
 #endif
 
 /* The SSE or AArch64 floating-point control register; 0 where there is none. */
 static uint64_t control_get(void) {
-#if defined(AXL_FP_X86)
+#if defined(XLM_FP_X86)
     return _mm_getcsr();
-#elif defined(AXL_FP_ARM64)
+#elif defined(XLM_FP_ARM64)
     uint64_t fpcr;
     __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
     return fpcr;
-#elif defined(AXL_FP_ARM64_MSVC)
-    return (uint64_t)_ReadStatusReg(AXL_ARM64_FPCR);
+#elif defined(XLM_FP_ARM64_MSVC)
+    return (uint64_t)_ReadStatusReg(XLM_ARM64_FPCR);
 #else
     return 0;
 #endif
 }
 
 static void control_set(uint64_t v) {
-#if defined(AXL_FP_X86)
+#if defined(XLM_FP_X86)
     _mm_setcsr((unsigned)v);
-#elif defined(AXL_FP_ARM64)
+#elif defined(XLM_FP_ARM64)
     __asm__ volatile("msr fpcr, %0" : : "r"(v));
-#elif defined(AXL_FP_ARM64_MSVC)
-    _WriteStatusReg(AXL_ARM64_FPCR, (__int64)v);
+#elif defined(XLM_FP_ARM64_MSVC)
+    _WriteStatusReg(XLM_ARM64_FPCR, (__int64)v);
 #else
     (void)v;
 #endif
 }
 
-void axl_fpenv_default(void) {
+void xlm_fpenv_default(void) {
     fesetenv(FE_DFL_ENV);     /* resets everything where the C library implements it */
     fesetround(FE_TONEAREST); /* x87 and SSE where FE_DFL_ENV is a no-op (MinGW UCRT) */
-#if defined(AXL_FP_X86)
+#if defined(XLM_FP_X86)
     control_set(0x1F80); /* SSE: round to nearest, exceptions masked, no FTZ or DAZ */
-#elif defined(AXL_FP_ARM64) || defined(AXL_FP_ARM64_MSVC)
+#elif defined(XLM_FP_ARM64) || defined(XLM_FP_ARM64_MSVC)
     /* RMode (round to nearest), FZ and DN cleared, and FEAT_AFP's FIZ, AH and
      * NEP (bits 0-2; zero where the feature is absent), which C libraries
      * may keep across FE_DFL_ENV. */
@@ -459,15 +459,15 @@ void axl_fpenv_default(void) {
 #endif
 }
 
-void axl_fpenv_enter(axl_fpenv *e) {
+void xlm_fpenv_enter(xlm_fpenv *e) {
     fegetenv(&e->saved);
     e->control = control_get();
-    axl_fpenv_default();
+    xlm_fpenv_default();
 }
 
-void axl_fpenv_leave(const axl_fpenv *e) {
+void xlm_fpenv_leave(const xlm_fpenv *e) {
     fesetenv(&e->saved);
-#if defined(AXL_FP_X86) || defined(AXL_FP_ARM64) || defined(AXL_FP_ARM64_MSVC)
+#if defined(XLM_FP_X86) || defined(XLM_FP_ARM64) || defined(XLM_FP_ARM64_MSVC)
     control_set(e->control); /* where fenv_t does not carry FZ/DAZ (MinGW-w64 ARM64) */
 #endif
 }

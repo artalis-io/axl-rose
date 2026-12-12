@@ -4,10 +4,10 @@
 For each (query, passage) case and truncation policy, the pair's token ids are
 built from tokenizer.json (HF tokenizers 0.23.3), and the relevance logit is
 computed by transformers' XLMRobertaForSequenceClassification loaded from the
-*converted* Axl Rose artefact, in FP32 (reference) and float64 (truth), CPU,
+*converted* Xlm Rose artefact, in FP32 (reference) and float64 (truth), CPU,
 eager attention, unpadded. Policies:
 
-  passage       <s> q[:max_query] </s></s> p[:rest] </s>   (Axl Rose default)
+  passage       <s> q[:max_query] </s></s> p[:rest] </s>   (Xlm Rose default)
   longest_first HF pair truncation to max_tokens            (Phase 0 configuration)
 
 Writes OUT/cases.jsonl: {name, query, passage, policy, max_tokens, max_query_tokens,
@@ -105,7 +105,7 @@ def main():
                    "max_query_tokens": mq, "ids": ids, "truncated": truncated, "logit_f32": l32, "logit_f64": l64}
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             print(f"{name:22} {len(ids):5} tokens  f32 {l32:+.6f}  f64 {l64:+.6f}", flush=True)
-    manifest = {"artefact": json.loads((a.artefact / "axl-manifest.json").read_text())["files"],
+    manifest = {"artefact": json.loads((a.artefact / "xlm-manifest.json").read_text())["files"],
                 "torch": torch.__version__,
                 "cases_sha256": hashlib.sha256((a.out / "cases.jsonl").read_bytes()).hexdigest()}
     (a.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

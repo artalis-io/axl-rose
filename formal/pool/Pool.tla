@@ -1,6 +1,6 @@
 ------------------------------- MODULE Pool -------------------------------
-\* The internal thread pool of src/engine/pool.c: axl_pool_for, pool_work,
-\* pool_main and axl_pool_destroy, the same protocol on POSIX threads and on
+\* The internal thread pool of src/engine/pool.c: xlm_pool_for, pool_work,
+\* pool_main and xlm_pool_destroy, the same protocol on POSIX threads and on
 \* Win32 (SRW lock and condition variables, which may also wake spuriously).
 \* One mutex, two condition variables with broadcast and (optionally)
 \* spurious wakeups, a generation counter, chunk

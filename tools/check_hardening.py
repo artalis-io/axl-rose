@@ -34,8 +34,8 @@ def check(path):
     if "_chk" not in undefined.replace("__stack_chk_fail", ""):
         problems.append("no fortified libc calls (_FORTIFY_SOURCE)")
     if "(SONAME)" in dynamic:
-        if "[libaxl.so.1]" not in dynamic:
-            problems.append("SONAME is not libaxl.so.1")
+        if "[libxlm.so.1]" not in dynamic:
+            problems.append("SONAME is not libxlm.so.1")
     else:
         elf = run("readelf", "-W", "-h", str(p))
         if not any("Type:" in l and "DYN" in l for l in elf.splitlines()):
@@ -54,7 +54,7 @@ def main():
         failed |= bool(problems)
     if failed:
         sys.exit(1)
-    print("Hardening: full RELRO, NX stack, stack protector, FORTIFY, PIE, SONAME libaxl.so.1")
+    print("Hardening: full RELRO, NX stack, stack protector, FORTIFY, PIE, SONAME libxlm.so.1")
 
 
 if __name__ == "__main__":

@@ -76,7 +76,7 @@ static int run_case(const char *spec, const char *where) {
     size_t pos = 0;
     got[0] = true;
     while (pos < len) {
-        size_t next = axl_grapheme_next(text, len, pos);
+        size_t next = xlm_grapheme_next(text, len, pos);
         if (next <= pos || next > len) {
             fprintf(stderr, "%s: no progress at %zu: %s\n", where, pos, spec);
             return 0;
@@ -201,7 +201,7 @@ static void targeted(void) {
         len += encode(0x1F1E6 + (uint32_t)(i % 26), text + len);
     size_t pos = 0, n = 0;
     while (pos < len) {
-        size_t next = axl_grapheme_next(text, len, pos);
+        size_t next = xlm_grapheme_next(text, len, pos);
         if (next != (pos + 8 < len ? pos + 8 : len))
             failures++;
         pos = next;

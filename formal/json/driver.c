@@ -1,5 +1,5 @@
 /* Exports the JSON parser's bounds checks of src/core/bounds.c (as
- * src/core/json.c calls them) and axl_mul_overflow (src/core/foundation.c)
+ * src/core/json.c calls them) and xlm_mul_overflow (src/core/foundation.c)
  * as JSON for formal/json/Json.lean (tools/formal.py regenerates
  * JsonData.lean). The UTF-8 tables summarise exhaustive scans: every byte
  * string of 1 to 4 bytes is decoded, so the summary rows are exact. The
@@ -44,7 +44,7 @@ int main(void) {
             unsigned char exact[6];
             memcpy(exact, s, len);
             row(8, (uint64_t[]){len, s[0], s[1], s[2], s[3], s[4], s[5],
-                                axl_json_string_end(exact, len)});
+                                xlm_json_string_end(exact, len)});
         }
     }
     /* UTF-8 validation, per lead byte: sequence length n (0 rejected, 1 ASCII)
@@ -56,7 +56,7 @@ int main(void) {
         unsigned n = 0, lo = 0, hi = 0;
         for (unsigned b1 = 0; b1 < 256; b1++) {
             unsigned char p[4] = {(unsigned char)b0, (unsigned char)b1, 0x80, 0x80};
-            size_t r = axl_utf8_valid(p, 4);
+            size_t r = xlm_utf8_valid(p, 4);
             if (r >= 2) {
                 if (!n)
                     lo = b1;
@@ -92,7 +92,7 @@ int main(void) {
                         if ((p[k] & 0xC0) != 0x80)
                             want = 0;
                 }
-                size_t got = axl_utf8_valid(p, avail);
+                size_t got = xlm_utf8_valid(p, avail);
                 mismatches += got != want;
                 if (got > largest)
                     largest = got;
@@ -107,8 +107,8 @@ int main(void) {
         uint64_t len = 0, ok = 0;
         if (cp < 0x110000) {
             unsigned char o[4];
-            len = axl_utf8_put(o, (uint32_t)cp);
-            ok = axl_utf8_valid(o, len) == len;
+            len = xlm_utf8_put(o, (uint32_t)cp);
+            ok = xlm_utf8_valid(o, len) == len;
         }
         if (cp == 0 || cp == 0x110000 || len != run_len || ok != run_ok) {
             if (cp)
@@ -116,7 +116,7 @@ int main(void) {
             start = cp, run_len = len, run_ok = ok;
         }
     }
-    /* One decoding step of parse_string_raw (axl_json_string_step), over five
+    /* One decoding step of parse_string_raw (xlm_json_string_step), over five
      * input families; the 12-byte buffer is padded with '0' (a hex digit) and
      * 0x80 continuation bytes, so a missing avail check would show as a step
      * that consumes more than avail. Row: avail, bytes 0..7 and 8..11 as
@@ -134,7 +134,7 @@ int main(void) {
     do {                                                                                           \
         unsigned char out_[4] = {0};                                                               \
         size_t used_ = 0, made_ = 0;                                                               \
-        int st_ = axl_json_string_step(bytes, avail, out_, &used_, &made_);                        \
+        int st_ = xlm_json_string_step(bytes, avail, out_, &used_, &made_);                        \
         uint64_t r_[6] = {avail, 0, 0, (uint64_t)st_, st_ ? 0 : used_, st_ ? 0 : made_};           \
         for (int k_ = 11; k_ >= 0; k_--)                                                           \
             r_[k_ < 8 ? 1 : 2] = r_[k_ < 8 ? 1 : 2] << 8 | (bytes)[k_];                            \
@@ -187,20 +187,20 @@ int main(void) {
                     }
 #undef STEP_ROW
     }
-    /* The number grammar's transition function (axl_json_number_next),
+    /* The number grammar's transition function (xlm_json_number_next),
      * exhaustively: one row per state, the next state for every byte. */
     table("numNextRows");
-    for (int st = AXL_JSON_NUM_START; st < AXL_JSON_NUM_STOP; st++) {
+    for (int st = XLM_JSON_NUM_START; st < XLM_JSON_NUM_STOP; st++) {
         uint64_t v[256];
         for (unsigned c = 0; c < 256; c++)
-            v[c] = (uint64_t)axl_json_number_next(st, (unsigned char)c);
+            v[c] = (uint64_t)xlm_json_number_next(st, (unsigned char)c);
         row(256, v);
     }
-    /* Status of the scan ending in each state (axl_json_number_status). */
+    /* Status of the scan ending in each state (xlm_json_number_status). */
     table("numStatusRows");
-    for (int st = AXL_JSON_NUM_START; st <= AXL_JSON_NUM_STOP; st++)
-        row(2, (uint64_t[]){(uint64_t)st, (uint64_t)axl_json_number_status(st)});
-    /* The scan loop (axl_json_number_scan) over every input of 0..4 bytes
+    for (int st = XLM_JSON_NUM_START; st <= XLM_JSON_NUM_STOP; st++)
+        row(2, (uint64_t[]){(uint64_t)st, (uint64_t)xlm_json_number_status(st)});
+    /* The scan loop (xlm_json_number_scan) over every input of 0..4 bytes
      * from "-07.e+x"; the 8-byte buffer is padded with '1', a digit, so a
      * scan past avail would show as a longer number. Row: avail, bytes 0..7
      * as a little-endian number, status, length. */
@@ -217,7 +217,7 @@ int main(void) {
                 size_t x = code, len = 0;
                 for (size_t k = 0; k < avail; k++, x /= 7)
                     b[k] = digits7[x % 7];
-                int st = axl_json_number_scan(b, avail, &len);
+                int st = xlm_json_number_scan(b, avail, &len);
                 uint64_t packed = 0;
                 for (int k = 7; k >= 0; k--)
                     packed = packed << 8 | b[k];
@@ -225,7 +225,7 @@ int main(void) {
             }
         }
     }
-    /* axl_mul_overflow (size_t): small values and edges at SIZE_MAX. Row:
+    /* xlm_mul_overflow (size_t): small values and edges at SIZE_MAX. Row:
      * a, b, overflow, product when not overflowing (else 0). */
     table("mulOverflowRows");
     static const uint64_t edges[] = {0,
@@ -245,7 +245,7 @@ int main(void) {
     for (size_t i = 0; i < sizeof edges / sizeof *edges; i++)
         for (size_t j = 0; j < sizeof edges / sizeof *edges; j++) {
             size_t out = 0;
-            bool over = axl_mul_overflow((size_t)edges[i], (size_t)edges[j], &out);
+            bool over = xlm_mul_overflow((size_t)edges[i], (size_t)edges[j], &out);
             row(4, (uint64_t[]){edges[i], edges[j], over, over ? 0 : out});
         }
     table("sizeBitsRows");

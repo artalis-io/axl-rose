@@ -1,6 +1,6 @@
 /-
-Budget arithmetic of src/core/plan.c (axl_pair_truncation, axl_rerank_defaults,
-axl_pack_batch) and the passage policy of src/engine/session.c.
+Budget arithmetic of src/core/plan.c (xlm_pair_truncation, xlm_rerank_defaults,
+xlm_pack_batch) and the passage policy of src/engine/session.c.
 
 * Tables (`decide`): BudgetData.lean is exported from the C functions by
   formal/budget/driver.c over finite domains; each row must equal the
@@ -11,7 +11,7 @@ axl_pack_batch) and the passage policy of src/engine/session.c.
 import BudgetData
 set_option maxRecDepth 100000
 set_option maxHeartbeats 4000000
-namespace AxlBudget
+namespace XlmBudget
 
 /-! Longest-first pair truncation: Hugging Face tokenizers 0.23.3,
 `TruncationStrategy::LongestFirst`, on the content budget `m`. -/
@@ -91,7 +91,7 @@ theorem keep_balanced (n1 n2 m : Nat) (h : m < n1 + n2) (h1 : keep1 n1 n2 m < n1
   repeat' split
   all_goals omega
 
-/-! Rerank limits (axl_rerank_defaults) and the passage policy. -/
+/-! Rerank limits (xlm_rerank_defaults) and the passage policy. -/
 
 def defMax (s mt : Nat) : Nat := if mt = 0 then min s 1024 else mt
 def defQuery (s mt mq : Nat) : Nat :=
@@ -101,7 +101,7 @@ theorem defaultsTable :
     defaults.all (fun r => r.length == 5 && defMax r[0]! r[1]! == r[3]! &&
       defQuery r[0]! r[1]! r[2]! == r[4]!) = true := by decide
 
-/-- On any session of at least 6 tokens, the defaults pass axl_rerank's
+/-- On any session of at least 6 tokens, the defaults pass xlm_rerank's
 validation: 6 <= max_tokens <= session maximum, 1 <= query budget <= max - 5. -/
 theorem defaults_valid (s : Nat) (h : 6 ≤ s) :
     6 ≤ defMax s 0 ∧ defMax s 0 ≤ s ∧ 1 ≤ defQuery s 0 0 ∧ defQuery s 0 0 + 5 ≤ defMax s 0 := by
@@ -120,7 +120,7 @@ theorem passage_flag (q p max mq : Nat) :
     (min q mq < q ∨ min p (max - 4 - min q mq) < p) ↔ (mq < q ∨ max - 4 - min q mq < p) := by
   omega
 
-/-! Packed batches (axl_pack_batch). -/
+/-! Packed batches (xlm_pack_batch). -/
 
 /-- Index after the batch that starts at `first`; `rows` counts the rows taken. -/
 def packFrom (c : List Nat) (budget first : Nat) : Nat → Nat → Nat → Nat
@@ -173,4 +173,4 @@ theorem packingTable :
 #print axioms passage_flag
 #print axioms packingTable
 #print axioms pack_progress
-end AxlBudget
+end XlmBudget

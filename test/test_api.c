@@ -1,6 +1,6 @@
 /*
- * Public API test (M1): axl_model_load -> axl_session_create (serial, pool,
- * caller executor) -> axl_embed, against golden fixtures generated from the
+ * Public API test (M1): xlm_model_load -> xlm_session_create (serial, pool,
+ * caller executor) -> xlm_embed, against golden fixtures generated from the
  * same texts (tools/golden.py). Checks tokenizer/encoder agreement (token ids
  * equal the golden ids), the M1 gates, bit-identical results across execution
  * modes, sparse-term invariants, and argument validation.
@@ -13,7 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "axl.h"
+#include "xlm.h"
 #include "test_exec.h"
 #include "internal.h"
 
@@ -23,7 +23,7 @@ static int failures;
         if (!(c)) {                                                                                \
             fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__);                                   \
             fprintf(stderr, __VA_ARGS__);                                                          \
-            fprintf(stderr, " [%s]\n", axl_last_error());                                          \
+            fprintf(stderr, " [%s]\n", xlm_last_error());                                          \
             failures++;                                                                            \
         }                                                                                          \
     } while (0)
@@ -39,44 +39,44 @@ static const char *MIX =
     "Привет мир! Γειά σου κόσμε. مرحبا بالعالم. שלום עולם. नमस्ते दुनिया। こんにちは世界。"
     " 안녕하세요 세계. 你好，世界。 🇭🇺👩‍👩‍👧 ﬁnance ™ ①";
 
-static axl_embedding *embed(axl_session *s, const char *text) {
-    axl_string str = {text, strlen(text)};
-    axl_embedding *e = NULL;
-    axl_status st = axl_embed(s, &str, 1, NULL, &e);
-    CHECK(st == AXL_OK, "axl_embed");
+static xlm_embedding *embed(xlm_session *s, const char *text) {
+    xlm_string str = {text, strlen(text)};
+    xlm_embedding *e = NULL;
+    xlm_status st = xlm_embed(s, &str, 1, NULL, &e);
+    CHECK(st == XLM_OK, "xlm_embed");
     return e;
 }
 
 static void compare_golden(const char *golden_dir, const char *name, const char *text,
-                           const axl_model *m, const axl_embedding *e) {
-    axl_alloc A;
-    axl_alloc_init(&A, NULL);
+                           const xlm_model *m, const xlm_embedding *e) {
+    xlm_alloc A;
+    xlm_alloc_init(&A, NULL);
     char path[1024];
     snprintf(path, sizeof path, "%s/%s.safetensors", golden_dir, name);
-    axl_mapping map;
-    if (axl_map_file(path, &map)) {
+    xlm_mapping map;
+    if (xlm_map_file(path, &map)) {
         CHECK(0, "open %s", path);
         return;
     }
-    axl_arena ar;
-    axl_arena_init(&ar, &A, 1 << 16);
-    axl_safetensors st;
-    CHECK(axl_safetensors_parse(&ar, &map, &st) == AXL_OK, "parse golden");
-    const axl_tensor *gid = axl_safetensors_find(&st, "ids"),
-                     *gd = axl_safetensors_find(&st, "dense"),
-                     *gsi = axl_safetensors_find(&st, "sparse_ids"),
-                     *gsw = axl_safetensors_find(&st, "sparse_w");
+    xlm_arena ar;
+    xlm_arena_init(&ar, &A, 1 << 16);
+    xlm_safetensors st;
+    CHECK(xlm_safetensors_parse(&ar, &map, &st) == XLM_OK, "parse golden");
+    const xlm_tensor *gid = xlm_safetensors_find(&st, "ids"),
+                     *gd = xlm_safetensors_find(&st, "dense"),
+                     *gsi = xlm_safetensors_find(&st, "sparse_ids"),
+                     *gsw = xlm_safetensors_find(&st, "sparse_w");
 
     /* token ids: the public tokenizer must reproduce the golden ids */
-    axl_tokens *tk = NULL;
-    axl_string str = {text, strlen(text)};
-    CHECK(axl_tokenize(m, str, NULL, &tk) == AXL_OK, "tokenize");
+    xlm_tokens *tk = NULL;
+    xlm_string str = {text, strlen(text)};
+    CHECK(xlm_tokenize(m, str, NULL, &tk) == XLM_OK, "tokenize");
     int ids_ok = tk && tk->count == gid->shape[0];
     for (size_t i = 0; ids_ok && i < tk->count; i++)
         ids_ok = tk->tokens[i].id == (uint32_t)((const int32_t *)gid->data)[i];
     CHECK(ids_ok, "%s: token ids differ from golden", name);
     CHECK(e->tokens == gid->shape[0], "%s: token count", name);
-    axl_tokens_free(m, tk);
+    xlm_tokens_free(m, tk);
 
     /* dense */
     double dot = 0, na = 0, nb = 0;
@@ -125,16 +125,16 @@ static void compare_golden(const char *golden_dir, const char *name, const char 
     }
     printf("%-12s %3u tokens  dense cos %.9f  sparse terms %zu (golden %zu)  max|d| %.2e\n", name,
            e->tokens, cos, e->sparse_count, gn, worst);
-    axl_arena_free(&ar);
-    axl_unmap(&map);
+    xlm_arena_free(&ar);
+    xlm_unmap(&map);
 }
 
 /* One call at a time per session: while the session runs a call, a call on
  * it from another thread (here started from inside its own executor) or from
  * the executor's thread fails, and the running call is unaffected. */
 typedef struct {
-    axl_session *session;
-    axl_status other_thread, same_thread;
+    xlm_session *session;
+    xlm_status other_thread, same_thread;
     int other_busy, same_busy; /* refused as busy, by the error message */
     int calls;
 } overlap_state;
@@ -143,24 +143,24 @@ static overlap_state overlap;
 
 static void *overlap_thread(void *arg) {
     (void)arg;
-    axl_string text = {"overlap", 7};
-    axl_embedding *e = (axl_embedding *)1;
-    overlap.other_thread = axl_embed(overlap.session, &text, 1, NULL, &e);
-    overlap.other_busy = e == NULL && strstr(axl_last_error(), "running another call") != NULL;
+    xlm_string text = {"overlap", 7};
+    xlm_embedding *e = (xlm_embedding *)1;
+    overlap.other_thread = xlm_embed(overlap.session, &text, 1, NULL, &e);
+    overlap.other_busy = e == NULL && strstr(xlm_last_error(), "running another call") != NULL;
     return NULL;
 }
 
-static void overlap_for(void *context, size_t n, axl_task_fn fn, void *arg) {
+static void overlap_for(void *context, size_t n, xlm_task_fn fn, void *arg) {
     (void)context;
     if (overlap.calls++ == 0) {
-        axl_test_thread th;
-        if (axl_test_thread_start(&th, overlap_thread, NULL, 1u << 20))
+        xlm_test_thread th;
+        if (xlm_test_thread_start(&th, overlap_thread, NULL, 1u << 20))
             abort();
-        axl_test_thread_join(&th);
-        axl_string text = {"nested", 6};
-        axl_embedding *e = (axl_embedding *)1;
-        overlap.same_thread = axl_embed(overlap.session, &text, 1, NULL, &e);
-        overlap.same_busy = e == NULL && strstr(axl_last_error(), "running another call") != NULL;
+        xlm_test_thread_join(&th);
+        xlm_string text = {"nested", 6};
+        xlm_embedding *e = (xlm_embedding *)1;
+        overlap.same_thread = xlm_embed(overlap.session, &text, 1, NULL, &e);
+        overlap.same_busy = e == NULL && strstr(xlm_last_error(), "running another call") != NULL;
     }
     fn(arg, 0, n);
 }
@@ -169,9 +169,9 @@ static void overlap_for(void *context, size_t n, axl_task_fn fn, void *arg) {
  * every dense and sparse bit, the spans and token counts. The artefacts are
  * pinned (tools/models.json) and the canonical tiers are bit-identical on
  * every host and compiler, so CI's model jobs on x86-64 and arm64 must all
- * print this value (2026-12-12 axis audit). AXL_TEST_PRINT_DIGEST=1 only
+ * print this value (2026-12-12 axis audit). XLM_TEST_PRINT_DIGEST=1 only
  * prints it, for a deliberate change of the model or its numerics. */
-#define AXL_MODEL_DIGEST UINT64_C(0x9c132606bb7a664d)
+#define XLM_MODEL_DIGEST UINT64_C(0x9c132606bb7a664d)
 
 static uint64_t fnv(uint64_t h, const void *p, size_t n) {
     const unsigned char *b = p;
@@ -180,11 +180,11 @@ static uint64_t fnv(uint64_t h, const void *p, size_t n) {
     return h;
 }
 
-static uint64_t digest_embedding(uint64_t h, const axl_embedding *e) {
+static uint64_t digest_embedding(uint64_t h, const xlm_embedding *e) {
     h = fnv(h, &e->tokens, sizeof e->tokens);
     h = fnv(h, e->dense, e->dense_dim * sizeof *e->dense);
     for (size_t i = 0; i < e->sparse_count; i++) {
-        const axl_sparse_term *t = &e->sparse[i];
+        const xlm_sparse_term *t = &e->sparse[i];
         h = fnv(h, &t->token_id, sizeof t->token_id);
         h = fnv(h, &t->weight, sizeof t->weight);
         h = fnv(h, &t->begin, sizeof t->begin);
@@ -193,7 +193,7 @@ static uint64_t digest_embedding(uint64_t h, const axl_embedding *e) {
     return h;
 }
 
-static int same(const axl_embedding *x, const axl_embedding *y) {
+static int same(const xlm_embedding *x, const xlm_embedding *y) {
     if (memcmp(x->dense, y->dense, 1024 * sizeof(float)) || x->sparse_count != y->sparse_count)
         return 0;
     return !memcmp(x->sparse, y->sparse, x->sparse_count * sizeof *x->sparse);
@@ -206,36 +206,36 @@ int main(int argc, char **argv) {
     }
     char dir[1024];
     snprintf(dir, sizeof dir, "%s/bge-m3", argv[1]);
-    axl_model_options mo = AXL_MODEL_OPTIONS_INIT;
-    mo.flags = AXL_LOAD_SKIP_WEIGHT_HASH;
-    axl_model *m = NULL;
-    if (axl_model_load(dir, &mo, &m)) {
-        fprintf(stderr, "load: %s\n", axl_last_error());
+    xlm_model_options mo = XLM_MODEL_OPTIONS_INIT;
+    mo.flags = XLM_LOAD_SKIP_WEIGHT_HASH;
+    xlm_model *m = NULL;
+    if (xlm_model_load(dir, &mo, &m)) {
+        fprintf(stderr, "load: %s\n", xlm_last_error());
         return 1;
     }
 
-    axl_session *serial = NULL, *pooled = NULL, *caller = NULL;
-    axl_session_options so = AXL_SESSION_OPTIONS_INIT;
-    CHECK(axl_session_create(m, &so, &serial) == AXL_OK, "serial session");
-    so.mode = AXL_EXEC_POOL;
+    xlm_session *serial = NULL, *pooled = NULL, *caller = NULL;
+    xlm_session_options so = XLM_SESSION_OPTIONS_INIT;
+    CHECK(xlm_session_create(m, &so, &serial) == XLM_OK, "serial session");
+    so.mode = XLM_EXEC_POOL;
     so.threads = 8;
-    CHECK(axl_session_create(m, &so, &pooled) == AXL_OK, "pool session");
-    so.mode = AXL_EXEC_CALLER;
+    CHECK(xlm_session_create(m, &so, &pooled) == XLM_OK, "pool session");
+    so.mode = XLM_EXEC_CALLER;
     so.threads = 0;
     so.parallel_for = caller_for;
     so.executor_context = (void *)(uintptr_t)6;
-    CHECK(axl_session_create(m, &so, &caller) == AXL_OK, "caller session");
+    CHECK(xlm_session_create(m, &so, &caller) == XLM_OK, "caller session");
     /* The scalar reference tier, to prove the default canonical tier (NEON or
      * AVX2) bit-identical over the whole forward pass, not only per tile. */
-    axl_session *scalar = NULL;
-    axl_session_options sco = AXL_SESSION_OPTIONS_INIT;
-    sco.mode = AXL_EXEC_POOL;
+    xlm_session *scalar = NULL;
+    xlm_session_options sco = XLM_SESSION_OPTIONS_INIT;
+    sco.mode = XLM_EXEC_POOL;
     sco.threads = 8;
     sco.kernels = "scalar";
-    CHECK(axl_session_create(m, &sco, &scalar) == AXL_OK, "scalar session");
+    CHECK(xlm_session_create(m, &sco, &scalar) == XLM_OK, "scalar session");
     if (scalar)
-        printf("tiers: default \"%s\" vs \"%s\"\n", axl_session_kernels(pooled),
-               axl_session_kernels(scalar));
+        printf("tiers: default \"%s\" vs \"%s\"\n", xlm_session_kernels(pooled),
+               xlm_session_kernels(scalar));
 
     struct {
         const char *name, *text;
@@ -243,7 +243,7 @@ int main(int argc, char **argv) {
 
     uint64_t model_digest = UINT64_C(0xcbf29ce484222325);
     for (size_t i = 0; i < 3; i++) {
-        axl_embedding *a = embed(pooled, cases[i].text), *b = embed(serial, cases[i].text),
+        xlm_embedding *a = embed(pooled, cases[i].text), *b = embed(serial, cases[i].text),
                       *c = embed(caller, cases[i].text), *r = embed(scalar, cases[i].text);
         if (!a || !b || !c || !r)
             continue;
@@ -252,34 +252,34 @@ int main(int argc, char **argv) {
         CHECK(same(a, b) && same(a, c), "%s: serial, pool and caller results are not bit-identical",
               cases[i].name);
         CHECK(same(a, r), "%s: default tier and scalar are not bit-identical", cases[i].name);
-        axl_embeddings_free(scalar, r, 1);
-        axl_embeddings_free(pooled, a, 1);
-        axl_embeddings_free(serial, b, 1);
-        axl_embeddings_free(caller, c, 1);
+        xlm_embeddings_free(scalar, r, 1);
+        xlm_embeddings_free(pooled, a, 1);
+        xlm_embeddings_free(serial, b, 1);
+        xlm_embeddings_free(caller, c, 1);
     }
     CHECK(caller_calls > 0, "caller executor was never used");
     printf("model digest %016llx (bge-m3, three golden texts, tier %s)\n",
-           (unsigned long long)model_digest, axl_session_kernels(pooled));
-    if (!getenv("AXL_TEST_PRINT_DIGEST"))
-        CHECK(model_digest == AXL_MODEL_DIGEST,
+           (unsigned long long)model_digest, xlm_session_kernels(pooled));
+    if (!getenv("XLM_TEST_PRINT_DIGEST"))
+        CHECK(model_digest == XLM_MODEL_DIGEST,
               "model digest %016llx, want %016llx: canonical output differs on this host",
-              (unsigned long long)model_digest, (unsigned long long)AXL_MODEL_DIGEST);
+              (unsigned long long)model_digest, (unsigned long long)XLM_MODEL_DIGEST);
 
     /* Results do not depend on the caller's floating-point environment:
      * rounding upward with flush-to-zero on the calling thread (and so on the
      * caller executor's threads) gives the same bits, and the environment is
      * restored. Pool workers start in the default environment. */
     perturb_fpenv(); /* workers created now inherit the environment */
-    axl_session *pooled2 = NULL;
-    axl_session_options po = AXL_SESSION_OPTIONS_INIT;
-    po.mode = AXL_EXEC_POOL;
+    xlm_session *pooled2 = NULL;
+    xlm_session_options po = XLM_SESSION_OPTIONS_INIT;
+    po.mode = XLM_EXEC_POOL;
     po.threads = 4;
-    CHECK(axl_session_create(m, &po, &pooled2) == AXL_OK, "pool session (perturbed creator)");
+    CHECK(xlm_session_create(m, &po, &pooled2) == XLM_OK, "pool session (perturbed creator)");
     reset_fpenv();
     for (size_t i = 0; i < 3 && pooled2; i++) {
-        axl_embedding *ref = embed(serial, cases[i].text);
+        xlm_embedding *ref = embed(serial, cases[i].text);
         perturb_fpenv();
-        axl_embedding *a = embed(serial, cases[i].text), *b = embed(pooled2, cases[i].text),
+        xlm_embedding *a = embed(serial, cases[i].text), *b = embed(pooled2, cases[i].text),
                       *c = embed(caller, cases[i].text);
         CHECK(fpenv_perturbed() && test_worker_restored,
               "%s: caller's floating-point environment not restored", cases[i].name);
@@ -287,97 +287,97 @@ int main(int argc, char **argv) {
         if (ref && a && b && c)
             CHECK(same(ref, a) && same(ref, b) && same(ref, c),
                   "%s: results depend on the caller's floating-point environment", cases[i].name);
-        axl_embeddings_free(serial, ref, 1);
-        axl_embeddings_free(serial, a, 1);
-        axl_embeddings_free(pooled2, b, 1);
-        axl_embeddings_free(caller, c, 1);
+        xlm_embeddings_free(serial, ref, 1);
+        xlm_embeddings_free(serial, a, 1);
+        xlm_embeddings_free(pooled2, b, 1);
+        xlm_embeddings_free(caller, c, 1);
     }
-    axl_session_free(pooled2);
+    xlm_session_free(pooled2);
 
     /* packed batch == one text at a time, bit for bit (including a forced small budget) */
     {
-        axl_string all[3] = {{EN, strlen(EN)}, {HU, strlen(HU)}, {MIX, strlen(MIX)}};
-        axl_embedding *batch = NULL;
-        CHECK(axl_embed(pooled, all, 3, NULL, &batch) == AXL_OK, "packed batch");
-        axl_session *tight = NULL;
-        axl_session_options to = AXL_SESSION_OPTIONS_INIT;
-        to.mode = AXL_EXEC_POOL;
+        xlm_string all[3] = {{EN, strlen(EN)}, {HU, strlen(HU)}, {MIX, strlen(MIX)}};
+        xlm_embedding *batch = NULL;
+        CHECK(xlm_embed(pooled, all, 3, NULL, &batch) == XLM_OK, "packed batch");
+        xlm_session *tight = NULL;
+        xlm_session_options to = XLM_SESSION_OPTIONS_INIT;
+        to.mode = XLM_EXEC_POOL;
         to.threads = 3;
         to.max_tokens = 80; /* forces one sequence per batch for HU (72 tokens) */
-        CHECK(axl_session_create(m, &to, &tight) == AXL_OK, "tight session");
-        axl_embedding *tb = NULL;
-        CHECK(axl_embed(tight, all, 3, NULL, &tb) == AXL_OK, "tight batch");
+        CHECK(xlm_session_create(m, &to, &tight) == XLM_OK, "tight session");
+        xlm_embedding *tb = NULL;
+        CHECK(xlm_embed(tight, all, 3, NULL, &tb) == XLM_OK, "tight batch");
         for (int i = 0; batch && tb && i < 3; i++) {
-            axl_embedding *one = embed(serial, all[i].data);
+            xlm_embedding *one = embed(serial, all[i].data);
             CHECK(one && same(&batch[i], one) && same(&tb[i], one),
                   "text %d: packed batch differs from single", i);
-            axl_embeddings_free(serial, one, 1);
+            xlm_embeddings_free(serial, one, 1);
         }
-        axl_embeddings_free(pooled, batch, 3);
-        axl_embeddings_free(tight, tb, 3);
-        axl_session_free(tight);
+        xlm_embeddings_free(pooled, batch, 3);
+        xlm_embeddings_free(tight, tb, 3);
+        xlm_session_free(tight);
     }
 
     /* batch of texts, dense only, truncation */
-    axl_string texts[3] = {{EN, strlen(EN)}, {HU, strlen(HU)}, {"", 0}};
-    axl_embed_options eo = AXL_EMBED_OPTIONS_INIT;
-    eo.outputs = AXL_EMBED_DENSE;
+    xlm_string texts[3] = {{EN, strlen(EN)}, {HU, strlen(HU)}, {"", 0}};
+    xlm_embed_options eo = XLM_EMBED_OPTIONS_INIT;
+    eo.outputs = XLM_EMBED_DENSE;
     eo.max_tokens = 8;
-    axl_embedding *batch = NULL;
-    CHECK(axl_embed(pooled, texts, 3, &eo, &batch) == AXL_OK, "batch embed");
+    xlm_embedding *batch = NULL;
+    CHECK(xlm_embed(pooled, texts, 3, &eo, &batch) == XLM_OK, "batch embed");
     if (batch) {
         CHECK(batch[0].tokens == 8 && batch[0].truncated && batch[0].sparse == NULL &&
                   batch[0].dense,
               "truncation");
         CHECK(batch[2].tokens == 2 && !batch[2].truncated, "empty text");
-        axl_embeddings_free(pooled, batch, 3);
+        xlm_embeddings_free(pooled, batch, 3);
     }
 
     /* argument validation */
-    axl_embedding *bad = (axl_embedding *)1;
+    xlm_embedding *bad = (xlm_embedding *)1;
     eo.outputs = 0;
-    CHECK(axl_embed(serial, texts, 1, &eo, &bad) == AXL_ERROR_INVALID_ARGUMENT && bad == NULL,
+    CHECK(xlm_embed(serial, texts, 1, &eo, &bad) == XLM_ERROR_INVALID_ARGUMENT && bad == NULL,
           "outputs=0 rejected");
-    eo.outputs = AXL_EMBED_DENSE;
+    eo.outputs = XLM_EMBED_DENSE;
     eo.max_tokens = 9000;
-    CHECK(axl_embed(serial, texts, 1, &eo, &bad) == AXL_ERROR_INVALID_ARGUMENT,
+    CHECK(xlm_embed(serial, texts, 1, &eo, &bad) == XLM_ERROR_INVALID_ARGUMENT,
           "max_tokens > 8192 rejected");
-    axl_string invalid = {"\xff\xfe", 2};
-    CHECK(axl_embed(serial, &invalid, 1, NULL, &bad) != AXL_OK && bad == NULL,
+    xlm_string invalid = {"\xff\xfe", 2};
+    CHECK(xlm_embed(serial, &invalid, 1, NULL, &bad) != XLM_OK && bad == NULL,
           "invalid UTF-8 rejected");
-    so.mode = AXL_EXEC_POOL;
+    so.mode = XLM_EXEC_POOL;
     so.threads = 0;
-    axl_session *s2 = NULL;
-    CHECK(axl_session_create(m, &so, &s2) == AXL_ERROR_INVALID_ARGUMENT && !s2,
+    xlm_session *s2 = NULL;
+    CHECK(xlm_session_create(m, &so, &s2) == XLM_ERROR_INVALID_ARGUMENT && !s2,
           "pool with 0 threads rejected");
 
     /* One call at a time: overlapping calls fail; the flag is released after. */
-    axl_session_options oo = AXL_SESSION_OPTIONS_INIT;
-    oo.mode = AXL_EXEC_CALLER;
+    xlm_session_options oo = XLM_SESSION_OPTIONS_INIT;
+    oo.mode = XLM_EXEC_CALLER;
     oo.parallel_for = overlap_for;
-    CHECK(axl_session_create(m, &oo, &overlap.session) == AXL_OK, "overlap session");
+    CHECK(xlm_session_create(m, &oo, &overlap.session) == XLM_OK, "overlap session");
     if (overlap.session) {
-        axl_embedding *first = embed(overlap.session, EN), *ref = embed(serial, EN);
+        xlm_embedding *first = embed(overlap.session, EN), *ref = embed(serial, EN);
         CHECK(overlap.calls > 0, "overlap executor was never used");
-        CHECK(overlap.other_thread == AXL_ERROR_INVALID_ARGUMENT && overlap.other_busy,
+        CHECK(overlap.other_thread == XLM_ERROR_INVALID_ARGUMENT && overlap.other_busy,
               "a call from another thread during a call was not refused as busy (%d)",
               (int)overlap.other_thread);
-        CHECK(overlap.same_thread == AXL_ERROR_INVALID_ARGUMENT && overlap.same_busy,
+        CHECK(overlap.same_thread == XLM_ERROR_INVALID_ARGUMENT && overlap.same_busy,
               "a nested call during a call was not refused as busy (%d)", (int)overlap.same_thread);
         CHECK(first && ref && same(first, ref), "the running call was affected");
-        axl_embedding *again = embed(overlap.session, EN);
+        xlm_embedding *again = embed(overlap.session, EN);
         CHECK(again && ref && same(again, ref), "the session stayed busy after the call");
-        axl_embeddings_free(overlap.session, first, 1);
-        axl_embeddings_free(overlap.session, again, 1);
-        axl_embeddings_free(serial, ref, 1);
-        axl_session_free(overlap.session);
+        xlm_embeddings_free(overlap.session, first, 1);
+        xlm_embeddings_free(overlap.session, again, 1);
+        xlm_embeddings_free(serial, ref, 1);
+        xlm_session_free(overlap.session);
     }
 
-    axl_session_free(serial);
-    axl_session_free(pooled);
-    axl_session_free(caller);
-    axl_session_free(scalar);
-    axl_model_free(m);
+    xlm_session_free(serial);
+    xlm_session_free(pooled);
+    xlm_session_free(caller);
+    xlm_session_free(scalar);
+    xlm_model_free(m);
     if (failures) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

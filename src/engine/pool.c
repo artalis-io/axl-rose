@@ -1,5 +1,5 @@
 /*
- * The internal thread pool (AXL_EXEC_POOL), on POSIX threads or Win32.
+ * The internal thread pool (XLM_EXEC_POOL), on POSIX threads or Win32.
  * formal/pool/Pool.tla models its protocol: one mutex, two condition
  * variables with broadcast and spurious wakeups, a generation counter and
  * chunk claiming. Both platforms run the same protocol through the thin
@@ -146,28 +146,28 @@ static void thread_join(pool_thread t) {
  * mutex. A generation counter wakes idle workers for each job; the caller
  * returns once every index has been processed. */
 
-struct axl_pool {
+struct xlm_pool {
     pool_thread *threads;
     size_t count, started;
     pool_mutex mu;
     pool_cond work_cv, done_cv;
-    axl_task_fn fn;
+    xlm_task_fn fn;
     void *arg;
     size_t total, next, chunk, done;
     unsigned long generation;
     int stop;
 };
 
-static void pool_work(axl_pool *p) {
+static void pool_work(xlm_pool *p) {
     for (;;) {
         mutex_lock(&p->mu);
         if (p->next >= p->total) {
             mutex_unlock(&p->mu);
             return;
         }
-        size_t b = p->next, e = axl_pool_claim_end(b, p->total, p->chunk);
+        size_t b = p->next, e = xlm_pool_claim_end(b, p->total, p->chunk);
         p->next = e;
-        axl_task_fn fn = p->fn;
+        xlm_task_fn fn = p->fn;
         void *arg = p->arg;
         mutex_unlock(&p->mu);
         fn(arg, b, e);
@@ -180,9 +180,9 @@ static void pool_work(axl_pool *p) {
 }
 
 static void pool_main(void *arg) {
-    axl_pool *p = arg;
+    xlm_pool *p = arg;
     unsigned long seen = 0;
-    axl_fpenv_default(); /* library-owned thread: canonical numerics */
+    xlm_fpenv_default(); /* library-owned thread: canonical numerics */
     mutex_lock(&p->mu);
     for (;;) {
         while (!p->stop && p->generation == seen)
@@ -197,8 +197,8 @@ static void pool_main(void *arg) {
     mutex_unlock(&p->mu);
 }
 
-void axl_pool_for(void *context, size_t n, axl_task_fn fn, void *arg) {
-    axl_pool *p = context;
+void xlm_pool_for(void *context, size_t n, xlm_task_fn fn, void *arg) {
+    xlm_pool *p = context;
     if (!n)
         return;
     mutex_lock(&p->mu);
@@ -207,7 +207,7 @@ void axl_pool_for(void *context, size_t n, axl_task_fn fn, void *arg) {
     p->total = n;
     p->next = 0;
     p->done = 0;
-    p->chunk = axl_pool_chunk(n, p->count + 1);
+    p->chunk = xlm_pool_chunk(n, p->count + 1);
     p->generation++;
     cond_broadcast(&p->work_cv);
     mutex_unlock(&p->mu);
@@ -218,7 +218,7 @@ void axl_pool_for(void *context, size_t n, axl_task_fn fn, void *arg) {
     mutex_unlock(&p->mu);
 }
 
-void axl_pool_destroy(axl_pool *p, const axl_alloc *a) {
+void xlm_pool_destroy(xlm_pool *p, const xlm_alloc *a) {
     if (!p)
         return;
     mutex_lock(&p->mu);
@@ -230,43 +230,43 @@ void axl_pool_destroy(axl_pool *p, const axl_alloc *a) {
     cond_destroy(&p->work_cv);
     cond_destroy(&p->done_cv);
     mutex_destroy(&p->mu);
-    axl_free(a, p->threads);
-    axl_free(a, p);
+    xlm_free(a, p->threads);
+    xlm_free(a, p);
 }
 
-axl_status axl_pool_create(const axl_alloc *a, size_t workers, axl_pool **out) {
+xlm_status xlm_pool_create(const xlm_alloc *a, size_t workers, xlm_pool **out) {
     *out = NULL;
-    axl_pool *p = axl_calloc(a, 1, sizeof *p);
+    xlm_pool *p = xlm_calloc(a, 1, sizeof *p);
     if (!p)
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "session: out of memory");
+        return xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "session: out of memory");
     p->count = workers;
     if (!mutex_init(&p->mu)) {
-        axl_free(a, p);
-        return axl_fail(AXL_ERROR_INTERNAL, "session: cannot initialise pool synchronisation");
+        xlm_free(a, p);
+        return xlm_fail(XLM_ERROR_INTERNAL, "session: cannot initialise pool synchronisation");
     }
     if (!cond_init(&p->work_cv)) {
         mutex_destroy(&p->mu);
-        axl_free(a, p);
-        return axl_fail(AXL_ERROR_INTERNAL, "session: cannot initialise pool synchronisation");
+        xlm_free(a, p);
+        return xlm_fail(XLM_ERROR_INTERNAL, "session: cannot initialise pool synchronisation");
     }
     if (!cond_init(&p->done_cv)) {
         cond_destroy(&p->work_cv);
         mutex_destroy(&p->mu);
-        axl_free(a, p);
-        return axl_fail(AXL_ERROR_INTERNAL, "session: cannot initialise pool synchronisation");
+        xlm_free(a, p);
+        return xlm_fail(XLM_ERROR_INTERNAL, "session: cannot initialise pool synchronisation");
     }
-    p->threads = axl_calloc(a, workers ? workers : 1, sizeof *p->threads);
+    p->threads = xlm_calloc(a, workers ? workers : 1, sizeof *p->threads);
     if (!p->threads) {
-        axl_pool_destroy(p, a);
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "session: out of memory");
+        xlm_pool_destroy(p, a);
+        return xlm_fail(XLM_ERROR_OUT_OF_MEMORY, "session: out of memory");
     }
     for (size_t i = 0; i < workers; i++) {
         if (!thread_create(&p->threads[i], p)) {
-            axl_pool_destroy(p, a);
-            return axl_fail(AXL_ERROR_INTERNAL, "session: cannot start worker thread %zu", i);
+            xlm_pool_destroy(p, a);
+            return xlm_fail(XLM_ERROR_INTERNAL, "session: cannot start worker thread %zu", i);
         }
         p->started++;
     }
     *out = p;
-    return AXL_OK;
+    return XLM_OK;
 }

@@ -8,7 +8,7 @@ C code, and TLC model checking, per area of formal/.
   formal.py --review                       re-pin source-map.json after review
   formal.py --fetch DIR                    fetch the pinned TLC and Lean into DIR
 
-Tools come from AXL_LEAN, AXL_TLA_JAR and AXL_JAVA (default: java); their
+Tools come from XLM_LEAN, XLM_TLA_JAR and XLM_JAVA (default: java); their
 versions and checksums must match formal/tools.json. For each area:
 1. Its Lean files contain no sorry, admit or axiom, and every C file in its
    source-map.json still has the reviewed SHA-256: a code change needs a
@@ -32,7 +32,7 @@ versions and checksums must match formal/tools.json. For each area:
    its named check fail. A cursor rule lists the only functions of a file
    that may name the parser cursor; a mutant of it must be refused.
 A JSON report with tool, input and source hashes is written to the output
-directory. CBMC comes from AXL_CBMC (default: cbmc on PATH), with goto-cc and
+directory. CBMC comes from XLM_CBMC (default: cbmc on PATH), with goto-cc and
 goto-instrument beside it; its version must match formal/tools.json.
 """
 import argparse
@@ -111,10 +111,10 @@ def fetch(directory):
         result = run(['tar', '-xf', d / 'lean.tar.zst', '-C', d])
         if result.returncode:
             fail('cannot extract Lean (tar needs zstd support)', result.stdout + result.stderr)
-    print('AXL_TLA_JAR=%s' % (d / 'tla2tools.jar'))
-    print('AXL_LEAN=%s' % (d / host['dir'] / 'bin' / 'lean'))
+    print('XLM_TLA_JAR=%s' % (d / 'tla2tools.jar'))
+    print('XLM_LEAN=%s' % (d / host['dir'] / 'bin' / 'lean'))
     cbmc = p['cbmc'].get(lean_host())
-    if cbmc:  # elsewhere: install CBMC p['cbmc']['version'] and set AXL_CBMC
+    if cbmc:  # elsewhere: install CBMC p['cbmc']['version'] and set XLM_CBMC
         path = d / 'cbmc.deb'
         if not path.exists() or sha256(path) != cbmc['sha256']:
             with urllib.request.urlopen(cbmc['url'], timeout=300) as r, open(path, 'wb') as f:
@@ -124,7 +124,7 @@ def fetch(directory):
         result = run(['dpkg-deb', '-x', path, d / 'cbmc'])
         if result.returncode:
             fail('cannot extract CBMC', result.stdout + result.stderr)
-        print('AXL_CBMC=%s' % (d / 'cbmc' / 'usr' / 'bin' / 'cbmc'))
+        print('XLM_CBMC=%s' % (d / 'cbmc' / 'usr' / 'bin' / 'cbmc'))
 
 
 def areas():
@@ -139,7 +139,7 @@ def data_lean(area, namespace, exported):
 
 
 def namespace_of(area):
-    return 'Axl' + ''.join(w.capitalize() for w in re.split(r'[-_]', area))
+    return 'Xlm' + ''.join(w.capitalize() for w in re.split(r'[-_]', area))
 
 
 def regenerated(area, build):
@@ -350,21 +350,21 @@ def literal_offenders(rule):
 
 
 def cbmc_tools():
-    cbmc = Path(os.environ.get('AXL_CBMC') or shutil.which('cbmc') or
-                fail('set AXL_CBMC (tools/formal.py --fetch DIR, or install CBMC)'))
+    cbmc = Path(os.environ.get('XLM_CBMC') or shutil.which('cbmc') or
+                fail('set XLM_CBMC (tools/formal.py --fetch DIR, or install CBMC)'))
     return cbmc, cbmc.parent / 'goto-cc', cbmc.parent / 'goto-instrument'
 
 
 def cbmc_build(area, cfg, src_root, output, record, tag, length):
     """The area's harness and sources, from the tree at src_root, as one goto
-    program whose inputs are at most length bytes (AXL_CBMC_LEN)."""
+    program whose inputs are at most length bytes (XLM_CBMC_LEN)."""
     _, goto_cc, _ = cbmc_tools()
     c = cfg['cbmc']
     includes = ['-D_FORTIFY_SOURCE=0', '-I', src_root / 'include', '-I', src_root / 'src/core',
                 '-I', src_root / 'src/model']
     objects = []
     tag = '%s-%d' % (tag, length)
-    units = [(FORMAL / area / c['harness'], ['-DAXL_CBMC_LEN=%d' % length])]
+    units = [(FORMAL / area / c['harness'], ['-DXLM_CBMC_LEN=%d' % length])]
     units += [(src_root / f, flags) for f, flags in c['sources'].items()]
     for i, (source, flags) in enumerate(units):
         obj = output / ('%s-%d.o' % (tag, i))
@@ -540,9 +540,9 @@ def main():
     if not args.output:
         fail('--output is required')
     p = pins()
-    lean = os.environ.get('AXL_LEAN') or fail('set AXL_LEAN (tools/formal.py --fetch DIR)')
-    jar = os.environ.get('AXL_TLA_JAR') or fail('set AXL_TLA_JAR (tools/formal.py --fetch DIR)')
-    java = os.environ.get('AXL_JAVA', 'java')
+    lean = os.environ.get('XLM_LEAN') or fail('set XLM_LEAN (tools/formal.py --fetch DIR)')
+    jar = os.environ.get('XLM_TLA_JAR') or fail('set XLM_TLA_JAR (tools/formal.py --fetch DIR)')
+    java = os.environ.get('XLM_JAVA', 'java')
     if sha256(jar) != p['tlc']['sha256']:
         fail('TLC jar does not match formal/tools.json')
     version = run([lean, '--version'])

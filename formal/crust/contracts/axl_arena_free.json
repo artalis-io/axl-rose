@@ -1,2 +1,0 @@
-[{"function":"axl_arena_free","linkage":"external","evidence":"definition","permissions":[{"parameter":0,"permission":"exclusive"},{"parameter":0,"member":"head","permission":"owned"}],"effects":[{"consume":{"parameter":0,"member":"head"}}],"result":{"void":true}},
- {"function":"axl_free","linkage":"external","effect":"consume","parameter":1,"evidence":"assumed"}]

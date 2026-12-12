@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare two axl-embed outputs (development tool only; standard library only).
+"""Compare two xlm-embed outputs (development tool only; standard library only).
 
   compare_embed.py REF_PREFIX TEST_PREFIX
 

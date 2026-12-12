@@ -1,4 +1,4 @@
---- axl-rose-8573a27/src/core/foundation.c	2026-12-08 06:36:15.000000000 +0100
+--- xlm-rose-8573a27/src/core/foundation.c	2026-12-08 06:36:15.000000000 +0100
 +++ mutants/m3_std_release_wrong_argument/foundation.c	2026-12-08 09:57:06.470553551 +0100
 @@ -84,8 +84,8 @@
  }
@@ -10,4 +10,4 @@
 +    free(c);
  }
  
- axl_status axl_alloc_init(axl_alloc *out, const axl_allocator *in) {
+ xlm_status xlm_alloc_init(xlm_alloc *out, const xlm_allocator *in) {

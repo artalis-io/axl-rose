@@ -1,8 +1,8 @@
 {
-  "scope": "Json.lean: axl_json_string_end, axl_utf8_valid, axl_utf8_put, axl_json_string_step and the number grammar axl_json_number_next, axl_json_number_status and axl_json_number_scan (src/core/bounds.c), and axl_mul_overflow (src/core/foundation.c), as exported by formal/json/driver.c; parse_string_raw (src/core/json.c) as a loop of axl_json_string_step over the body axl_json_string_end delimits; parse_number's copy of the scanned number into its 420-byte buffer.",
+  "scope": "Json.lean: xlm_json_string_end, xlm_utf8_valid, xlm_utf8_put, xlm_json_string_step and the number grammar xlm_json_number_next, xlm_json_number_status and xlm_json_number_scan (src/core/bounds.c), and xlm_mul_overflow (src/core/foundation.c), as exported by formal/json/driver.c; parse_string_raw (src/core/json.c) as a loop of xlm_json_string_step over the body xlm_json_string_end delimits; parse_number's copy of the scanned number into its 420-byte buffer.",
   "files": {
-    "src/core/bounds.c": "87459e82e6f194da1d462a1fe521d81fa976adc4c520715148e1d60b970a5aa7",
-    "src/core/json.c": "11e9ef7389eefef70c64ea787acffe096184141a2e77cfcabc6f5fea05861155",
-    "src/core/foundation.c": "7893d677e23a0e28db170b4143f608d833d90209a77f5b91e5886023ee033974"
+    "src/core/bounds.c": "650cb8a1e719a907a000d0dbf7d7b13496e42bc7edb2386d991af885187a6aad",
+    "src/core/json.c": "4bfc15e3f8253caa5f999fe822d3590d7eb000cda6693f14bf66dc5589320685",
+    "src/core/foundation.c": "d8ff34ad980d7fd2d6720fff6b354e6637ca0cfaf4a6b9379fc4c4b3ee5d1d43"
   }
 }

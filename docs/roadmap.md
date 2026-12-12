@@ -2,7 +2,7 @@
 
 The product milestones M0–M4 are done (see the README's Status table); M5 is
 Hull integration, in Hull. This roadmap covers the engineering work that brings
-Axl Rose to the standard of its sibling Inkleberry Finn: automated gates,
+Xlm Rose to the standard of its sibling Inkleberry Finn: automated gates,
 audits, release engineering, formal verification, portability and GPU
 evidence. Numerics and qualification evidence already meet that standard.
 
@@ -54,7 +54,7 @@ Both audits ran on 2026-12-07 and their findings are fixed with regressions
 (see [docs/audits](audits/README.md)). Repeat after each major change, as
 Inkleberry does. Follow-ups they raised:
 - **Done:** streaming tokenizer. Memory no longer grows with the text, and
-  `axl_embed` and `axl_rerank` stop once the token budget is full. The M0 gate
+  `xlm_embed` and `xlm_rerank` stop once the token budget is full. The M0 gate
   is unchanged ([receipt](validation/e2-tokenizer-stream-2026-12-07.md)).
 - **Done:** floating-point environment. Library work runs in the default
   environment whatever the caller's, and the caller's is restored. This was
@@ -72,7 +72,7 @@ Inkleberry does. Follow-ups they raised:
   `fesetenv(FE_DFL_ENV)` is a no-op.
 - **Done (2026-12-10):** the C audit repeated over the changes since
   2026-12-07 ([report](audits/2026-12-10-c-audit.md)): three low findings
-  (vocabulary pieces now capped at 1,024 bytes, `axl_model_load` in the
+  (vocabulary pieces now capped at 1,024 bytes, `xlm_model_load` in the
   default floating-point environment, a documentation error), all fixed with
   regressions. Its FEAT_AFP hardening candidate was qualified on
   spark-7468 and applied separately
@@ -82,12 +82,12 @@ Inkleberry does. Follow-ups they raised:
 
 Done; see [release.md](release.md):
 - `make install` / `uninstall` (`PREFIX`, `DESTDIR`), pkg-config file
-  `axl.pc`, shared library `libaxl.so.1` / `libaxl.1.dylib` built with hidden
-  visibility and an explicit export list (`config/axl.exports`).
+  `xlm.pc`, shared library `libxlm.so.1` / `libxlm.1.dylib` built with hidden
+  visibility and an explicit export list (`config/xlm.exports`).
 - `make abi-check`: public layouts and constants against
   `test/fixtures/abi-1.json`, with a coverage check so new members cannot be
-  missed; exported symbols equal the `AXL_API` functions; the static archive
-  stays in the `axl_` namespace.
+  missed; exported symbols equal the `XLM_API` functions; the static archive
+  stays in the `xlm_` namespace.
 - `make install-check`: C11 and C++ consumers against the staged install,
   static, shared and through pkg-config.
 - Hardening by default (stack protector; on Linux FORTIFY, PIE, full RELRO,
@@ -99,7 +99,7 @@ Done; see [release.md](release.md):
 All of it runs in CI, Windows DLLs included (E5).
 
 **Single-file build (2026-12-11, [receipt](validation/amalgamation-2026-12-11.md)):**
-`make amalgamate` writes `axl.c` and `axl.h` for projects that vendor the
+`make amalgamate` writes `xlm.c` and `xlm.h` for projects that vendor the
 source ([release.md](release.md#single-file-build)). `make amalgamation-check`
 builds the library from that file alone, the way such a project would, and
 runs the same tests and ABI checks. CI runs it with the models on arm64 GCC
@@ -134,7 +134,7 @@ and Lean 4.19.0, pinned by checksum. See [formal/README.md](../formal/README.md)
 
 - `formal/json`, the string decoder (2026-12-09,
   [receipt](validation/e4-part2-2026-12-09.md)):
-  - `parse_string_raw` is a loop over `axl_json_string_step`, which is
+  - `parse_string_raw` is a loop over `xlm_json_string_step`, which is
     exported from the C code.
   - Lean proves that the loop never reads past the closing quote and never
     outgrows its buffer.
@@ -165,7 +165,7 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
 
 - `formal/safetensors`, the parser's loops (2026-12-09,
   [receipt](validation/e4-part5-2026-12-09.md)): the shape product and the
-  tiling walk are exported from `bounds.c` (`axl_st_shape`, `axl_st_tiles`)
+  tiling walk are exported from `bounds.c` (`xlm_st_shape`, `xlm_st_tiles`)
   and tied to the Lean specifications; the parser's remainder is
   straight-line.
 
@@ -174,14 +174,14 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
   - `parse_array`, `parse_object` and the duplicate-key check are checked
     directly, and every JSON check runs on longer inputs: 16 bytes for the
     containers, 8 for numbers, 5 for strings;
-  - `axl_safetensors_parse` and its per-entry checks are checked on every
+  - `xlm_safetensors_parse` and its per-entry checks are checked on every
     file of up to 16 bytes. CBMC found that a failed parse could leave
     `out->metadata` set; it is now written only on success.
 
 - The tokenizer.json loader by CBMC (2026-12-10,
   [receipt](validation/e4-part7-2026-12-10.md)): `formal/tokenizer` checks
   the base64 decoder, the charsmap's validation and layout, the vocabulary
-  trie, the vocabulary loop and `axl_tokenizer_build`, function by function
+  trie, the vocabulary loop and `xlm_tokenizer_build`, function by function
   on small inputs.
 
 - The JSON layout of tokenizer.json (2026-12-10,
@@ -246,9 +246,9 @@ failures). The formal coverage as of 2026-12-12 is mapped in the
   `/W4 /WX`, `/fp:precise` (no FMA contraction), CPU detection by `cpuid`.
   Both pass the model-backed suite and reproduce the canonical bits of macOS
   arm64 byte for byte.
-- Windows DLL and import library for all four toolchains (`libaxl-1.dll` +
-  `libaxl.dll.a`; `axl-1.dll` + `axl-1.lib`), exports from
-  `config/axl.exports`; `install-check` and `abi-check` on Windows, with the
+- Windows DLL and import library for all four toolchains (`libxlm-1.dll` +
+  `libxlm.dll.a`; `xlm-1.dll` + `xlm-1.lib`), exports from
+  `config/xlm.exports`; `install-check` and `abi-check` on Windows, with the
   DLL's export table read from the PE file.
 - CUDA on Windows (`make CC=cl CUDA=1 CUDA_ARCH=86`): `test_cuda` and the
   tolerance gates pass on edge's RTX 3090 Ti.
@@ -291,7 +291,7 @@ digest check guards its bits.
   - throughput of 44,600–48,700 tokens/s;
   - memcheck, synccheck and racecheck clean.
 - Device out of memory reached as a status: every session creation under
-  pressure fails with `AXL_ERROR_OUT_OF_MEMORY`, nothing leaks, the session
+  pressure fails with `XLM_ERROR_OUT_OF_MEMORY`, nothing leaks, the session
   recovers.
 - The two-GPU device test passes.
 

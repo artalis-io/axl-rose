@@ -21,7 +21,7 @@ int main(void) {
         for (size_t n2 = 0; n2 <= 9; n2++)
             for (size_t m = 0; m <= 11; m++) {
                 size_t k1, k2;
-                axl_pair_truncation(n1, n2, m, &k1, &k2);
+                xlm_pair_truncation(n1, n2, m, &k1, &k2);
                 printf("%s[%zu,%zu,%zu,%zu,%zu]", sep++ ? "," : "", n1, n2, m, k1, k2);
             }
     printf("]");
@@ -34,7 +34,7 @@ int main(void) {
     for (size_t i = 0; i < sizeof sessions / sizeof *sessions; i++)
         for (size_t g = 0; g < sizeof given / sizeof *given; g++) {
             uint32_t mt = given[g][0], mq = given[g][1];
-            axl_rerank_defaults(sessions[i], &mt, &mq);
+            xlm_rerank_defaults(sessions[i], &mt, &mq);
             printf("%s[%zu,%u,%u,%u,%u]", sep++ ? "," : "", sessions[i], given[g][0], given[g][1],
                    mt, mq);
         }
@@ -54,7 +54,7 @@ int main(void) {
             for (size_t budget = 1; budget <= 5; budget++)
                 for (size_t first = 0; first <= len; first++)
                     printf("%s[%zu,%zu,%zu,%zu,%zu,%zu,%zu]", sep++ ? "," : "", budget, first, len,
-                           c[0], c[1], c[2], axl_pack_batch(c, sizeof *c, len, first, budget));
+                           c[0], c[1], c[2], xlm_pack_batch(c, sizeof *c, len, first, budget));
         }
     }
     printf("]}\n");

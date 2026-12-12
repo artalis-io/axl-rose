@@ -1,0 +1,1 @@
+[{"function":"xlm_safetensors_parse","linkage":"external","evidence":"definition","permissions":[{"parameter":2,"permission":"exclusive"}],"effects":[{"write":2}],"result":{"scalar":true}}]
