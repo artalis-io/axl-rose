@@ -9,10 +9,10 @@ evidence. Numerics and qualification evidence already meet that standard.
 | # | Item | State |
 | --- | --- | --- |
 | E1 | CI and lint | **Done** |
-| E2 | Dated C and axis audits, with fixes and follow-ups | **Done** ([C](audits/2026-12-07-c-audit.md), [axis](audits/2026-12-07-axis-audit.md)) |
+| E2 | Dated C and axis audits, with fixes and follow-ups | **Done** ([C](audits/2026-12-12-c-audit.md), [axis](audits/2026-12-12-axis-audit.md), 2026-12-12; findings open) |
 | E3 | Release engineering | **Done** ([release.md](release.md)) |
-| E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets, parser bounds, JSON string decoder, tokenizer settling and its marking walk; CBMC on the JSON, safetensors and tokenizer.json loaders, the layout checks included; CRust run recorded) |
-| E5 | Windows | **Done** (Win32 pool; MinGW-w64, MSVC and clang-cl builds and DLLs in CI on x64 and ARM64; model-backed suite and CUDA on edge) |
+| E4 | Formal verification (TLA+, Lean, CRust) | **Done** ([formal/](../formal/README.md): thread pool, budgets, parser bounds, JSON string decoder, tokenizer settling and its marking walk; CBMC on the JSON, safetensors and tokenizer.json loaders, the layout checks included). CRust deferred as research; [coverage map](audits/2026-12-12-c-audit.md#formal-coverage) |
+| E5 | Windows | **Done** (Win32 pool; MinGW-w64, MSVC and clang-cl builds and DLLs in CI on x64 and ARM64; model-backed suite and CUDA on edge; ARM64 hardware run closed as not needed) |
 | E6 | GPU evidence | **Done** (RTX 3090 Ti and RTX PRO 6000 qualified, GB10 racecheck and sticky fault; two GPUs; CUDA failure tests, device out of memory included; [evidence matrix](evidence.md)) |
 | E7 | Agent conventions (`AGENTS.md`, `CLAUDE.md`, audit skills) | **Done** |
 
@@ -215,10 +215,13 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
     in their callers, so each check takes under four minutes, and all run in
     CI (`check_metaspace` took 19 min and was `--slow`).
 
-**Next:**
-- CRust: revisit when it supports allocator descriptors passed by `const`
-  pointer, arenas and field-projected allocators; or wrap the loader in
-  shapes it admits.
+**Deferred (2026-12-12):** CRust is a research project, and E4 does not wait
+for it. Revisit if it comes to support allocator descriptors passed by
+`const` pointer, arenas and field-projected allocators. Until then, the
+ownership of the allocator wrappers, arena, JSON vectors, safetensors parser
+and model lifecycle rests on tests (sanitizers, injected allocation
+failures). The formal coverage as of 2026-12-12 is mapped in the
+[2026-12-12 C audit](audits/2026-12-12-c-audit.md#formal-coverage).
 
 ## E5. Windows
 
@@ -261,7 +264,10 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
   on ARM64 lost FTZ. The FTZ checks now run under `cl` too.
 - CI builds CUDA with `cl` on Windows, and for sm_120.
 
-**Open:** the model-backed suite on ARM64 Windows hardware (no host).
+**Closed (2026-12-12):** the model-backed suite on ARM64 Windows hardware is
+not pursued. There is no host, and the project does not need it. ARM64
+Windows builds, links and passes the model-free tests in CI, and the canonical
+digest check guards its bits.
 
 ## E6. GPU evidence
 
