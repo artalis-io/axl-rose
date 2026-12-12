@@ -53,8 +53,8 @@ struct axl_cuda {
     float *x, *qkv, *ctx, *tmp, *ffn;
     uint32_t *d_ids;
     int *d_pos, *d_kb, *d_ke;
-    uint32_t *h_ids; /* pinned staging */
-    int *h_pos, *h_kb, *h_ke;
+    uint32_t *h_ids;               /* pinned staging */
+    uint32_t *h_pos, *h_kb, *h_ke; /* axl_pack_rows; the kernels read them as int */
 };
 
 /* ---- errors ------------------------------------------------------------------- */
@@ -328,9 +328,10 @@ static axl_status init(axl_cuda *c, const axl_encoder_weights *w) {
     CU(cudaMalloc(&c->d_kb, n * sizeof(int)), "workspace");
     CU(cudaMalloc(&c->d_ke, n * sizeof(int)), "workspace");
     CU(cudaMallocHost(&c->h_ids, n * sizeof(uint32_t)), "pinned staging");
-    CU(cudaMallocHost(&c->h_pos, n * sizeof(int)), "pinned staging");
-    CU(cudaMallocHost(&c->h_kb, n * sizeof(int)), "pinned staging");
-    CU(cudaMallocHost(&c->h_ke, n * sizeof(int)), "pinned staging");
+    static_assert(sizeof(int) == sizeof(uint32_t), "row tables are copied as int");
+    CU(cudaMallocHost(&c->h_pos, n * sizeof(uint32_t)), "pinned staging");
+    CU(cudaMallocHost(&c->h_kb, n * sizeof(uint32_t)), "pinned staging");
+    CU(cudaMallocHost(&c->h_ke, n * sizeof(uint32_t)), "pinned staging");
     return AXL_OK;
 }
 
@@ -478,24 +479,10 @@ static axl_status forward(axl_cuda *c, const size_t *offsets, size_t nseq, size_
 
 extern "C" axl_status axl_cuda_forward(axl_cuda *c, const uint32_t *ids, const size_t *offsets,
                                        size_t nseq, int cls_only, float *hidden) {
-    if (nseq < 1 || offsets[0] != 0)
-        return axl_fail(AXL_ERROR_INTERNAL, "forward: bad sequence offsets");
-    size_t n = offsets[nseq];
-    if (n < 1 || n > c->max_tokens)
-        return axl_fail(AXL_ERROR_REQUEST, "batch of %zu tokens exceeds the workspace (%zu)", n,
-                        c->max_tokens);
-    /* Validate every offset before writing any staging row. */
-    for (size_t q = 0; q < nseq; q++)
-        if (offsets[q + 1] <= offsets[q] || offsets[q + 1] > n ||
-            offsets[q + 1] - offsets[q] > AXL_MAX_TOKENS)
-            return axl_fail(AXL_ERROR_REQUEST, "sequence %zu has an invalid length", q);
-    for (size_t q = 0; q < nseq; q++) {
-        for (size_t r = offsets[q]; r < offsets[q + 1]; r++) {
-            c->h_pos[r] = (int)(r - offsets[q]);
-            c->h_kb[r] = (int)offsets[q];
-            c->h_ke[r] = (int)offsets[q + 1];
-        }
-    }
+    size_t n;
+    axl_status v = axl_pack_rows(offsets, nseq, c->max_tokens, c->h_pos, c->h_kb, c->h_ke, &n);
+    if (v)
+        return v;
     for (size_t i = 0; i < n; i++) {
         if (ids[i] >= AXL_VOCAB)
             return axl_fail(AXL_ERROR_REQUEST, "token id %u out of range", ids[i]);

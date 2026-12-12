@@ -240,6 +240,29 @@ static void test_contraction_probe(void) {
 #endif
 }
 
+/* The packed-row layout (axl_pack_rows), shared by the CPU encoder and
+ * CUDA: positions restart per sequence, keys span the row's own sequence,
+ * and invalid offsets fail before any row is written. */
+static void test_pack_rows(void) {
+    uint32_t pos[8], kb[8], ke[8];
+    size_t rows = 9;
+    const size_t ok[] = {0, 3, 5, 8};
+    CHECK(axl_pack_rows(ok, 3, 8, pos, kb, ke, &rows) == AXL_OK && rows == 8, "pack rows");
+    const uint32_t want_pos[] = {0, 1, 2, 0, 1, 0, 1, 2}, want_kb[] = {0, 0, 0, 3, 3, 5, 5, 5},
+                   want_ke[] = {3, 3, 3, 5, 5, 8, 8, 8};
+    CHECK(!memcmp(pos, want_pos, sizeof pos) && !memcmp(kb, want_kb, sizeof kb) &&
+              !memcmp(ke, want_ke, sizeof ke),
+          "packed rows: positions or key ranges");
+    const size_t not_zero[] = {1, 3}, empty[] = {0, 3, 3}, back[] = {0, 3, 2};
+    memset(pos, 0xff, sizeof pos);
+    CHECK(axl_pack_rows(not_zero, 1, 8, pos, kb, ke, &rows) == AXL_ERROR_INTERNAL && !rows,
+          "offsets must start at 0");
+    CHECK(axl_pack_rows(empty, 2, 8, pos, kb, ke, &rows) == AXL_ERROR_REQUEST, "empty sequence");
+    CHECK(axl_pack_rows(back, 2, 8, pos, kb, ke, &rows) == AXL_ERROR_REQUEST, "backward offset");
+    CHECK(axl_pack_rows(ok, 3, 7, pos, kb, ke, &rows) == AXL_ERROR_REQUEST, "rows over the budget");
+    CHECK(pos[0] == 0xffffffffu, "a failed pack wrote rows");
+}
+
 static void test_linear_backends(void) {
     const char *names[] = {"scalar", "neon", "avx2"}, *fma_names[] = {"neon-fma", "avx2-fma"};
     double fma_worst = 0;
@@ -568,6 +591,7 @@ int main(int argc, char **argv) {
         test_kernels();
         test_linear_backends();
         test_contraction_probe();
+        test_pack_rows();
         test_canonical_digest();
         test_canonical_forward(4);
         if (failures) {

@@ -66,6 +66,14 @@ typedef struct {
 axl_status axl_workspace_init(axl_workspace *ws, const axl_alloc *a, size_t max_tokens);
 void axl_workspace_free(axl_workspace *ws, const axl_alloc *a);
 
+/* The packed-row layout, shared by the CPU encoder and the CUDA backend:
+ * checks that offsets[0] == 0, that every sequence has 1..AXL_MAX_TOKENS rows
+ * and that the n = offsets[nseq] rows fit max_rows, before writing anything;
+ * then gives each row r of sequence q its position r - offsets[q] and its
+ * key range [offsets[q], offsets[q + 1]). Returns n through *rows. */
+axl_status axl_pack_rows(const size_t *offsets, size_t nseq, size_t max_rows, uint32_t *pos,
+                         uint32_t *kb, uint32_t *ke, size_t *rows);
+
 /* Runs the encoder on ids[0..n) (n <= ws->max_tokens, ids include <s>/</s>),
  * leaving the final hidden states in ws->x ([n, H]). If `layer_out` is not
  * NULL it is called after the embeddings (layer 0) and after every layer. */

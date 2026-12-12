@@ -276,27 +276,38 @@ static void attn_run(void *arg, size_t begin, size_t end) {
     }
 }
 
-axl_status axl_encoder_forward_batch(const axl_encoder_weights *w, const axl_exec *ex,
-                                     axl_workspace *ws, const uint32_t *ids, const size_t *offsets,
-                                     size_t nseq, axl_layer_hook hook, void *hook_context) {
+axl_status axl_pack_rows(const size_t *offsets, size_t nseq, size_t max_rows, uint32_t *pos,
+                         uint32_t *kb, uint32_t *ke, size_t *rows) {
+    *rows = 0;
     if (nseq < 1 || offsets[0] != 0)
         return axl_fail(AXL_ERROR_INTERNAL, "forward: bad sequence offsets");
     size_t n = offsets[nseq];
-    if (n < 1 || n > ws->max_tokens)
+    if (n < 1 || n > max_rows)
         return axl_fail(AXL_ERROR_REQUEST, "batch of %zu tokens exceeds the workspace (%zu)", n,
-                        ws->max_tokens);
+                        max_rows);
     /* Validate every offset before writing any row. */
     for (size_t q = 0; q < nseq; q++)
         if (offsets[q + 1] <= offsets[q] || offsets[q + 1] > n ||
             offsets[q + 1] - offsets[q] > AXL_MAX_TOKENS)
             return axl_fail(AXL_ERROR_REQUEST, "sequence %zu has an invalid length", q);
-    for (size_t q = 0; q < nseq; q++) {
+    for (size_t q = 0; q < nseq; q++)
         for (size_t r = offsets[q]; r < offsets[q + 1]; r++) {
-            ws->row_pos[r] = (uint32_t)(r - offsets[q]);
-            ws->row_kb[r] = (uint32_t)offsets[q];
-            ws->row_ke[r] = (uint32_t)offsets[q + 1];
+            pos[r] = (uint32_t)(r - offsets[q]);
+            kb[r] = (uint32_t)offsets[q];
+            ke[r] = (uint32_t)offsets[q + 1];
         }
-    }
+    *rows = n;
+    return AXL_OK;
+}
+
+axl_status axl_encoder_forward_batch(const axl_encoder_weights *w, const axl_exec *ex,
+                                     axl_workspace *ws, const uint32_t *ids, const size_t *offsets,
+                                     size_t nseq, axl_layer_hook hook, void *hook_context) {
+    size_t n;
+    axl_status st =
+        axl_pack_rows(offsets, nseq, ws->max_tokens, ws->row_pos, ws->row_kb, ws->row_ke, &n);
+    if (st)
+        return st;
     for (size_t i = 0; i < n; i++)
         if (ids[i] >= AXL_VOCAB)
             return axl_fail(AXL_ERROR_REQUEST, "token id %u out of range", ids[i]);
