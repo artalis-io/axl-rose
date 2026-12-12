@@ -84,6 +84,34 @@ static inline int axl_test_close(int fd) {
 static inline int axl_test_remove(const char *path) {
     return remove(path);
 }
+
+/* Writes a file named `name` (UTF-8) in the temporary directory and puts its
+ * UTF-8 path in `path`; returns 0 on success. axl_test_remove_utf8 deletes it. */
+static inline int axl_test_utf8_file(char *path, size_t capacity, const char *name,
+                                     const void *data, size_t bytes) {
+    wchar_t dir[MAX_PATH], wide[2 * MAX_PATH];
+    DWORD d = GetTempPathW(MAX_PATH, dir);
+    if (!d || d >= MAX_PATH ||
+        !WideCharToMultiByte(CP_UTF8, 0, dir, -1, path, (int)capacity, NULL, NULL))
+        return -1;
+    if (strlen(path) + strlen(name) + 1 > capacity)
+        return -1;
+    strcat(path, name);
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, 2 * MAX_PATH))
+        return -1;
+    FILE *f = _wfopen(wide, L"wb");
+    if (!f)
+        return -1;
+    int ok = fwrite(data, 1, bytes, f) == bytes;
+    return (fclose(f) == 0 && ok) ? 0 : -1;
+}
+
+static inline int axl_test_remove_utf8(const char *path) {
+    wchar_t wide[2 * MAX_PATH];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, 2 * MAX_PATH))
+        return -1;
+    return _wremove(wide);
+}
 #else
 #include <pthread.h>
 #include <stdlib.h>
@@ -133,6 +161,22 @@ static inline int axl_test_close(int fd) {
 }
 
 static inline int axl_test_remove(const char *path) {
+    return unlink(path);
+}
+
+static inline int axl_test_utf8_file(char *path, size_t capacity, const char *name,
+                                     const void *data, size_t bytes) {
+    if (strlen(name) + 6 > capacity)
+        return -1;
+    snprintf(path, capacity, "/tmp/%s", name);
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return -1;
+    int ok = fwrite(data, 1, bytes, f) == bytes;
+    return (fclose(f) == 0 && ok) ? 0 : -1;
+}
+
+static inline int axl_test_remove_utf8(const char *path) {
     return unlink(path);
 }
 #endif

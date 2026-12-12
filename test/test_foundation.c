@@ -190,6 +190,26 @@ static void test_safetensors_synthetic(void) {
     CHECK(st_io_errors == 0); /* every case was written and parsed */
 }
 
+/* Paths are UTF-8 on every platform (axl.h): a file whose name is not
+ * ASCII maps (on Windows, CreateFileA read the name in the ANSI code page). */
+static void test_utf8_path(void) {
+    char path[1024];
+    const char name[] = "axl-test-\xc3\xa9\xe6\x97\xa5\xf0\x9f\x99\x82.bin"; /* é日🙂 */
+    if (axl_test_utf8_file(path, sizeof path, name, "axl", 3)) {
+        fprintf(stderr, "test_utf8_path: cannot create the file\n");
+        failures++;
+        return;
+    }
+    axl_mapping m;
+    axl_status s = axl_map_file(path, &m);
+    CHECK(s == AXL_OK);
+    if (!s) {
+        CHECK(m.size == 3 && !memcmp(m.data, "axl", 3));
+        axl_unmap(&m);
+    }
+    axl_test_remove_utf8(path);
+}
+
 static void test_artefact(const char *dir, const char *model, size_t tensors) {
     char *path = axl_path_join(&A, dir, model),
          *file = axl_path_join(&A, path, "model.safetensors");
@@ -220,6 +240,7 @@ int main(int argc, char **argv) {
     test_sha256();
     test_json();
     test_safetensors_synthetic();
+    test_utf8_path();
     if (argc > 1) {
         test_artefact(argv[1], "bge-m3", 391);
         test_artefact(argv[1], "bge-reranker-v2-m3", 393);

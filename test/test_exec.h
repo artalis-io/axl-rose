@@ -21,6 +21,8 @@ typedef struct {
 } test_slice;
 
 static int caller_calls;
+/* The stack axl.h promises is enough for executor threads: 256 KiB. */
+#define TEST_EXEC_STACK (256u << 10)
 /* Written by the calling thread only: before a thread starts, after join. */
 static int test_perturb_workers;
 static int test_worker_restored = 1;
@@ -44,7 +46,7 @@ static void caller_for(void *context, size_t n, axl_task_fn fn, void *arg) {
     test_slice sl[16];
     for (size_t i = 0; i < t; i++) {
         sl[i] = (test_slice){fn, arg, n * i / t, n * (i + 1) / t, 1};
-        if (axl_test_thread_start(&th[i], test_slice_main, &sl[i], 1u << 20))
+        if (axl_test_thread_start(&th[i], test_slice_main, &sl[i], TEST_EXEC_STACK))
             abort(); /* a test executor that cannot start threads cannot test anything */
     }
     for (size_t i = 0; i < t; i++) {

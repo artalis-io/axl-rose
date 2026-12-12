@@ -1766,6 +1766,44 @@ axl_status axl_tokenizer_encode(const axl_tokenizer *t, const axl_alloc *alloc, 
     return AXL_OK;
 }
 
+axl_status axl_tokenizer_pair(const axl_alloc *alloc, const axl_token_list *a, size_t a_len,
+                              const axl_token_list *b, size_t b_len, uint32_t max_tokens,
+                              axl_token_list *out) {
+    *out = (axl_token_list){0};
+    if (max_tokens && max_tokens < 4)
+        return axl_fail(AXL_ERROR_INVALID_ARGUMENT,
+                        "tokenize: max_tokens must be at least 4 for a pair");
+    /* truncate_encodings, LongestFirst, on the content budget max - 4, over
+     * the full lengths; neither list holds more than that budget. */
+    size_t m = max_tokens ? (size_t)max_tokens - 4 : SIZE_MAX;
+    size_t nx = a->untruncated_count, ny = b->untruncated_count;
+    size_t n1 = nx, n2 = ny;
+    if (max_tokens)
+        axl_pair_truncation(nx, ny, m, &n1, &n2);
+    if (n1 > a->count || n2 > b->count)
+        return axl_fail(AXL_ERROR_INTERNAL, "tokenize: pair texts were not encoded to the budget");
+    size_t total = n1 + n2 + 4;
+    axl_token *v = axl_malloc(alloc, total * sizeof *v);
+    if (!v)
+        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenize: out of memory");
+    size_t k = 0;
+    v[k++] = (axl_token){AXL_TOKEN_BOS, 0, 0};
+    if (n1)
+        memcpy(v + k, a->tokens, n1 * sizeof *v);
+    k += n1;
+    v[k++] = (axl_token){AXL_TOKEN_EOS, (uint32_t)a_len, (uint32_t)a_len};
+    v[k++] = (axl_token){AXL_TOKEN_EOS, 0, 0};
+    if (n2)
+        memcpy(v + k, b->tokens, n2 * sizeof *v);
+    k += n2;
+    v[k++] = (axl_token){AXL_TOKEN_EOS, (uint32_t)b_len, (uint32_t)b_len};
+    out->tokens = v;
+    out->count = total;
+    out->untruncated_count = nx + ny + 4;
+    out->truncated = n1 < nx || n2 < ny;
+    return AXL_OK;
+}
+
 axl_status axl_tokenizer_encode_pair(const axl_tokenizer *t, const axl_alloc *alloc, const char *a,
                                      size_t a_len, const char *b, size_t b_len, uint32_t max_tokens,
                                      axl_token_list *out) {
@@ -1782,37 +1820,11 @@ axl_status axl_tokenizer_encode_pair(const axl_tokenizer *t, const axl_alloc *al
     if (s)
         return s;
     s = encode_content(t, alloc, b, b_len, m, true, &y, &ny);
-    if (s) {
-        axl_free(alloc, x.v);
-        return s;
-    }
-    /* truncate_encodings, LongestFirst, on the content budget max - 4. */
-    size_t n1 = nx, n2 = ny;
-    if (max_tokens)
-        axl_pair_truncation(nx, ny, m, &n1, &n2);
-    size_t total = n1 + n2 + 4;
-    axl_token *v = axl_malloc(alloc, total * sizeof *v);
-    if (!v) {
-        axl_free(alloc, x.v);
+    if (!s) {
+        axl_token_list la = {x.v, x.n, nx, x.n < nx}, lb = {y.v, y.n, ny, y.n < ny};
+        s = axl_tokenizer_pair(alloc, &la, a_len, &lb, b_len, max_tokens, out);
         axl_free(alloc, y.v);
-        return axl_fail(AXL_ERROR_OUT_OF_MEMORY, "tokenize: out of memory");
     }
-    size_t k = 0;
-    v[k++] = (axl_token){AXL_TOKEN_BOS, 0, 0};
-    if (n1)
-        memcpy(v + k, x.v, n1 * sizeof *v);
-    k += n1;
-    v[k++] = (axl_token){AXL_TOKEN_EOS, (uint32_t)a_len, (uint32_t)a_len};
-    v[k++] = (axl_token){AXL_TOKEN_EOS, 0, 0};
-    if (n2)
-        memcpy(v + k, y.v, n2 * sizeof *v);
-    k += n2;
-    v[k++] = (axl_token){AXL_TOKEN_EOS, (uint32_t)b_len, (uint32_t)b_len};
-    out->tokens = v;
-    out->count = total;
-    out->untruncated_count = nx + ny + 4;
-    out->truncated = n1 < nx || n2 < ny;
     axl_free(alloc, x.v);
-    axl_free(alloc, y.v);
-    return AXL_OK;
+    return s;
 }

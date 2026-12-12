@@ -57,6 +57,29 @@ static size_t passage_policy_ids(const axl_model *m, const char *q, const char *
     return k;
 }
 
+/* A caller executor that, once the first batch has scored, calls axl_rerank
+ * again on the same session with the running call's own output arrays. */
+typedef struct {
+    axl_session *session;
+    axl_string query;
+    const axl_string *passages;
+    size_t n;
+    float *scores;
+    uint32_t *truncated;
+    int entered;
+    axl_status inner;
+} reenter_state;
+
+static void reenter_for(void *context, size_t n, axl_task_fn fn, void *arg) {
+    reenter_state *r = context;
+    if (!r->entered && r->scores[0] != 0) {
+        r->entered = 1;
+        r->inner =
+            axl_rerank(r->session, r->query, r->passages, r->n, NULL, r->scores, r->truncated);
+    }
+    fn(arg, 0, n);
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
         fprintf(stderr, "usage: test_rerank ARTEFACTS_DIR GOLDEN_DIR [--long]\n");
@@ -218,7 +241,90 @@ int main(int argc, char **argv) {
         for (int k = 0; k < 3; k++)
             CHECK(!memcmp(ref, sc[k], sizeof ref),
                   "scores depend on the caller's floating-point environment (session %d)", k);
+        /* The default tier equals scalar on the rerank path too. */
+        axl_session *scalar = NULL;
+        axl_session_options xo = AXL_SESSION_OPTIONS_INIT;
+        xo.kernels = "scalar";
+        CHECK(axl_session_create(m, &xo, &scalar) == AXL_OK, "scalar session");
+        if (scalar) {
+            CHECK(axl_rerank(scalar, q, ps, 3, NULL, sc[0], NULL) == AXL_OK, "scalar rerank");
+            CHECK(!memcmp(ref, sc[0], sizeof ref), "default tier (%s) differs from scalar",
+                  axl_session_kernels(serial));
+            axl_session_free(scalar);
+        }
         axl_session_free(caller);
+    }
+
+    /* One call at a time: a call refused as busy writes none of its outputs,
+     * even when they are the running call's (one pair per batch, so the
+     * second call comes after the first score is written). */
+    {
+        const char *qtext = "Mikor kezdődhet a felmondási idő?";
+        const char *texts[4] = {"A felmondási idő harminc nap.", "Az apixabán adagja.",
+                                "A felmondás közlése.", "-"};
+        axl_string ps[4];
+        for (int i = 0; i < 4; i++)
+            ps[i] = (axl_string){texts[i], strlen(texts[i])};
+        axl_session_options eo = AXL_SESSION_OPTIONS_INIT;
+        eo.max_tokens = 40;
+        axl_session *one = NULL, *re = NULL;
+        CHECK(axl_session_create(m, &eo, &one) == AXL_OK, "40-token session");
+        float ref[4] = {0}, got[4] = {0};
+        uint32_t tref[4] = {0}, tgot[4] = {0};
+        reenter_state r = {0};
+        eo.mode = AXL_EXEC_CALLER;
+        eo.parallel_for = reenter_for;
+        eo.executor_context = &r;
+        CHECK(axl_session_create(m, &eo, &re) == AXL_OK, "re-entering session");
+        if (one && re) {
+            r = (reenter_state){re, {qtext, strlen(qtext)}, ps, 4, got, tgot, 0, AXL_OK};
+            CHECK(axl_rerank(one, r.query, ps, 4, NULL, ref, tref) == AXL_OK, "serial rerank");
+            CHECK(axl_rerank(re, r.query, ps, 4, NULL, got, tgot) == AXL_OK, "running rerank");
+            CHECK(r.entered && r.inner == AXL_ERROR_INVALID_ARGUMENT,
+                  "the re-entrant rerank was not refused as busy");
+            CHECK(!memcmp(ref, got, sizeof ref) && !memcmp(tref, tgot, sizeof tref),
+                  "a refused call changed the running call's scores");
+            float again[4];
+            CHECK(axl_rerank(re, r.query, ps, 4, NULL, again, NULL) == AXL_OK &&
+                      !memcmp(ref, again, sizeof ref),
+                  "the session works after a refused call");
+        }
+        axl_session_free(re);
+        axl_session_free(one);
+    }
+
+    /* Longest-first tokenizes the query once per call, not once per passage:
+     * with a 4 MiB query and 16-token pairs on the pool, encoding the query
+     * dominates, so eight passages cost well under eight times one. */
+    {
+        const char unit[] = "a felmondási idő harminc nap ";
+        size_t qn = 4u << 20, ul = sizeof unit - 1;
+        char *qtext = malloc(qn);
+        if (qtext) {
+            for (size_t i = 0; i < qn; i++)
+                qtext[i] = unit[i % ul];
+            qtext[qn - 1] = '.';
+            axl_string q = {qtext, qn}, ps[8];
+            for (int i = 0; i < 8; i++)
+                ps[i] = (axl_string){"rövid", strlen("rövid")};
+            axl_rerank_options ro = AXL_RERANK_OPTIONS_INIT;
+            ro.max_tokens = 16;
+            ro.truncation = AXL_TRUNCATE_LONGEST_FIRST;
+            float sc[8];
+            double t0 = axl_test_seconds();
+            axl_status s1 = axl_rerank(pool, q, ps, 1, &ro, sc, NULL);
+            double t1 = axl_test_seconds();
+            axl_status s8 = axl_rerank(pool, q, ps, 8, &ro, sc, NULL);
+            double t8 = axl_test_seconds() - t1;
+            t1 -= t0;
+            CHECK(!s1 && !s8, "longest-first rerank of a 4 MiB query");
+            CHECK(t8 < 4 * t1,
+                  "eight passages took %.2fx one (%.3f s vs %.3f s): the query is "
+                  "tokenized per passage",
+                  t8 / t1, t8, t1);
+            printf("longest-first, 4 MiB query: 1 passage %.3f s, 8 passages %.3f s\n", t1, t8);
+            free(qtext);
+        }
     }
 
     /* validation */

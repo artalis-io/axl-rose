@@ -213,10 +213,24 @@ char *axl_path_join(const axl_alloc *a, const char *dir, const char *name) {
 }
 
 #if defined(_WIN32)
+/* Paths are UTF-8 (axl.h). One that is not valid UTF-8 is taken in the ANSI
+ * code page, as before 2026-12-12, so callers passing argv keep working. */
+static HANDLE open_read(const char *path) {
+    wchar_t w[4096];
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, w,
+                                (int)(sizeof w / sizeof *w));
+    if (n > 0)
+        return CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (GetLastError() == ERROR_INSUFFICIENT_BUFFER)
+        return INVALID_HANDLE_VALUE;
+    return CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL, NULL);
+}
+
 axl_status axl_map_file(const char *path, axl_mapping *out) {
     *out = (axl_mapping){0};
-    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                           FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE f = open_read(path);
     if (f == INVALID_HANDLE_VALUE)
         return axl_fail(AXL_ERROR_IO, "cannot open %s", path);
     LARGE_INTEGER sz;

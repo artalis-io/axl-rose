@@ -395,9 +395,9 @@ axl_status axl_embed(axl_session *s, const axl_string *texts, size_t n,
 
 /* ---- reranking ------------------------------------------------------------------------ */
 
-/* Token ids of one pair under the chosen policy. query: raw text (longest-first
- * re-encodes the pair); q: the query's tokens without specials, cut to max_query_tokens
- * (passage policy). */
+/* Token ids of one pair under the chosen policy. q: the query's tokens
+ * without specials, encoded once per call: cut to max_query_tokens (passage
+ * policy), or to max_tokens - 4 and counted to the end (longest-first). */
 static axl_status pair_ids(axl_session *s, axl_string query, const axl_token_list *q,
                            axl_string passage, const axl_rerank_options *o, uint32_t **ids_out,
                            size_t *n_out, uint32_t *trunc_out) {
@@ -407,8 +407,13 @@ static axl_status pair_ids(axl_session *s, axl_string query, const axl_token_lis
     size_t n = 0;
     axl_status st;
     if (o->truncation == AXL_TRUNCATE_LONGEST_FIRST) {
-        st = axl_tokenizer_encode_pair(tok, s->alloc, query.data, query.length, passage.data,
-                                       passage.length, o->max_tokens, &tl);
+        axl_token_list p = {0};
+        st = axl_tokenizer_encode(tok, s->alloc, passage.data, passage.length, false,
+                                  o->max_tokens - 4, true, &p);
+        if (!st)
+            st = axl_tokenizer_pair(s->alloc, q, query.length, &p, passage.length, o->max_tokens,
+                                    &tl);
+        axl_free(s->alloc, p.tokens);
         if (st)
             return st;
         n = tl.count;
@@ -529,22 +534,29 @@ axl_status axl_rerank(axl_session *s, axl_string query, const axl_string *passag
     if (o.truncation == AXL_TRUNCATE_PASSAGE && o.max_query_tokens > o.max_tokens - 5)
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT,
                         "axl_rerank_options.max_query_tokens must be at most max_tokens - 5");
+    /* A call refused as busy writes nothing: the outputs may be the running
+     * call's. */
+    if (!busy_enter(&s->busy))
+        return axl_fail(AXL_ERROR_INVALID_ARGUMENT,
+                        "axl_rerank: the session is running another call");
     for (size_t i = 0; i < n; i++) {
         scores[i] = 0;
         if (truncated)
             truncated[i] = 0;
     }
-    if (!busy_enter(&s->busy))
-        return axl_fail(AXL_ERROR_INVALID_ARGUMENT,
-                        "axl_rerank: the session is running another call");
-    /* The passage policy tokenizes the query once; longest-first re-encodes each pair. */
+    /* The query is tokenized once: to max_query_tokens for the passage
+     * policy; for longest-first, to the content budget and counted to the
+     * end, since the rule compares full lengths. */
     axl_token_list q = {0};
-    axl_status st = AXL_OK;
+    axl_status st;
     axl_fpenv env;
     axl_fpenv_enter(&env);
     if (o.truncation == AXL_TRUNCATE_PASSAGE)
         st = axl_tokenizer_encode(axl_model_tokenizer(s->model), s->alloc, query.data, query.length,
                                   false, o.max_query_tokens, false, &q);
+    else
+        st = axl_tokenizer_encode(axl_model_tokenizer(s->model), s->alloc, query.data, query.length,
+                                  false, o.max_tokens - 4, true, &q);
     if (n && !st)
         st = rerank_all(s, query, &q, passages, n, &o, scores, truncated);
     axl_fpenv_leave(&env);

@@ -324,6 +324,15 @@ axl_status axl_tokenizer_encode_pair(const axl_tokenizer *t, const axl_alloc *al
                                      size_t a_length, const char *b, size_t b_length,
                                      uint32_t max_tokens, axl_token_list *out);
 
+/* The pair step of axl_tokenizer_encode_pair, for texts already encoded
+ * without specials and with count_all: each list holds its first
+ * max_tokens - 4 tokens (all, if fewer or unlimited) and its exact
+ * untruncated_count. A caller pairing one text with many encodes it once.
+ * a_length and b_length place the closing </s> offsets. */
+axl_status axl_tokenizer_pair(const axl_alloc *alloc, const axl_token_list *a, size_t a_length,
+                              const axl_token_list *b, size_t b_length, uint32_t max_tokens,
+                              axl_token_list *out);
+
 /* Special token ids of the XLM-R vocabulary. */
 /* XLM-R large geometry, shared by both models: the single definition used by
  * the manifest check, the tokenizer, the encoder and the CUDA backend. */

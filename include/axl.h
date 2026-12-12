@@ -159,7 +159,8 @@ typedef struct {
  * A session owns a workspace and an execution strategy, and runs one call at
  * a time: axl_embed or axl_rerank on a session that is running a call (from
  * another thread, or from inside its executor) fails with
- * AXL_ERROR_INVALID_ARGUMENT and leaves the running call unaffected. Freeing
+ * AXL_ERROR_INVALID_ARGUMENT, writes none of its outputs and leaves the
+ * running call unaffected. Freeing
  * a session while it runs a call is undefined. A model may be shared by
  * sessions on different threads. Results
  * never depend on the execution mode or the number of threads. */
@@ -183,7 +184,7 @@ typedef struct {
     size_t struct_size;
     uint32_t api_version;
     axl_exec_mode mode;
-    uint32_t threads;    /* AXL_EXEC_POOL: worker threads (1..256) */
+    uint32_t threads;    /* AXL_EXEC_POOL: threads (1..256), the calling thread included */
     uint32_t max_tokens; /* longest sequence the session accepts (2..8192); 0 = 8192 */
     /* AXL_EXEC_CALLER. Threads that run fn need at least 256 KiB of stack. Each
      * task sets the default floating-point environment and restores the
@@ -197,7 +198,9 @@ typedef struct {
      * "cuda" or "cuda:N" runs the encoder on GPU N (builds with CUDA=1 only):
      * tolerance-qualified, and results may depend on batch composition. The
      * calling thread's current CUDA device is restored after every call;
-     * a pending, unchecked CUDA launch error on that thread is cleared. */
+     * a pending, unchecked CUDA launch error on that thread is cleared.
+     * With "cuda" the mode is validated but no executor runs: the encoder
+     * runs on the GPU and the heads on the calling thread. */
     const char *kernels;
 } axl_session_options;
 
@@ -289,7 +292,10 @@ AXL_API const char *axl_status_string(axl_status status);
 AXL_API const char *axl_last_error(void);
 
 /* Loads a validated artefact directory: axl-manifest.json, model.safetensors,
- * tokenizer.json. On failure *out is NULL. */
+ * tokenizer.json. On failure *out is NULL. The path is UTF-8 (on Windows
+ * too). model.safetensors is memory-mapped: it must not be modified or
+ * truncated while the model is loaded (on POSIX systems a truncated mapping
+ * raises SIGBUS). */
 AXL_API axl_status axl_model_load(const char *directory, const axl_model_options *options,
                                   axl_model **out);
 AXL_API void axl_model_free(axl_model *model);
@@ -302,7 +308,8 @@ AXL_API axl_status axl_model_get_info(const axl_model *model, axl_model_info *in
  * axl_embed, and axl_rerank with AXL_TRUNCATE_PASSAGE, stop reading once the
  * token budget is full. axl_tokenize reads to the end to report
  * untruncated_count, and AXL_TRUNCATE_LONGEST_FIRST to compare both texts'
- * full lengths, so their time is proportional to the text. */
+ * full lengths, so their time is proportional to the text (axl_rerank reads
+ * the query once per call, and each passage once). */
 #define AXL_MAX_TEXT_BYTES (16u << 20)
 
 /* Thread-safe for a shared model. *out is owned by the caller: axl_tokens_free. */
