@@ -195,6 +195,8 @@ typedef struct {
      * "avx2" on x86-64 CPUs that have it, else "scalar"); canonical tiers are
      * bit-identical to "scalar", the reference. "neon-fma" and "avx2-fma" are
      * opt-in, faster, and differ in the last bits (tolerance-qualified).
+     * A canonical tier fails with AXL_ERROR_INTERNAL if the library was
+     * compiled with floating-point contraction (-ffp-contract=fast).
      * "cuda" or "cuda:N" runs the encoder on GPU N (builds with CUDA=1 only):
      * tolerance-qualified, and results may depend on batch composition. The
      * calling thread's current CUDA device is restored after every call;

@@ -133,40 +133,45 @@ axl_status axl_session_create(const axl_model *model, const axl_session_options 
     s->alloc = a;
     s->max_tokens = max_tokens;
     axl_status st = AXL_OK;
-    switch (o.mode) {
-    case AXL_EXEC_SERIAL:
-        s->exec = axl_exec_serial;
-        break;
-    case AXL_EXEC_POOL:
-        if (o.threads < 1 || o.threads > 256) {
-            st = axl_fail(AXL_ERROR_INVALID_ARGUMENT,
-                          "axl_session_options.threads must be 1..256 for a pool");
-            break;
-        }
-        st = axl_pool_create(a, o.threads - 1, &s->pool);
-        if (!st)
-            s->exec = (axl_exec){s->pool, axl_pool_for, o.threads, NULL};
-        break;
-    case AXL_EXEC_CALLER:
-        if (!o.parallel_for) {
-            st = axl_fail(AXL_ERROR_INVALID_ARGUMENT,
-                          "axl_session_options.parallel_for is required");
-            break;
-        }
-        s->caller_context = o.executor_context;
-        s->caller_parallel_for = o.parallel_for;
-        s->exec = (axl_exec){s, caller_for, 1, NULL};
-        break;
-    default:
-        st = axl_fail(AXL_ERROR_INVALID_ARGUMENT, "unknown execution mode %u", (unsigned)o.mode);
-    }
-    int device = 0, cuda = st ? 0 : parse_cuda(o.kernels, &device);
+    int device = 0, cuda = parse_cuda(o.kernels, &device);
     if (cuda < 0)
         st = axl_fail(AXL_ERROR_INVALID_ARGUMENT, "axl_session_options.kernels: malformed \"%s\"",
                       o.kernels);
+    /* The mode is validated in every case; a CUDA session runs no executor
+     * (the encoder runs on the GPU, the heads on the calling thread), so it
+     * starts no pool. */
+    if (!st)
+        switch (o.mode) {
+        case AXL_EXEC_SERIAL:
+            s->exec = axl_exec_serial;
+            break;
+        case AXL_EXEC_POOL:
+            if (o.threads < 1 || o.threads > 256) {
+                st = axl_fail(AXL_ERROR_INVALID_ARGUMENT,
+                              "axl_session_options.threads must be 1..256 for a pool");
+                break;
+            }
+            if (!cuda)
+                st = axl_pool_create(a, o.threads - 1, &s->pool);
+            if (!st && !cuda)
+                s->exec = (axl_exec){s->pool, axl_pool_for, NULL};
+            break;
+        case AXL_EXEC_CALLER:
+            if (!o.parallel_for) {
+                st = axl_fail(AXL_ERROR_INVALID_ARGUMENT,
+                              "axl_session_options.parallel_for is required");
+                break;
+            }
+            s->caller_context = o.executor_context;
+            s->caller_parallel_for = o.parallel_for;
+            s->exec = (axl_exec){s, caller_for, NULL};
+            break;
+        default:
+            st =
+                axl_fail(AXL_ERROR_INVALID_ARGUMENT, "unknown execution mode %u", (unsigned)o.mode);
+        }
     if (!st && cuda) {
 #ifdef AXL_HAVE_CUDA
-        s->exec.linear = axl_linear_select(NULL, NULL); /* CPU-side heads */
         s->kernels = "cuda";
         st = axl_cuda_create(s->alloc, axl_model_weights(model), device, max_tokens, &s->cuda);
         if (!st && !(s->hidden = axl_calloc(a, max_tokens * AXL_HIDDEN, sizeof(float))))
@@ -181,10 +186,16 @@ axl_status axl_session_create(const axl_model *model, const axl_session_options 
         if (!s->exec.linear)
             st = axl_fail(AXL_ERROR_INVALID_ARGUMENT,
                           "axl_session_options.kernels: \"%s\" is not available here", o.kernels);
+        else if (axl_linear_canonical(chosen) && axl_linear_contracted())
+            st = axl_fail(AXL_ERROR_INTERNAL,
+                          "axl_session_create: the library was compiled with floating-point "
+                          "contraction (such as -ffp-contract=fast), so the canonical tier \"%s\" "
+                          "would not give canonical results; rebuild without it",
+                          chosen);
         else
             s->kernels = chosen;
         if (!st)
-            st = axl_workspace_init(&s->ws, a, max_tokens, 1);
+            st = axl_workspace_init(&s->ws, a, max_tokens);
     }
     if (!st && !(s->token_weights = axl_calloc(a, max_tokens, sizeof(float))))
         st = axl_fail(AXL_ERROR_OUT_OF_MEMORY, "axl_session_create: out of memory");

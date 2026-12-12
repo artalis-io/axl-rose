@@ -96,23 +96,19 @@ static void serial_for(void *context, size_t n, axl_task_fn fn, void *arg) {
         fn(arg, 0, n);
 }
 
-const axl_exec axl_exec_serial = {NULL, serial_for, 1, NULL}; /* scalar reference tiles */
+const axl_exec axl_exec_serial = {NULL, serial_for, NULL}; /* scalar reference tiles */
 
-axl_status axl_workspace_init(axl_workspace *ws, const axl_alloc *a, size_t max_tokens,
-                              size_t workers) {
+axl_status axl_workspace_init(axl_workspace *ws, const axl_alloc *a, size_t max_tokens) {
     memset(ws, 0, sizeof *ws);
-    if (max_tokens < 2 || max_tokens > AXL_MAX_TOKENS || workers < 1)
+    if (max_tokens < 2 || max_tokens > AXL_MAX_TOKENS)
         return axl_fail(AXL_ERROR_INVALID_ARGUMENT, "workspace: max_tokens must be 2..%d",
                         AXL_MAX_TOKENS);
     ws->max_tokens = max_tokens;
-    ws->workers = workers;
     float **bufs[] = {&ws->x, &ws->q, &ws->k, &ws->v, &ws->ctx, &ws->tmp};
     for (size_t i = 0; i < sizeof bufs / sizeof bufs[0]; i++)
         if (!(*bufs[i] = axl_calloc(a, max_tokens * H, sizeof(float))))
             goto oom;
     if (!(ws->ffn = axl_calloc(a, max_tokens * AXL_FFN, sizeof(float))))
-        goto oom;
-    if (!(ws->scores = axl_calloc(a, workers * max_tokens, sizeof(float))))
         goto oom;
     if (!(ws->row_pos = axl_calloc(a, max_tokens, sizeof(uint32_t))) ||
         !(ws->row_kb = axl_calloc(a, max_tokens, sizeof(uint32_t))) ||
@@ -132,7 +128,6 @@ void axl_workspace_free(axl_workspace *ws, const axl_alloc *a) {
     axl_free(a, ws->ctx);
     axl_free(a, ws->tmp);
     axl_free(a, ws->ffn);
-    axl_free(a, ws->scores);
     axl_free(a, ws->row_pos);
     axl_free(a, ws->row_kb);
     axl_free(a, ws->row_ke);

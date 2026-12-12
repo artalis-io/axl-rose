@@ -18,6 +18,7 @@
  * Also checks that results are bit-identical for 1 and N worker threads.
  */
 #define _POSIX_C_SOURCE 200809L
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -189,8 +190,60 @@ static void test_kernels(void) {
 
 /* ---- every available kernel tier is bit-identical to the scalar reference ---------- */
 
+/* The opt-in FMA tiers fuse each product into its accumulation, so they
+ * differ from scalar in the last bits: each output must lie within
+ * 4 * in * FLT_EPSILON of the scale sum |x||w| + |b| (a lane or tail bug is
+ * off by whole terms). Returns the worst error in units of that bound. */
+static double fma_error(const float *x, const float *w, const float *b, const float *y0,
+                        const float *y1, size_t n, size_t in, size_t out) {
+    double worst = 0;
+    for (size_t r = 0; r < n; r++)
+        for (size_t o = 0; o < out; o++) {
+            double scale = fabs((double)b[o]);
+            for (size_t i = 0; i < in; i++)
+                scale += fabs((double)x[r * in + i] * (double)w[o * in + i]);
+            double bound = 4.0 * (double)in * FLT_EPSILON * (scale + 1.0);
+            double e = fabs((double)y1[r * out + o] - (double)y0[r * out + o]) / bound;
+            if (!(e <= worst)) /* NaN counts as the worst */
+                worst = isnan(e) ? INFINITY : e;
+        }
+    return worst;
+}
+
+/* The contraction probe (axl_fp_contracts): this build does not contract,
+ * and the same expression compiled with contraction allowed does fuse
+ * wherever the target has FMA (always on arm64), so the probe can see it. */
+#if (defined(__clang__) || (defined(__GNUC__) && !defined(__APPLE__))) &&                          \
+    (defined(__aarch64__) || defined(_M_ARM64))
+#define TEST_PROBE_FUSED 1
+#endif
+#if defined(TEST_PROBE_FUSED) && defined(__clang__)
+static int probe_fused(void) {
+#pragma clang fp contract(fast)
+    volatile uint32_t ua = 0x3F800800u, uc = 0xBF801000u;
+    float a = axl_f32_bits(ua), c = axl_f32_bits(uc);
+    return a * a + c == axl_f32_bits(0x33800000u); /* 2^-24 */
+}
+#elif defined(TEST_PROBE_FUSED)
+__attribute__((optimize("fp-contract=fast"))) static int probe_fused(void) {
+    volatile uint32_t ua = 0x3F800800u, uc = 0xBF801000u;
+    float a = axl_f32_bits(ua), c = axl_f32_bits(uc);
+    return a * a + c == axl_f32_bits(0x33800000u); /* 2^-24 */
+}
+#endif
+
+static void test_contraction_probe(void) {
+    CHECK(!axl_linear_contracted(), "the library was compiled with floating-point contraction");
+#ifdef TEST_PROBE_FUSED
+    CHECK(probe_fused(), "the contraction probe does not see a fused multiply-add");
+    printf("kernels: contraction probe: library unfused, a fused build detected\n");
+#endif
+}
+
 static void test_linear_backends(void) {
-    const char *names[] = {"scalar", "neon", "avx2"};
+    const char *names[] = {"scalar", "neon", "avx2"}, *fma_names[] = {"neon-fma", "avx2-fma"};
+    double fma_worst = 0;
+    int fma_tiers = 0;
     axl_linear_tile_fn ref = axl_linear_select("scalar", NULL);
     size_t sizes[][3] = {{1, 64, 64}, {3, 1024, 128}, {17, 1024, 192}, {33, 4096, 64}, {5, 8, 2}};
     unsigned seed = 12345;
@@ -222,6 +275,22 @@ static void test_linear_backends(void) {
                       "%s differs from scalar (n=%zu in=%zu out=%zu gelu=%d)", chosen, n, in, out,
                       gelu);
             }
+            for (size_t k = 0; k < 2; k++) {
+                axl_linear_tile_fn f = axl_linear_select(fma_names[k], NULL);
+                if (!f)
+                    continue;
+                fma_tiers += s == 0 && gelu == 0;
+                for (size_t i = 0; i < n * out; i++)
+                    y1[i] = NAN;
+                f(x, in, w, b, y1, out, 0, n, 0, out, gelu);
+                double e = fma_error(x, w, b, y0, y1, n, in, out);
+                CHECK(e <= 1.0,
+                      "%s outside its tolerance: %.3g of the bound (n=%zu in=%zu "
+                      "out=%zu gelu=%d)",
+                      fma_names[k], e, n, in, out, gelu);
+                if (e > fma_worst)
+                    fma_worst = e;
+            }
         }
         free(x), free(w), free(b), free(y0), free(y1);
     }
@@ -229,6 +298,9 @@ static void test_linear_backends(void) {
     axl_linear_select(NULL, &best);
     printf("kernels: best tier \"%s\"; canonical tiers bit-identical to scalar on %zu shapes\n",
            best, sizeof sizes / sizeof sizes[0]);
+    if (fma_tiers)
+        printf("kernels: %d FMA tier(s) within tolerance of scalar (worst %.3g of the bound)\n",
+               fma_tiers, fma_worst);
 }
 
 /* On a mismatch: axl_expf bits at probe points (normal, subnormal-result and
@@ -313,8 +385,9 @@ static void test_canonical_forward(size_t threads) {
     axl_alloc A;
     axl_alloc_init(&A, NULL);
     axl_workspace ws;
-    CHECK(axl_workspace_init(&ws, &A, N, threads) == AXL_OK, "workspace");
-    axl_exec ex = {&threads, threads_for, threads, axl_linear_select(NULL, NULL)};
+    CHECK(axl_workspace_init(&ws, &A, N) == AXL_OK, "workspace");
+    const char *tier = NULL;
+    axl_exec ex = {&threads, threads_for, axl_linear_select(NULL, &tier)};
     double t0 = axl_test_seconds();
     CHECK(axl_encoder_forward_batch(&w, &ex, &ws, ids, offsets, 2, NULL, NULL) == AXL_OK,
           "synthetic forward");
@@ -349,10 +422,15 @@ static void test_canonical_forward(size_t threads) {
         active += sparse[i] > 0;
     }
 #undef FOLD
-    printf("kernels: canonical forward digest %016llx (24 layers, %d + %d tokens, %.1f s; hidden "
-           "in [%.2f, %.2f], logits %.4f %.4f, %zu/%d sparse weights > 0)\n",
-           (unsigned long long)h, LEN0, LEN1, t1 - t0, (double)lo, (double)hi, (double)logit[0],
-           (double)logit[1], active, N);
+#if AXL_HAVE_VEC
+    const char *math = " with vector math";
+#else
+    const char *math = ", scalar math";
+#endif
+    printf("kernels: canonical forward digest %016llx (tier %s%s, 24 layers, %d + %d tokens, "
+           "%.1f s; hidden in [%.2f, %.2f], logits %.4f %.4f, %zu/%d sparse weights > 0)\n",
+           (unsigned long long)h, tier, math, LEN0, LEN1, t1 - t0, (double)lo, (double)hi,
+           (double)logit[0], (double)logit[1], active, N);
     CHECK(!nonfinite, "synthetic forward: %zu non-finite hidden values", nonfinite);
     CHECK(h == AXL_CANONICAL_FORWARD,
           "canonical forward digest %016llx, want %016llx: canonical numerics changed",
@@ -419,8 +497,8 @@ static int run_case(const axl_encoder_weights *w, const char *golden_dir, const 
     memcpy(ids, ids_t->data, n * sizeof *ids);
 
     axl_workspace ws;
-    CHECK(axl_workspace_init(&ws, &A, n < 2 ? 2 : n, threads) == AXL_OK, "workspace");
-    axl_exec ex = {&threads, threads_for, threads, axl_linear_select(kernels, NULL)};
+    CHECK(axl_workspace_init(&ws, &A, n < 2 ? 2 : n) == AXL_OK, "workspace");
+    axl_exec ex = {&threads, threads_for, axl_linear_select(kernels, NULL)};
     double t0 = axl_test_seconds();
     CHECK(axl_encoder_forward(w, &ex, &ws, ids, n, hook, &g) == AXL_OK, "forward %s", name);
     double secs = axl_test_seconds() - t0;
@@ -489,6 +567,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--kernels-only")) {
         test_kernels();
         test_linear_backends();
+        test_contraction_probe();
         test_canonical_digest();
         test_canonical_forward(4);
         if (failures) {

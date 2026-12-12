@@ -22,10 +22,19 @@
 #ifndef AXL_KERNELS_H
 #define AXL_KERNELS_H
 
+#include <float.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+
+/* The canonical bits assume every float operation rounds to float. x87
+ * (32-bit x86 without SSE2 math) evaluates in extended precision, which
+ * would change them silently (2026-12-12 axis audit). */
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD != 0
+#error                                                                                             \
+    "Axl Rose's canonical numerics need FLT_EVAL_METHOD == 0 (on 32-bit x86: -msse2 -mfpmath=sse)."
+#endif
 
 #if defined(__clang__)
 #pragma STDC FP_CONTRACT OFF
@@ -37,6 +46,18 @@ static inline float axl_f32_bits(uint32_t u) {
     float x;
     memcpy(&x, &u, sizeof x);
     return x;
+}
+
+/* Nonzero when the translation unit is compiled with floating-point
+ * contraction (a * b + c fused): canonical bits would then differ. The
+ * square of 1 + 2^-12 needs rounding; fused, adding -(1 + 2^-11) gives
+ * exactly its rounding error 2^-24, unfused 0 or (rounding upward) 2^-23,
+ * whatever the caller's rounding mode. The inputs pass through volatile so
+ * the expression is evaluated at run time, under this TU's flags. */
+static inline int axl_fp_contracts(void) {
+    volatile uint32_t ua = 0x3F800800u, uc = 0xBF801000u;
+    float a = axl_f32_bits(ua), c = axl_f32_bits(uc);
+    return a * a + c == axl_f32_bits(0x33800000u); /* 2^-24 */
 }
 
 static inline uint32_t axl_bits_f32(float x) {

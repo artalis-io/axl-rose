@@ -324,3 +324,14 @@ axl_linear_tile_fn axl_linear_select(const char *name, const char **chosen) {
     }
     return NULL;
 }
+
+int axl_linear_canonical(const char *name) {
+    for (size_t i = 0; i < sizeof backends / sizeof backends[0]; i++)
+        if (name && !strcmp(name, backends[i].name))
+            return backends[i].canonical;
+    return 0;
+}
+
+int axl_linear_contracted(void) {
+    return axl_fp_contracts();
+}

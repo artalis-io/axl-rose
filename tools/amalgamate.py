@@ -51,6 +51,8 @@ PRELUDE = """\
  *
  * Compile this file next to axl.h. It sets its own floating-point policy
  * (no contraction; IEEE semantics required) and needs no other definitions.
+ * Do not pass -ffp-contract=fast: it overrides the pragmas below, and
+ * sessions with a canonical tier then fail with AXL_ERROR_INTERNAL.
  * Sources, in order:
 {sources}
  */

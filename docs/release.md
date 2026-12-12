@@ -85,6 +85,13 @@ The file carries the library's floating-point policy:
 - It turns floating-point contraction off itself: clang's and MSVC's
   pragmas, and GCC's `optimize` pragma, since GCC contracts by default in
   GNU C modes.
+- A `-ffp-contract=fast` flag overrides clang's pragmas (and GCC's own
+  `-ffp-contract=fast` with `-std=c11` for Apple targets, where the
+  `optimize` pragma is not used), and it sets no macro the file could test.
+  So the library checks at run time: a session asking for a canonical tier
+  fails with `AXL_ERROR_INTERNAL` if the library was compiled with
+  contraction. The FMA tiers still work. Do not pass `-ffp-contract=fast`
+  (2026-12-12 axis audit).
 - It stops the build under `-ffast-math` or `/fp:fast`.
 - With GCC for Apple targets the `optimize` pragma gives objects Apple's
   linker rejects. There, use `-std=c11` (GCC does not contract in ISO C

@@ -37,6 +37,12 @@ typedef void (*axl_linear_tile_fn)(const float *x, size_t in, const float *w, co
 /* Best available backend ("neon", "avx2", "scalar"), or the named one if
  * available; NULL if a named backend is unavailable. *chosen gets its name. */
 axl_linear_tile_fn axl_linear_select(const char *name, const char **chosen);
+/* Nonzero for a canonical tier's name ("neon", "avx2", "scalar"). */
+int axl_linear_canonical(const char *name);
+/* Nonzero when the kernels were compiled with floating-point contraction
+ * (for example -ffp-contract=fast, which overrides the pragmas): canonical
+ * tiers would not give canonical bits (2026-12-12 axis audit). */
+int axl_linear_contracted(void);
 
 /* Parallel execution. parallel_for must call fn(arg, b, e) for disjoint
  * [b, e) ranges covering [0, n) and return when all have finished. Results
@@ -44,7 +50,6 @@ axl_linear_tile_fn axl_linear_select(const char *name, const char **chosen);
 typedef struct {
     void *context;
     void (*parallel_for)(void *context, size_t n, axl_task_fn fn, void *arg);
-    size_t workers;            /* upper bound on concurrent fn calls (>= 1) */
     axl_linear_tile_fn linear; /* NULL: scalar reference tiles */
 } axl_exec;
 
@@ -53,14 +58,12 @@ extern const axl_exec axl_exec_serial;
 
 /* Workspace for sequences of up to max_tokens tokens. */
 typedef struct {
-    size_t max_tokens, workers;
+    size_t max_tokens;
     float *x, *q, *k, *v, *ctx, *tmp, *ffn; /* activations */
-    float *scores;                          /* workers * max_tokens */
     uint32_t *row_pos, *row_kb, *row_ke;    /* per packed row: position, key range */
 } axl_workspace;
 
-axl_status axl_workspace_init(axl_workspace *ws, const axl_alloc *a, size_t max_tokens,
-                              size_t workers);
+axl_status axl_workspace_init(axl_workspace *ws, const axl_alloc *a, size_t max_tokens);
 void axl_workspace_free(axl_workspace *ws, const axl_alloc *a);
 
 /* Runs the encoder on ids[0..n) (n <= ws->max_tokens, ids include <s>/</s>),
