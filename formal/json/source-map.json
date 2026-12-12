@@ -3,6 +3,6 @@
   "files": {
     "src/core/bounds.c": "87459e82e6f194da1d462a1fe521d81fa976adc4c520715148e1d60b970a5aa7",
     "src/core/json.c": "11e9ef7389eefef70c64ea787acffe096184141a2e77cfcabc6f5fea05861155",
-    "src/core/foundation.c": "77752050cca782ab80dd132c15d4e32a0abcdf58c7b03be3f6e09cd08ab61d66"
+    "src/core/foundation.c": "7893d677e23a0e28db170b4143f608d833d90209a77f5b91e5886023ee033974"
   }
 }

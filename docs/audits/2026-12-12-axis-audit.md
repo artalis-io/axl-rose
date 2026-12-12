@@ -190,7 +190,25 @@ means a receipt with model-backed gates.
 - **The library** returns embeddings, sparse weights and raw logits, and
   holds no application policy.
 
+## Fixes (2026-12-12, same day)
+
+Every finding and test gap was fixed after this report was written, on the
+user's request:
+
+| # | Commit | Fix | Check |
+| --- | --- | --- | --- |
+| 1 | `3c36501` | A run-time probe (`axl_fp_contracts` in `kernels.h`: the square of 1 + 2^-12 minus 1 + 2^-11 is exactly 2^-24 only when fused, in any rounding mode). A canonical tier then fails with `AXL_ERROR_INTERNAL`; the FMA tiers still work. `release.md`, the prelude and `axl.h` say so. | `axl.c` built with `-ffp-contract=fast` (Apple clang 17, and GCC 14 with `-std=c11`): default and `scalar` sessions refused, `neon-fma` created; without the flag all three are created. `test_encoder`: the library does not contract, and the probe sees a fused build. |
+| 2 | `3c36501` | `test_encoder` compares `neon-fma` and `avx2-fma` with scalar on the five shapes, each output within 4 · in · ε of the scale sum. | Worst 5.3e-5 of the bound; a planted bug that skips one 8-term block fails it (1.7–27× the bound) |
+| 3 | `deb37f1` | `lint.py` widened (stdio, environment, allocation, FMA intrinsics) plus a rule against mutable file-scope statics; `--self-test` in `make lint` plants 19 violations. `tools/check_objects.py` (`make objects-check`, Linux CI host jobs): no writable data but `last_error`, FMA only in `_fma` functions; with a self-test. | Self-tests report every planted violation; the sources pass |
+| 4 | `3c36501` | A CUDA session validates the mode and starts no pool; the dead `exec.linear` assignment is gone; `axl.h` says the mode does not apply. | CI's CUDA build jobs compile it; not run on a GPU here |
+| 5 | `3eaab4f`, `3c36501` | The test executor runs at the documented 256 KiB; `axl_workspace.scores` and `axl_exec.workers` removed. | `test_api`, `test_rerank` pass with 256 KiB executor threads |
+| 6 | `adff928` | `axl_pack_rows` (`encoder.c`) is the single packed-row layout, used by `axl_encoder_forward_batch` and `axl_cuda_forward`. | `test_encoder --kernels-only`: positions, key ranges, and no rows written on invalid offsets; CUDA compiled by CI, not run on a GPU here |
+| 7 | `3c36501` | `kernels.h` stops the build when `FLT_EVAL_METHOD != 0`. | i386 with x87 math is refused; i386 with SSE2 math and x86-64 pass |
+| gaps | `3eaab4f`, `3c36501`, `5903772` | Rerank busy refusal and default ≡ scalar on rerank tested; the forward digest line names the tier and the vector math; `test_api` and `test_rerank` pin digests of the real models' output (`9c132606bb7a664d`, `971254920766a9d4`), which every CI model job must reproduce. | `make check` |
+
 ## Roadmap from this audit
+
+All items below are done (see Fixes).
 
 1. Finding 1: documentation now; a run-time contraction probe at session
    creation.
