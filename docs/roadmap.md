@@ -6,6 +6,9 @@ Xlm Rose to the standard of its sibling Inkleberry Finn: automated gates,
 audits, release engineering, formal verification, portability and GPU
 evidence. Numerics and qualification evidence already meet that standard.
 
+All seven items are done, and v0.1.0 was released on 2026-12-12
+([receipt](validation/release-0.1.0-2026-12-12.md)).
+
 | # | Item | State |
 | --- | --- | --- |
 | E1 | CI and lint | **Done** |

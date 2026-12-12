@@ -301,7 +301,7 @@ Windows, GPU evidence) is complete. CRust verification is deferred as research
 ([roadmap](docs/roadmap.md)). The model choice, storage format and scope rest
 on the Phase 0 qualification in
 [`artalis-io/docintel-qualification`](https://github.com/artalis-io/docintel-qualification).
-The version is 0.1.0-dev.
+The current release is [v0.1.0](https://github.com/artalis-io/xlm-rose/releases/tag/v0.1.0) ([receipt](docs/validation/release-0.1.0-2026-12-12.md)).
 
 ## Part of the Artalis stack
 
