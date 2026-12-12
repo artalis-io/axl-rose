@@ -108,7 +108,7 @@ against the CPU tiers on a GB10.
 | Embedding, 788 texts / 70,477 tokens vs NEON | dense cosine ≥ 0.9999999986; sparse ≤ 5.5e-5; 0 id mismatches |
 | Throughput, GB10 | **11,600–15,800 tokens/s** (NEON on the same machine: ~1,050–1,080) |
 | Full-depth practitioner rerank (10,800 pairs) | logits ≤ 2.1e-4 from the reference; identical order on 108/108 questions; 7.5 min against 48 min for AVX2 on 32 threads |
-| compute-sanitizer memcheck, synccheck | clean (racecheck pending a dedicated host) |
+| compute-sanitizer memcheck, synccheck, racecheck | clean (racecheck on the library's kernels; [E6 part 3](docs/validation/e6-gb10-2026-12-12.md)) |
 
 **GPU evidence (E6):** the RTX PRO 6000 Blackwell (sm_120, Linux) is
 qualified on both cards: all 108 rerank questions in reference order (140 s

@@ -13,7 +13,7 @@ evidence. Numerics and qualification evidence already meet that standard.
 | E3 | Release engineering | **Done** ([release.md](release.md)) |
 | E4 | Formal verification (TLA+, Lean, CRust) | **Started** ([formal/](../formal/README.md): thread pool, budgets, parser bounds, JSON string decoder, tokenizer settling and its marking walk; CBMC on the JSON, safetensors and tokenizer.json loaders, the layout checks included; CRust run recorded) |
 | E5 | Windows | **Done** (Win32 pool; MinGW-w64, MSVC and clang-cl builds and DLLs in CI on x64 and ARM64; model-backed suite and CUDA on edge) |
-| E6 | GPU evidence | **Done** (RTX 3090 Ti and RTX PRO 6000 qualified; two GPUs; CUDA failure tests, device out of memory included; [evidence matrix](evidence.md)) |
+| E6 | GPU evidence | **Done** (RTX 3090 Ti and RTX PRO 6000 qualified, GB10 racecheck and sticky fault; two GPUs; CUDA failure tests, device out of memory included; [evidence matrix](evidence.md)) |
 | E7 | Agent conventions (`AGENTS.md`, `CLAUDE.md`, audit skills) | **Done** |
 
 ## E1. CI and lint
@@ -289,4 +289,12 @@ See the [E4 receipt](validation/e4-formal-2026-12-08.md).
   recovers.
 - The two-GPU device test passes.
 
-**Open:** the GB10's racecheck and its sticky-fault step (Spark runs).
+**Done (2026-12-12, [receipt](validation/e6-gb10-2026-12-12.md)):** the GB10 (sm_121, spark-7468):
+- racecheck clean (0 hazards) on the 620-row packed batch, over the
+  library's own kernels; cuBLAS's SGEMM is excluded, because racecheck of
+  it grows by 6–7 GB a minute on the GB10's unified memory;
+- the sticky-fault step: the GPU session fails, a new one is refused, the
+  CPU session stays within the gate.
+
+E6 has no open items; the device out-of-memory test does not apply to the
+GB10, an integrated GPU.
